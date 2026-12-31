@@ -147,13 +147,13 @@ namespace MakeGame.Systems
 
         [Header("섬 규모별 산포 반경")]
         // 버그 수정 (#1006 - 섬 크기별 밀도 공식 정립 연장선): 예전에는 scatterRadius가 섬 규모와 무관한
-        // 값 하나(100f)뿐이었다. WorldMapManager.GetSizeScale의 지형 반지름(50/90/140/200)과 어긋나 있어서,
+        // 값 하나(100f)뿐이었다. WorldMapManager.GetSizeScale의 지형 반지름(80/110/150/200)과 어긋나 있어서,
         // 소형 섬에서는 위험 요소가 지형 밖(바다)에 배치될 수 있었고 특대 섬에서는 중심 근처로만 몰렸다.
         // IslandResourceSpawner와 동일하게 각 섬 지형 반지름의 80%에 맞춰 규모별 반경을 따로 뒀다.
         // [B5 디렉터 수정] 위 주석은 "규모별로 따로 뒀다"고 적혀 있었지만 실제로는 네 값이 전부 같았다.
         // 즉 주석이 고쳤다고 주장하는 버그가 그대로 살아 있었다(qa-reviewer 지적). 소형 섬(지형 반지름 50)에
         // 반경 100로 흩뿌리면 배치물이 바다로 나가고, 특대 섬(200)은 중심 근처에만 몰린다.
-        // IslandSizeMetrics.GetTerrainRadius(50/90/140/200)의 80%로 실제로 분리했다.
+        // IslandSizeMetrics.GetTerrainRadius(80/110/150/200)의 50~80%로 실제로 분리했다.
         // 씬의 낡은 `scatterRadius` 단일 키는 코드에 대응 필드가 없는 죽은 키라 함께 제거했다.
         public float smallScatterRadius = 40f;
         public float mediumScatterRadius = 72f;
@@ -279,6 +279,14 @@ namespace MakeGame.Systems
                 // (SpawnLandPlacement.SnapToGroundWithHit 주석) - 즉 배치 자체는 예전과 완전히 같다.
                 position = SpawnLandPlacement.SnapToGroundWithHit(position, out bool hitTerrain);
 
+                // 물가 생물(대왕 크랩)은 산포 반경이 아니라 실제 해안선의 해변에 놓는다. 난수는 더 쓰지 않는다.
+                if (PrefersShoreline(entry.type) && SpawnLandPlacement.TryPlaceAtShore(
+                        island, offset, radius, seaLevel, false, out Vector3 shorePosition))
+                {
+                    position = shorePosition;
+                    hitTerrain = true;
+                }
+
                 // ── [B53 물 스폰 가드] 실제 침수 원인: 섬 지형이 각도별 반지름 마스크(반달/굴곡)라
                 // 원판 산포(GetScatterOffset)가 마스크 밖 물 위를 뽑을 수 있고, 스냅 결과가 수면 아래
                 // 지면(만·석호 바닥)이어도 그대로 스폰해 곰/뱀이 물속에 서 있었다. 육상 종류가 물에
@@ -294,6 +302,14 @@ namespace MakeGame.Systems
                 //    크래시가 없음을 확인했다.
                 //  · 보장 배치(guaranteedCount) 구간도 예외가 아니다 - "곰 1마리 보장"보다 "물속 곰
                 //    금지"가 우선한다(마스크 만 위에 떨어진 보장 곰은 그 섬에서 빠질 수 있다).
+                //  · 새 지형은 절벽과 만이 많으므로, 건너뛰기 전에 가까운 뭍으로 옮겨 본다. 난수를 쓰지 않아
+                //    위의 두 성질은 그대로이고 마릿수도 줄지 않는다.
+                if (RequiresLandSpawn(entry.type) && !SpawnLandPlacement.IsGoodSpot(position, hitTerrain, seaLevel, true)
+                    && IslandTerrainForms.TryNearbyGround(position, seaLevel + SpawnLandPlacement.LandMinHeightAboveSea, out Vector3 nearby))
+                {
+                    position = SpawnLandPlacement.SnapToGroundWithHit(new Vector3(nearby.x, island.mapPosition.y, nearby.z), out hitTerrain);
+                }
+
                 if (RequiresLandSpawn(entry.type) && !SpawnLandPlacement.IsAboveWater(position, hitTerrain, seaLevel))
                 {
                     BurnSkippedHazardDraws(rng, entry.type);
@@ -302,6 +318,10 @@ namespace MakeGame.Systems
                     spawnOrder++;
                     continue;
                 }
+
+                // 바위 속에 놓이면 보이지도 않고 싸울 수도 없다. 난수 없이 가까운 빈 땅으로 옮긴다.
+                if (RequiresLandSpawn(entry.type))
+                    position = StepOffRock(island, position, seaLevel);
 
                 // [B37] 이 곰이 성체냐 새끼냐. **rng를 한 번도 쓰지 않고** 이미 존재하는 값
                 // (islandIndex, spawnOrder)만 섞어 정한다 - 자세한 근거는 IsBearCubIndividual 주석.
@@ -320,6 +340,36 @@ namespace MakeGame.Systems
             }
 
             return spawned;
+        }
+
+        private const float RockMargin = 0.9f;
+        private static readonly List<Vector3> noNodes = new List<Vector3>();
+
+        /// <summary>
+        /// 바위 속이나 바로 옆이면 가장 가까운 빈 땅을 돌려준다. 못 찾으면 그 자리 그대로다. 같은 자리에는 늘 같은 답을 준다.
+        /// </summary>
+        private static Vector3 StepOffRock(IslandInstance island, Vector3 position, float seaLevel)
+        {
+            if (IsClearOfRock(island, position))
+                return position;
+            for (int ring = 1; ring <= 8; ring++)
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    float angle = (i + ring * 0.5f) * Mathf.PI / 6f;
+                    Vector3 at = position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (ring * 1.5f);
+                    at = SpawnLandPlacement.SnapToGroundWithHit(at, out bool hit);
+                    if (hit && SpawnLandPlacement.IsGoodSpot(at, true, seaLevel, true) && IsClearOfRock(island, at))
+                        return at;
+                }
+            }
+            return position;
+        }
+
+        private static bool IsClearOfRock(IslandInstance island, Vector3 position)
+        {
+            return !IslandTerrainForms.IsNearBoulder(position, RockMargin)
+                && SpawnLandPlacement.IsClearForNode(island, position, false, noNodes);
         }
 
         /// <summary>
@@ -364,7 +414,8 @@ namespace MakeGame.Systems
         ///
         /// 기본 규칙은 예전 그대로다 - 산포 원판 안의 균등 분포(NextInsideUnitCircle × radius).
         /// 해안 선호 종류(현재 대왕 크랩)만 예외로, **이미 프로젝트에 있는 해안 배치 로직을 그대로
-        /// 재사용한다**: CreatureSpawner.SpawnCreaturesForIsland가 물고기(preferShoreline)에 쓰는
+        /// 재사용한다**(뽑은 값은 이제 방향과 흩는 정도로만 쓰이고, 최종 자리는 SpawnLandPlacement.TryPlaceAtShore가
+        /// 실제 해안선에서 찾는다): CreatureSpawner.SpawnCreaturesForIsland가 물고기(preferShoreline)에 쓰는
         /// "방향은 무작위, 거리는 산포 반경의 바깥쪽 80~100%" 방식이다(CreatureSpawner.cs:110-112).
         /// 산포 반경 자체가 지형 반지름의 80%이므로 지형 반지름 대비 64~80% 지점 = 물가 직전 띠다
         /// (IslandMeshGenerator 기준 0.62R부터 모래밭이라 크랩은 확실히 모래 위에 선다).
@@ -578,7 +629,10 @@ namespace MakeGame.Systems
             // sizeJitter가 적용된 실제 스케일(go.transform.localScale)을 넘겨야 보정 계산이 실제 배치된
             // 크기와 맞아떨어진다(config.localScale은 jitter 이전 원본값이라 그대로 쓰면 이후 유지보수 시
             // 혼동의 여지가 있어 명시적으로 실제 값을 전달한다).
-            AddDetailParts(go, type, config, go.transform.localScale, rng, asCub);
+            if (type == HazardType.Crocodile)
+                CrocodileBrain.ShapeBody(go);   // 몸은 CrocodileBrain이 그린다. 상자는 판정으로만 남는다.
+            else
+                AddDetailParts(go, type, config, go.transform.localScale, rng, asCub);
 
             var col = go.GetComponent<Collider>();
             if (col != null)
@@ -754,7 +808,7 @@ namespace MakeGame.Systems
             // [B37] 새끼 곰. 성체와 완전히 같은 구조(큐브 콜라이더 + 실물 모델)이고 규격만 새끼 것이다.
             // 숫자를 여기 다시 적지 않고 CreatureVisualBuilder의 새끼 전용 상수를 **직접 참조**한다 -
             // 두 값이 갈라지면 새끼가 조용히 늘어나거나 눌린다(성체와 같은 규칙).
-            //   localScale (0.45, 0.65, 1.73) = 모델 실측 0.452 × 0.644 × 1.734에 여유를 얹은 히트박스
+            //   localScale (0.45, 0.65, 1.25) = 모델 실측 0.45 × 0.73(귀 끝) × 1.20에 맞춘 히트박스
             //   groundOffset 0.325 = 높이의 절반 → 콜라이더 바닥 = 지면 = 모델의 발바닥(y = 0)
             if (asCub && type == HazardType.Bear)
             {
@@ -883,6 +937,18 @@ namespace MakeGame.Systems
                         rotationEuler = Vector3.zero,
                         color = new Color(0.72f, 0.28f, 0.18f), // 삶은 듯한 적갈색 갑각(식인종 #99593F보다 붉고 진하다)
                         groundOffset = CreatureVisualBuilder.CrabGiantGroundOffset
+                    };
+
+                case HazardType.Crocodile:
+                    // 바다악어. 크기 1의 상자로 만들고 판정 상자는 CrocodileBrain.ShapeBody가 몸에 맞춘다.
+                    // 루트를 균등 크기로 두어야 자식 모델이 눌리지 않는다.
+                    return new HazardVisualConfig
+                    {
+                        primitiveType = PrimitiveType.Cube,
+                        localScale = Vector3.one,
+                        rotationEuler = Vector3.zero,
+                        color = new Color(0.33f, 0.34f, 0.24f),
+                        groundOffset = 0f
                     };
 
                 default:

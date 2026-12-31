@@ -270,12 +270,11 @@ namespace MakeGame.Systems
         };
 
         /// <summary>각 모델의 실측 전체 높이(m, 밑면 y=0 기준). 위 경로와 인덱스가 일대일로 대응한다.
-        /// d~f도 OBJ 정점의 maxY를 실측한 값이다(d 4.113(v2 재제작) / e 5.070 / f 4.252).
-        /// [B57] g 3.650 / h 4.750 추가.</summary>
+        /// 3단계에서 Tools/blender/units/flora.py로 다시 만든 모델의 값이다(스크립트가 찍는 "높이").</summary>
         private static readonly float[] BambooModelHeights =
         {
-            3.349f, 3.885f, 4.463f, 4.113f, 5.070f, 4.252f,
-            3.650f, 4.750f
+            4.410f, 4.983f, 5.768f, 5.132f, 6.425f, 5.613f,
+            4.920f, 6.132f
         };
 
         /// <summary>
@@ -333,6 +332,8 @@ namespace MakeGame.Systems
         // 필드 초기자는 선언 순서대로 실행되므로 BambooModelResourcePaths(위)가 먼저 채워진다.
         private static readonly Mesh[] bambooCulmMeshes = new Mesh[BambooModelResourcePaths.Length];
         private static readonly Mesh[] bambooLeafMeshes = new Mesh[BambooModelResourcePaths.Length];
+        private static readonly Mesh[] bambooFarCulmMeshes = new Mesh[BambooModelResourcePaths.Length];
+        private static readonly Mesh[] bambooFarLeafMeshes = new Mesh[BambooModelResourcePaths.Length];
         private static int bambooModelProbeFrame = -1;
 
         /// <summary>
@@ -353,10 +354,12 @@ namespace MakeGame.Systems
         /// <param name="worldPosition">노드 루트의 월드 위치(SpawnSingleNode가 이미 확정해 둔 값).
         /// 변종 선택 해시의 입력일 뿐 배치에는 쓰지 않는다.</param>
         public static bool TryGetBambooModel(float targetHeight, Vector3 worldPosition,
-            out Mesh culms, out Mesh leaves, out float modelHeight)
+            out Mesh culms, out Mesh leaves, out Mesh farCulms, out Mesh farLeaves, out float modelHeight)
         {
             culms = null;
             leaves = null;
+            farCulms = null;
+            farLeaves = null;
             modelHeight = 1f;
 
             bool anyMissing = false;
@@ -380,6 +383,7 @@ namespace MakeGame.Systems
 
                     bambooCulmMeshes[i] = loadedCulms;
                     bambooLeafMeshes[i] = loadedLeaves;
+                    TryLoadTwoPartModel(BambooModelResourcePaths[i] + "_lod1", out bambooFarCulmMeshes[i], out bambooFarLeafMeshes[i]);
                 }
             }
 
@@ -417,17 +421,19 @@ namespace MakeGame.Systems
 
             culms = bambooCulmMeshes[pick];
             leaves = bambooLeafMeshes[pick];
+            farCulms = bambooFarCulmMeshes[pick];
+            farLeaves = bambooFarLeafMeshes[pick];
             modelHeight = BambooModelHeights[pick];
             return culms != null;
         }
 
         // ── [4티어 원석] 실물 바위 모델 (rock_a~c 재사용) ─────────────────────────────
         /// <summary>원석(석재/대리석) 본체로 재사용하는 바위 모델 경로(Resources 기준, 확장자 없음).
-        /// 신규 모델은 만들지 않는다 - 지형 장식용 rock_a~c를 원석 크기(0.5~0.6m 폭)로 줄여 쓴다.
-        /// rock_d(판석)/rock_e(첨탑)는 이 크기로 줄이면 "덩어리"로 안 읽혀 제외했다.</summary>
+        /// 원석 크기(0.5~0.6m 폭)로 줄여 쓴다. 지형 바위(rock_a~e)는 UV에 그늘짐을 싣는 전용 셰이더용으로
+        /// 바뀌어, 여기서는 예전 모양과 UV를 그대로 옮긴 사본을 쓴다.</summary>
         private static readonly string[] OreRockModelResourcePaths =
         {
-            "Models/rock_a", "Models/rock_b", "Models/rock_c"
+            "Models/ore_rock_a", "Models/ore_rock_b", "Models/ore_rock_c"
         };
 
         /// <summary>각 모델의 실측 크기(m, W×H×D · 밑면 y=0 · X/Z 중심). IslandMeshGenerator.MeshLibrary의
@@ -934,6 +940,8 @@ namespace MakeGame.Systems
                 mesh.SetTriangles(triangles, 0);
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
+                // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+                mesh.RecalculateTangents();
                 return mesh;
             }
 

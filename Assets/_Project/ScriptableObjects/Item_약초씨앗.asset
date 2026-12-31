@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 약초씨앗
   description: "섬 풀숲의 잎더미에서 골라 묶어 둔 씨앗. 밭에 심으면 하루 만에 약초가 자란다."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 8f63f76be5ceda53f0ad14572b17c15e, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

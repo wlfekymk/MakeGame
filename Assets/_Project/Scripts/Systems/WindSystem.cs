@@ -162,7 +162,7 @@ namespace MakeGame.Systems
 
         private void Update()
         {
-            float dt = Time.deltaTime;
+            float dt = VisualClock.Delta;
             if (dt <= 0f)
                 return;
 

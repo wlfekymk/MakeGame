@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEngine;
+using MakeGame.Data;
 
 namespace MakeGame.Systems
 {
@@ -11,6 +13,99 @@ namespace MakeGame.Systems
     {
         /// <summary>모든 섬이 공유하는 해안선 띠 머티리얼(색/텍스처가 같으므로 하나면 충분하다).</summary>
         private Material shorelineBandMaterial;
+
+        /// <summary>방사형 바다 메시 캐시. 월드를 다시 만들어도 모양이 같으므로 한 번만 만든다.</summary>
+        private Mesh oceanRadialMesh;
+
+        /// <summary>방사형 격자의 방위 분할 수. 200m 밖에서 한 칸이 약 4m라 최단 파장(21m)을 표현한다.</summary>
+        private const int OceanRadialSegments = 320;
+
+        /// <summary>
+        /// [파도 v6] 중심이 촘촘하고 바깥이 성긴 원형 바다 메시를 만든다(y = 0). 고리 간격은 방위 칸
+        /// 폭과 같게 키워 삼각형이 정사각에 가깝고, 파도 변위가 꺼지는 420m 밖에서는 빠르게 넓힌다.
+        /// 중심은 원점에 있지 않고 살짝 비껴 두어 카메라 바로 아래에 정점이 놓이지 않는다
+        /// (CreateOcean의 흰 세로선 주석과 같은 이유).
+        /// </summary>
+        private Mesh GetOceanRadialMesh(float outerRadius)
+        {
+            if (oceanRadialMesh != null)
+                return oceanRadialMesh;
+
+            var radii = new System.Collections.Generic.List<float>();
+            float r = 0.6f;
+            while (r < outerRadius)
+            {
+                radii.Add(r);
+                float step = Mathf.Max(0.6f, r * 2f * Mathf.PI / OceanRadialSegments);
+                r += r < 450f ? step : r * 0.25f;
+            }
+            radii.Add(outerRadius);
+
+            int rings = radii.Count;
+            var vertices = new Vector3[rings * OceanRadialSegments + 1];
+            var normals = new Vector3[vertices.Length];
+            var triangles = new int[((rings - 1) * 2 + 1) * OceanRadialSegments * 3];
+
+            var center = new Vector3(0.13f, 0f, 0.07f);
+            vertices[0] = center;
+            for (int i = 0; i < rings; i++)
+            {
+                for (int s = 0; s < OceanRadialSegments; s++)
+                {
+                    // 고리마다 반 칸씩 어긋내 방사 방향으로 이어지는 긴 모서리를 없앤다.
+                    float a = (s + (i & 1) * 0.5f) * 2f * Mathf.PI / OceanRadialSegments;
+                    vertices[1 + i * OceanRadialSegments + s] =
+                        center + new Vector3(Mathf.Cos(a) * radii[i], 0f, Mathf.Sin(a) * radii[i]);
+                }
+            }
+            for (int i = 0; i < normals.Length; i++)
+                normals[i] = Vector3.up;
+
+            // 감김: 위에서 볼 때 시계 방향이 앞면이다(각도는 반시계로 증가하므로 다음 칸이 먼저 온다).
+            int t = 0;
+            for (int s = 0; s < OceanRadialSegments; s++)
+            {
+                int next = (s + 1) % OceanRadialSegments;
+                triangles[t++] = 0;
+                triangles[t++] = 1 + next;
+                triangles[t++] = 1 + s;
+            }
+            for (int i = 0; i < rings - 1; i++)
+            {
+                int inner = 1 + i * OceanRadialSegments;
+                int outer = inner + OceanRadialSegments;
+                bool odd = (i & 1) == 1;
+                for (int s = 0; s < OceanRadialSegments; s++)
+                {
+                    int next = (s + 1) % OceanRadialSegments;
+                    int a = inner + s, b = inner + next, c = outer + s, d = outer + next;
+                    if (!odd)
+                    {
+                        // 바깥 고리가 반 칸 앞서 있다: 대각선 b-c
+                        triangles[t++] = a; triangles[t++] = b; triangles[t++] = c;
+                        triangles[t++] = b; triangles[t++] = d; triangles[t++] = c;
+                    }
+                    else
+                    {
+                        // 안쪽 고리가 반 칸 앞서 있다: 대각선 a-d
+                        triangles[t++] = a; triangles[t++] = d; triangles[t++] = c;
+                        triangles[t++] = a; triangles[t++] = b; triangles[t++] = d;
+                    }
+                }
+            }
+
+            oceanRadialMesh = new Mesh
+            {
+                name = "OceanRadialMesh",
+                indexFormat = UnityEngine.Rendering.IndexFormat.UInt32,
+                vertices = vertices,
+                normals = normals,
+                triangles = triangles,
+                // 정점은 셰이더가 올린다. 폭풍 마루(성분합 1.45m)를 넉넉히 덮는 높이를 준다.
+                bounds = new Bounds(Vector3.zero, new Vector3(outerRadius * 2f + 2f, 12f, outerRadius * 2f + 2f)),
+            };
+            return oceanRadialMesh;
+        }
 
         /// <summary>
         /// 한 변이 size인 수평 격자 평면 메시를 만든다(y = 0, 위를 향한 법선).
@@ -89,45 +184,31 @@ namespace MakeGame.Systems
         /// 지정한 반지름/위치에 절차적 섬 지형 메시를 생성한다.
         /// MeshFilter/MeshRenderer/MeshCollider를 직접 붙여 플레이어가 실제로 걸어다닐 수 있게 한다.
         ///
-        /// [B46] islandId를 함께 받는다. 이 값이 없으면 지형 노이즈가 섬 로컬 좌표에만 의존해서
-        /// **반지름이 같은 섬은 지형 메시가 비트 단위로 동일**했다(정점은 원점 대칭으로 굽고 섬의 월드
-        /// 위치는 오브젝트 트랜스폼에만 들어가므로, 위치가 달라도 메시는 같다). islandId는 지형 노이즈
-        /// **오프셋 유도에만** 쓰이고 난수 스트림을 하나도 만들지 않는다 - 자원/위험요소의 추첨 순서와
-        /// 세이브 키(v2부터 (islandIndex, stableKey) 안정 해시)도 영향을 받지 않는다.
         /// </summary>
-        private GameObject CreateProceduralIslandTerrain(float radius, Vector3 position, int islandId)
+        private GameObject CreateProceduralIslandTerrain(IslandSize size, Vector3 position, int islandId)
         {
             var go = new GameObject("IslandTerrain");
             go.transform.SetParent(transform);
             go.transform.position = position;
 
-            // 퀄리티 개선: 섬 반지름이 10배로 커진 뒤 예전 고정 해상도(링6/세그먼트24)를 그대로 쓰면
-            // 삼각형 하나하나가 너무 커져 각진 저해상도 지형처럼 보인다. 반지름에 비례해 링/세그먼트
-            // 수를 늘려 단위 면적당 디테일 밀도를 비슷하게 유지하되, 정점 수가 지나치게 많아지지
-            // 않도록 상한선을 둔다.
-            int ringCount = Mathf.Clamp(Mathf.RoundToInt(radius / 5f), 6, 40);
-            int radialSegments = Mathf.Clamp(Mathf.RoundToInt(radius * 1.5f), 24, 90);
-            // [B46] 노이즈 오프셋 시드. worldSeed와 islandId만 입력으로 받는 순수 해시라
-            // (IslandMeshGenerator.ComputeNoiseSeed) 난수를 한 번도 소비하지 않는다.
-            //
-            // [B47] 여기에 **지형 프로파일 번호**가 더해졌다. 프로파일은 섬의 형태 언어 자체를 바꾼다
-            // (완만한 초원 / 단봉 / 쌍봉 / 초승달 / 가운데 수로 / 석호 / 길쭉한 능선 / 고원+절벽).
-            //  · SelectShapeProfile도 (worldSeed, islandId) 순수 해시다 - 난수 스트림을 만들지 않으므로
-            //    자원·위험요소의 추첨 순서(월드 배치 재현성)가 한 칸도 밀리지 않는다.
-            //    (세이브 키는 v2부터 안정 해시라 추첨 순서와 무관하다 - SaveData.StableSpawnKey 참고.)
-            //  · islandId 0(시작 섬)은 그 함수가 항상 0번(가장 완만한 프로파일)을 돌려준다. 튜토리얼
-            //    구간이고, 경비행기 잔해(+6,-4)·배 작업대(-6,-3)가 중심 근처에 고정 배치되며,
-            //    사용자가 여기서 처음 집을 짓는다.
-            //  · terrainMaxHeight(씬 직렬화 값 8)는 그대로 넘긴다. 섬별 높이 차이는 프로파일의
-            //    heightScale(0.16~0.36)이 이 값에 곱해져 만들어진다 - 씬을 고치지 않고 높이를 가르는 경로다.
-            // [B50] 실측 윤곽 주입. null이면(실측 배치 꺼짐) 기존 하모닉 마스크 경로 그대로다.
-            // 시작 섬(0번)도 실측 윤곽을 쓰되, SelectShapeProfile이 id 0 → 0번(완만한 초원)을 고정
-            // 반환하므로 높이 특성(heightScale 0.30, plateauPow 0.40 등)은 그대로 유지된다 - 윤곽만 실측.
-            var mesh = IslandMeshGenerator.GenerateIslandMesh(
-                radius, terrainMaxHeight, ringCount, radialSegments,
-                noiseSeed: IslandMeshGenerator.ComputeNoiseSeed(worldSeed, islandId),
-                shapeProfile: IslandMeshGenerator.SelectShapeProfile(worldSeed, islandId),
-                radialMask: GetMaldivesRadialMask(islandId));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            float radius = GetSizeScale(size);
+            IslandDraft draft;
+            using (WorldClock.Measure("지형 모양 계산"))
+                draft = TakeDraft(islandId, size);
+            IslandTerrainShape shape = draft.shape;
+            IslandTerrainForms.Place(islandId, position);
+            var grid = IslandGroundGrid.Create(radius, GroundSpacing(size, islandId == 0));
+            Mesh mesh;
+            using (WorldClock.Measure("지형 메시"))
+                mesh = IslandMeshGenerator.GenerateIslandMesh(shape, grid);
+            grid.Attach(islandId, mesh);
+            CaveShape cave = draft.cave;
+            if (cave != null)
+            {
+                using (WorldClock.Measure("동굴"))
+                    IslandCaves.CutGround(mesh, cave);
+            }
 
             var meshFilter = go.AddComponent<MeshFilter>();
             meshFilter.sharedMesh = mesh;
@@ -135,12 +216,80 @@ namespace MakeGame.Systems
             var meshRenderer = go.AddComponent<MeshRenderer>();
             meshRenderer.sharedMaterial = terrainMaterial != null ? terrainMaterial : CreateDefaultTerrainMaterial(radius);
 
+            // 보이는 면과 충돌 면이 같은 메시라 발과 물체가 정확히 지면에 붙는다. 정점이 이미 하나로 이어져 있어
+            // 합치기와 정리 단계는 필요 없고, 끄면 섬을 만드는 시간이 줄어든다.
             var meshCollider = go.AddComponent<MeshCollider>();
-            meshCollider.sharedMesh = mesh;
+            meshCollider.cookingOptions = MeshColliderCookingOptions.UseFastMidphase
+                | MeshColliderCookingOptions.CookForFasterSimulation;
+            using (WorldClock.Measure("지형 충돌체"))
+                meshCollider.sharedMesh = mesh;
+            if (cave != null)
+            {
+                using (WorldClock.Measure("동굴"))
+                    IslandCaves.Build(go.transform, grid, shape, cave, draft.walls,
+                        IslandArchetypes.Get(IslandArchetypes.For(worldSeed, islandId, size)).groundColor);
+            }
 
-            CreateShorelineBand(go.transform, radius, radialSegments);
+            CragField field = CragField.Attach(go, draft.crags, radius,
+                IslandArchetypes.Get(IslandArchetypes.For(worldSeed, islandId, size)));
+            if (islandId == 0)
+            {
+                using (WorldClock.Measure("시작 섬 바위 만들기"))
+                    field.BuildNow();
+            }
 
+            CreateShorelineBand(go.transform, radius, 120);
+            ReportTerrain(shape, grid, mesh, watch.Elapsed.TotalMilliseconds);
             return go;
+        }
+
+        /// <summary>절벽과 비탈에 놓을 바위를 정하고, 그 자리를 지형에 적어 자원과 초목이 바위 속에 생기지 않게 한다.</summary>
+        private static List<CragLayout.Crag> PlanCrags(IslandTerrainShape shape, CaveShape cave, int islandId)
+        {
+            List<CragLayout.Crag> crags = CragLayout.Build(shape, cave, islandId + 1);
+            shape.ClearBoulders();
+            for (int i = 0; i < crags.Count; i++)
+            {
+                CragLayout.Crag c = crags[i];
+                shape.AddBoulder(c.x, c.z, CragLayout.Footprint(c) + (c.solid ? 0.5f : -0.2f));
+            }
+            return crags;
+        }
+
+        /// <summary>
+        /// 지면 정점 간격(m). 이웃 섬은 1km 넘게 떨어져 그리는 거리(1000m) 밖이므로 먼 섬용 메시는 따로 없다.
+        /// </summary>
+        private static float GroundSpacing(IslandSize size, bool isStart)
+        {
+            if (isStart)
+                return 1.25f;
+            return IslandSizeMetrics.SelectBySize(size, 1.6f, 1.7f, 1.9f, 2.0f);
+        }
+
+        private static int reportFrame = -1;
+        private static int reportIslands, reportVertices, reportTriangles;
+        private static double reportMilliseconds;
+
+        /// <summary>지면 생성 시간과 크기를 한 월드에 한 줄씩 누적해 남긴다(마지막 섬에서 합계를 찍는다).</summary>
+        private void ReportTerrain(IslandTerrainShape shape, IslandGroundGrid grid, Mesh mesh, double milliseconds)
+        {
+            if (reportFrame != Time.frameCount)
+            {
+                reportFrame = Time.frameCount;
+                reportIslands = reportVertices = reportTriangles = 0;
+                reportMilliseconds = 0;
+            }
+            int triangles = (int)(mesh.GetIndexCount(0) / 3);
+            reportIslands++;
+            reportVertices += grid.vertexCount;
+            reportTriangles += triangles;
+            reportMilliseconds += milliseconds;
+            if (reportIslands == 1 || reportIslands == MaldivesLayout.Islands.Length)
+            {
+                Debug.Log($"[섬 지형] {shape.form} 반지름 {grid.radius:F0}m 최고 {mesh.bounds.max.y:F1}m " +
+                    $"정점 {grid.vertexCount} 삼각형 {triangles} · 누적 {reportIslands}개 섬 " +
+                    $"정점 {reportVertices} 삼각형 {reportTriangles} {reportMilliseconds:F0}ms");
+            }
         }
 
         /// <summary>
@@ -336,7 +485,7 @@ namespace MakeGame.Systems
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
             var material = new Material(shader != null ? shader : Shader.Find("Standard"));
-            material.color = StructureVisualBuilder.MeadowGreen;
+            material.color = IslandMeshGenerator.NaturalGround(StructureVisualBuilder.MeadowGreen);
 
             var surfaceTexture = Resources.Load<Texture2D>("Textures/leaf");
             if (surfaceTexture != null)
@@ -345,6 +494,13 @@ namespace MakeGame.Systems
                 float tiling = radius * 0.75f; // GrassCap과 동일한 배수
                 material.mainTextureScale = new Vector2(tiling, tiling);
             }
+
+            // 정하지 않으면 URP Lit 기본값 0.5가 남아 마른 풀밭이 비닐처럼 번들거린다(다른 덮개는 모두 이 값이다).
+            if (material.HasProperty("_Smoothness"))
+                material.SetFloat("_Smoothness", StructureVisualBuilder.DefaultSmoothness);
+
+            // [지형 질감] 셰이더가 있으면 월드 좌표 기반 지형 셰이더로 바꾼다(없으면 위의 Lit 그대로).
+            IslandMeshGenerator.TryApplyTerrainShader(material);
 
             // [실사감 E1] 섬 지면도 비에 젖는다. 화면에서 가장 넓은 면이라, 여기가 안 젖으면
             // 오두막과 바위만 어두워지고 그 아래 땅은 뽀송한 어색한 그림이 된다.

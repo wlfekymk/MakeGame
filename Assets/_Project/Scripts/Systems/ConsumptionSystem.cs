@@ -101,7 +101,8 @@ namespace MakeGame.Systems
         /// </summary>
         private float GetCookingRestoreMultiplier(ItemData data)
         {
-            if (data == null || data.isRawFood)
+            // 아직 굽지 않은 재료(cookedResult가 있는 열매)도 요리한 음식이 아니다.
+            if (data == null || data.isRawFood || data.cookedResult != null)
                 return 1f;
 
             PlayerSkills skills = ResolveSkills();
@@ -109,6 +110,30 @@ namespace MakeGame.Systems
                 return 1f;
 
             return skills.GetCookingRestoreMultiplier();
+        }
+
+        /// <summary>
+        /// 지금 먹거나 마시면 오를 허기·갈증(0~100 단위). Consume과 같은 배율을 쓰고 아무것도 소모하지 않는다.
+        /// </summary>
+        public void PreviewRestore(ItemData data, out float hunger, out float thirst)
+        {
+            hunger = 0f;
+            thirst = 0f;
+            if (data == null || inventory == null || !data.IsConsumable)
+                return;
+
+            thirst = Mathf.Max(0f, data.thirstRestoreAmount);
+            if (data.hungerRestoreAmount <= 0f)
+                return;
+
+            float freshness = 1f;
+            if (FoodSpoilage.CanSpoil(data))
+            {
+                InventoryItem oldest = inventory.FindMostSpoiled(data);
+                if (oldest != null)
+                    freshness = FoodSpoilage.GetRestoreMultiplier(FoodSpoilage.GetStage(oldest));
+            }
+            hunger = data.hungerRestoreAmount * freshness * GetCookingRestoreMultiplier(data);
         }
 
         /// <summary>

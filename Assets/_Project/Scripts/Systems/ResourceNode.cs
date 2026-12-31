@@ -76,6 +76,12 @@ namespace MakeGame.Systems
         [Tooltip("결정론적 안정 세이브 키(StableSpawnKey.Compute 해시). 0은 '스포너가 아직 설정하지 않음'.")]
         public int stableKey = 0;
 
+        /// <summary>손으로 따는 열매인지. 정제 칼이나 손도끼가 있어도 수확량이 두 배가 되지 않는다.</summary>
+        [System.NonSerialized] public bool handPicked = false;
+
+        /// <summary>다 따면 숨기고 다시 열리면 켜는 열매 모델. 열매 식물만 갖는다(IslandResourceSpawner.Fruits.cs).</summary>
+        [System.NonSerialized] public GameObject[] ripeVisuals;
+
         private float respawnTimer = 0f;
 
         // [채집 스킬] 확률 수치 자체는 여기에 두지 않는다 - 스킬 효과 수치의 단일 소스는
@@ -185,6 +191,20 @@ namespace MakeGame.Systems
         private void Update()
         {
             Tick(Time.deltaTime);
+            UpdateRipeVisuals();
+        }
+
+        /// <summary>남은 횟수에 맞춰 열매를 켜고 끈다. 저장을 불러와 횟수가 바뀐 때에도 따라간다.</summary>
+        private void UpdateRipeVisuals()
+        {
+            if (ripeVisuals == null)
+                return;
+
+            for (int i = 0; i < ripeVisuals.Length; i++)
+            {
+                if (ripeVisuals[i] != null && ripeVisuals[i].activeSelf != CanHarvest)
+                    ripeVisuals[i].SetActive(CanHarvest);
+            }
         }
 
         /// <summary>
@@ -266,6 +286,30 @@ namespace MakeGame.Systems
                         ResourceVisualLibrary.Shade(StructureVisualBuilder.Driftwood, 0.8f), "thatch");
                     break;
 
+                case "천둥석":
+                    // 어두운 돌에서 솟은 푸른 결정 세 개. 현실에 없는 돌이라 밤에도 보이게 빛난다.
+                    if (thunderGlow == null)
+                        thunderGlow = CreateGlowMaterial(new Color(0.40f, 0.68f, 1f), 1.4f);
+                    AddGlowAccent(ref used, "Crystal1", PrimitiveType.Cube, scale, new Vector3(0.02f, bottom + 0.36f, 0f),
+                        new Vector3(0.13f, 0.42f, 0.13f), thunderGlow, ResourceVisualLibrary.StoneFlakeUnit(0));
+                    AddGlowAccent(ref used, "Crystal2", PrimitiveType.Cube, scale, new Vector3(-0.14f, bottom + 0.27f, 0.06f),
+                        new Vector3(0.10f, 0.28f, 0.10f), thunderGlow, ResourceVisualLibrary.StoneFlakeUnit(1));
+                    AddGlowAccent(ref used, "Crystal3", PrimitiveType.Cube, scale, new Vector3(0.13f, bottom + 0.24f, -0.09f),
+                        new Vector3(0.09f, 0.24f, 0.09f), thunderGlow, ResourceVisualLibrary.StoneFlakeUnit(2));
+                    break;
+
+                case "불씨버섯":
+                    // 주황빛 갓을 쓴 큰 버섯과 곁에 난 작은 버섯.
+                    if (emberGlow == null)
+                        emberGlow = CreateGlowMaterial(new Color(1f, 0.42f, 0.14f), 1.1f);
+                    AddGlowAccent(ref used, "Cap", PrimitiveType.Sphere, scale, new Vector3(0f, bottom + 0.27f, 0f),
+                        new Vector3(0.36f, 0.18f, 0.36f), emberGlow, null);
+                    AddAccent(ref used, "SmallStem", PrimitiveType.Cube, scale, new Vector3(0.20f, bottom + 0.06f, 0.08f),
+                        new Vector3(0.05f, 0.12f, 0.05f), new Color(0.88f, 0.80f, 0.68f), "noise");
+                    AddGlowAccent(ref used, "SmallCap", PrimitiveType.Sphere, scale, new Vector3(0.20f, bottom + 0.14f, 0.08f),
+                        new Vector3(0.17f, 0.10f, 0.17f), emberGlow, null);
+                    break;
+
                 case "비상식량":
                     // 상자를 두른 결속 밴드 - 자연물에는 없는 "사람이 묶어 포장한 것" 신호.
                     AddAccent(ref used, "Strap", PrimitiveType.Cube, scale,
@@ -335,6 +379,37 @@ namespace MakeGame.Systems
                     filter.sharedMesh = meshOverride;
             }
 
+            used++;
+        }
+
+        // 빛나는 재료의 공용 머티리얼. 노드마다 만들지 않고 종류당 하나만 쓴다.
+        private static Material thunderGlow;
+        private static Material emberGlow;
+
+        /// <summary>스스로 빛나는 머티리얼을 만든다(UnderwaterCaveSpawner의 발광 산호와 같은 방식).</summary>
+        public static Material CreateGlowMaterial(Color color, float intensity)
+        {
+            Material material = StructureVisualBuilder.CreateColorMaterial(color, "noise");
+            material.EnableKeyword("_EMISSION");
+            if (material.HasProperty("_EmissionColor"))
+                material.SetColor("_EmissionColor", color * intensity);
+            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            material.enableInstancing = true;
+            return material;
+        }
+
+        /// <summary>AddAccent와 같은 미터 단위로 빛나는 파츠 하나를 붙인다.</summary>
+        private void AddGlowAccent(ref int used, string name, PrimitiveType primitive, Vector3 scale,
+            Vector3 worldOffset, Vector3 worldSize, Material material, Mesh meshOverride)
+        {
+            if (used >= VisualBudget())
+                return;
+
+            var part = StructureVisualBuilder.CreateVisualPart(transform, name, primitive,
+                new Vector3(worldOffset.x / scale.x, worldOffset.y / scale.y, worldOffset.z / scale.z),
+                new Vector3(worldSize.x / scale.x, worldSize.y / scale.y, worldSize.z / scale.z), material);
+            if (part != null && meshOverride != null)
+                part.GetComponent<MeshFilter>().sharedMesh = meshOverride;
             used++;
         }
 
@@ -435,7 +510,7 @@ namespace MakeGame.Systems
 
             InventoryItem toolItem = null;
             if (requiresTool && requiredTool != null)
-                toolItem = inventory.FindItem(requiredTool);
+                toolItem = CombatSystem.FindTool(inventory, requiredTool); // 정제 등급도 인정한다
 
             // [game-designer 요청 - 3장] 보너스 도구 가산. 이 시점에는 이미 GetHarvestFailure가 None을
             // 돌려준 뒤이므로, 보너스는 "성공한 채집이 몇 개를 주는가"에만 영향을 준다.
@@ -491,7 +566,7 @@ namespace MakeGame.Systems
             // 가산항으로 넣는다(가산량 = GetRefinedBonusYield(기본 수확량) = 기본 수확량, 합이 정확히 2배).
             // bonusTool 가산과는 서로 독립이며 둘 다 있으면 함께 붙는다(정제 칼 + 야자잎 칼 보너스처럼).
             // 이 항은 확률이 아니라 확정값이라 프롬프트의 "1회당 N개" 표시에 그대로 드러난다.
-            if (HasRefinedHarvestTool(inventory))
+            if (!handPicked && HasRefinedHarvestTool(inventory))
                 bonus += CombatSystem.GetRefinedBonusYield(yieldPerHarvest);
 
             // yieldPerHarvest 자체는 손대지 않는다 - 이 메서드가 하는 일은 "기존 수확량에 가산항을
@@ -550,6 +625,49 @@ namespace MakeGame.Systems
             return Random.value < chance;
         }
 
+        /// <summary>다이너마이트로 깨지는 종류인지. 돌과 광석만 해당하고 식물과 표류물은 그대로 둔다.</summary>
+        private bool IsBlastable()
+        {
+            switch (yieldItem != null ? yieldItem.itemName : null)
+            {
+                case "돌조각":
+                case "부싯돌":
+                case "금속조각":
+                case "석재":
+                case "대리석":
+                case "천둥석":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// 폭발로 노드를 깬다. 도구 없이 남은 횟수를 한꺼번에 캔다. 가방이 차면 거기서 멈추고 나머지는 남는다.
+        /// 도구 보너스는 붙지 않고, 재생 규칙은 평소 채집과 같다.
+        /// </summary>
+        /// <returns>하나라도 캤으면 true.</returns>
+        public bool BlastHarvest(PlayerInventory inventory, PlayerSkills skills)
+        {
+            if (!IsBlastable() || inventory == null)
+                return false;
+
+            bool any = false;
+            while (CanHarvest && inventory.CanAccept(yieldItem, yieldPerHarvest))
+            {
+                for (int i = 0; i < yieldPerHarvest; i++)
+                    inventory.AddItem(yieldItem);
+                if (skills != null)
+                    skills.AddExperience(SkillType.Harvesting, harvestExperience);
+                remainingHarvestCount--;
+                any = true;
+            }
+
+            if (any)
+                EffectBuilder.PlayHarvestPop(gameObject);
+            return any;
+        }
+
         /// <summary>
         /// 지금 이 인벤토리로 채집을 시도하면 어떤 사유로 거부되는지 미리 알려준다(None이면 채집 가능).
         /// Harvest()가 실제로 쓰는 바로 그 판정이며, 유일한 판정 소스다 - UI가 같은 조건을 따로 구현하면
@@ -569,7 +687,7 @@ namespace MakeGame.Systems
             if (yieldItem == null)
                 return HarvestFailure.NoYieldItem;
 
-            if (requiresTool && requiredTool != null && inventory.FindItem(requiredTool) == null)
+            if (requiresTool && requiredTool != null && CombatSystem.FindTool(inventory, requiredTool) == null)
                 return HarvestFailure.MissingTool;
 
             // [B18] 도구 검사 **뒤**에 둔다. 도구도 없고 가방도 찼을 때는 도구 쪽을 먼저 알려주는 것이

@@ -59,6 +59,10 @@ namespace MakeGame.Systems
             if (system.IsInsideInternal(BuildSpace.Ground, worldPos))
                 return true;
 
+            // 동굴 집은 바닥 조각이 없어도 된다. 동굴 바닥이 바닥이고 바위가 벽과 지붕이다.
+            if (system.IsInsideCaveHome(worldPos))
+                return true;
+
             if (!system.IsDeckReady)
                 return false;
 

@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc03dbb5ea3a2a44ea5624a49b0aa223, type: 3}
+  m_Name: Recipe_고구마모종
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
+  recipeName: "고구마 모종"
+  description: "고구마를 갈라 싹을 틔운다. 밭에 심으면 사흘 뒤 고구마를 캔다."
+  requiredMaterials:
+  - item: {fileID: 11400000, guid: ae31bc0b0300ecaa9ddcecc8da856bfd, type: 2}
+    quantity: 1
+  resultItem: {fileID: 11400000, guid: 0c0b0e2fcd38fd17ea76b634850ead70, type: 2}
+  resultQuantity: 2
+  requiredSkill: 1
+  requiredSkillLevel: 1
+  experienceReward: 5

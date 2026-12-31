@@ -57,6 +57,7 @@ namespace MakeGame.Systems
 
                     // [뗏목 v4] 갑판 조각의 소속. 지면 조각은 ""라 불러올 때 그대로 지면으로 간다.
                     raftId = piece.raftId,
+                    style = (int)piece.style,
                 });
             }
 
@@ -184,7 +185,9 @@ namespace MakeGame.Systems
 
             // [건축 4티어] tier 필드가 없던 옛 세이브는 0으로 읽히고, ClampPieceTier가 0을 1(나무)로
             // 해석한다 - 옛 세이브의 부품은 전부 1티어로 그대로 복원된다(하위호환의 핵심).
-            int tier = BuildPieceCatalog.ClampPieceTier(entry.tier);
+            // 모르는 재료는 Basic으로 읽고, 돌·강철·대리석으로 지은 부품은 그 시작 티어보다 낮아지지 않게 한다.
+            BuildPieceStyle style = BuildPieceCatalog.ClampStyle(type, entry.style);
+            int tier = Mathf.Max(BuildPieceCatalog.ClampPieceTier(entry.tier), BuildPieceCatalog.GetStartTier(style));
 
             Transform parent = space == BuildSpace.Deck
                 ? EnsureDeckContainer(owner, out _)
@@ -196,7 +199,7 @@ namespace MakeGame.Systems
                 return;
             }
 
-            GameObject go = CreatePieceObject(type, parent, tier);
+            GameObject go = CreatePieceObject(type, parent, tier, style);
             if (go == null)
                 return;
 
@@ -208,6 +211,7 @@ namespace MakeGame.Systems
             PlacedPiece piece = RegisterPiece(type, space, go, entry.cellX, entry.cellZ, entry.level, entry.axis,
                 position, entry.yaw, owner);
             piece.tier = tier;
+            piece.style = style;
         }
 
         /// <summary>

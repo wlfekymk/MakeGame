@@ -7,7 +7,7 @@
 // ── 무엇을 그리는가 ────────────────────────────────────────────────────────────
 // 파도가 밀려왔다 빠지는 해변을 2단으로 그린다.
 //   (1) 젖은 모래: 파도가 닿았던 자리가 어두워지고(_WetDarken 0.6) 반들거린다(_WetSmoothness).
-//       밀려올 때 0.3초 만에 젖고(_WetInSeconds), 빠진 뒤 지수 감쇠로 천천히 마른다(_DryOutSeconds 3초).
+//       밀려올 때 0.5초 만에 젖고(_WetInSeconds), 빠진 뒤 지수 감쇠로 천천히 마른다(_DryOutSeconds 3초).
 //   (2) 스와시 거품: 전선 근처의 얇은 흰 띠. **알파 페이드가 아니라 디졸브**(노이즈 임계)로
 //       지워져 물이 모래에 스며드는 느낌이 난다.
 // 둘 다 프래그먼트 계산이고 정점은 한 톨도 움직이지 않는다(캡 메시는 지형 메시의 복사본이라
@@ -102,9 +102,9 @@
 // ── 셰이더 규약(기존 5종과 동일) ───────────────────────────────────────────────
 //   · Properties의 스칼라/색/벡터는 전부 CBUFFER(UnityPerMaterial) - SRP Batcher 호환.
 //     텍스처 오브젝트 자체는 CBUFFER 밖이 규칙이다.
-//   · ShadowCaster/DepthOnly 패스는 넣지 않는다. 모래 캡 렌더러는 shadowCastingMode.Off이고
-//     (BuildCapLayer - 지면에서 8cm 뜬 덮개가 자기 그림자를 드리우면 얼룩이 된다),
-//     깊이/그림자 패스가 필요해지면 Fallback의 URP Lit 패스가 대신 채운다.
+//   · ShadowCaster 패스는 넣지 않는다. 모래 캡 렌더러는 shadowCastingMode.Off다
+//     (BuildCapLayer - 지면에서 8cm 뜬 덮개가 자기 그림자를 드리우면 얼룩이 된다).
+//     DepthOnly/DepthNormals는 직접 넣었다(SSAO와 바다 깊이 계산용).
 //   · **그림자는 받는다.** 캡 렌더러의 receiveShadows = true이고 지형 본체/초지 캡은 URP Lit이라,
 //     여기만 그림자를 안 받으면 야자수 그림자가 모래 경계에서 뚝 끊긴다.
 //   · Opaque/Geometry 큐 - URP Lit이던 예전과 같은 자리에서 그려진다. 캡의 y 오프셋 0.08m과
@@ -120,20 +120,20 @@ Shader "MG/Shoreline"
         [MainColor] _BaseColor("모래색 - 아키타입 sandColor의 명도 단계", Color) = (0.761, 0.698, 0.502, 1)
 
         _FoamMap("스와시 거품(R 마스크 / G 디졸브 / B 디테일 / A 덩어리). 없으면 black = 거품 없음", 2D) = "black" {}
-        _FoamColor("거품색", Color) = (0.95, 0.97, 0.98, 1)
+        _FoamColor("거품색", Color) = (0.86, 0.89, 0.90, 1)
 
         _WetDarken("젖은 모래 알베도 배율(1 = 안 어두워짐)", Range(0.30, 1.0)) = 0.60
         _DrySmoothness("마른 모래 매끄러움", Range(0.0, 1.0)) = 0.05
         _WetSmoothness("젖은 모래 매끄러움(반들거림)", Range(0.0, 1.0)) = 0.62
         _SpecularStrength("스페큘러 세기", Range(0.0, 2.0)) = 0.55
 
-        _WetInSeconds("젖는 시간(s) - 스와시가 덮은 뒤 완전히 젖기까지", Range(0.05, 2.0)) = 0.30
+        _WetInSeconds("젖는 시간(s) - 스와시가 덮은 뒤 완전히 젖기까지", Range(0.05, 2.0)) = 0.50
         _DryOutSeconds("마르는 시간상수(s) - 지수 감쇠", Range(0.5, 8.0)) = 3.0
 
         _FoamLifeSeconds("거품 수명(s) - 전선 통과 후. 폭 = 이 값 × 전선 속도", Range(0.05, 3.0)) = 0.55
         _BackwashFoam("빠질 때 남는 잔거품 세기", Range(0.0, 1.0)) = 0.35
         _FoamTiling("거품 텍스처 타일링(1/m). 0.22 = 한 타일 4.5m", Float) = 0.22
-        _FoamDissolveSoft("디졸브 경계 부드러움(작을수록 딱딱하게 지워진다)", Range(0.01, 0.60)) = 0.18
+        _FoamDissolveSoft("거품 가장자리가 풀리는 폭(두께 순위 단위)", Range(0.01, 0.60)) = 0.38
 
         _AlongshoreWobble("연안 방향 도달 시각 변주(주기 대비 비율)", Range(0.0, 0.5)) = 0.18
 
@@ -154,6 +154,9 @@ Shader "MG/Shoreline"
         _RainRippleStrength("빗방울 파문 노멀 세기(모래 위)", Range(0.0, 1.0)) = 0.30
         // 기본값 0 = 하늘이 전부 열린 것으로 취급(= 비가 어디나 내린다). C#은 하늘 노출도 채널(UV3)을
         // **실제로 구운 캡에만** 1을 넣는다 - 채널이 없는 캡이 통째로 마른 채 남는 실패 모드를 막는다.
+        // [표면·지형과의 약속] 모래 캡 3장의 바탕색이 하나로 합쳐지면 C#이 1을 넣는다. 그때부터 젖은 모래 쪽의
+        // 어두움(0.78배)을 캡 경계가 아니라 높이에 따라 이어서 그린다. 0이면 아무 일도 하지 않는다.
+        _ShoreTone("모래 명도를 높이로 잇는가(0 = 끔)", Range(0.0, 1.0)) = 0.0
         _SkyBaked("하늘 노출도 채널(UV3)을 구웠는가(C#이 1을 넣는다). 0 = 하늘 전부 열림", Range(0.0, 1.0)) = 0.0
     }
 
@@ -166,22 +169,10 @@ Shader "MG/Shoreline"
             "RenderPipeline" = "UniversalPipeline"
         }
 
-        Pass
-        {
-            Name "ForwardLit"
-            Tags { "LightMode" = "UniversalForward" }
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
-            HLSLPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #pragma multi_compile_fog
-            // 그림자 수신(위 규약 주석). URP Lit이 쓰는 것과 같은 배리언트 집합이다.
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
-
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-
+            // 패스 세 개가 같은 CBUFFER를 봐야 SRP Batcher가 묶는다.
             // SRP Batcher 호환: Properties의 스칼라/색은 전부 UnityPerMaterial 안에 둔다.
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -203,7 +194,30 @@ Shader "MG/Shoreline"
                 half _RainWetMax;
                 half _RainRippleStrength;
                 float _SkyBaked;
+                half _ShoreTone;
             CBUFFER_END
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            // 그림자 수신(위 규약 주석). URP Lit이 쓰는 것과 같은 배리언트 집합이다.
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "MGSandEdge.hlsl"
+            #include "MGTurfDetail.hlsl"
+
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
@@ -226,6 +240,20 @@ Shader "MG/Shoreline"
             TEXTURE2D(_MG_RippleMap);
             SAMPLER(sampler_MG_RippleMap);
 
+            // 모래 요철(Textures/sand_n). ShorelineWaves.cs가 찾아서 넣고, 없으면 세기 0을 민다.
+            TEXTURE2D(_MG_SandNormalMap);
+            SAMPLER(sampler_MG_SandNormalMap);
+            float _MG_SandNormalStrength;
+            // 물결 자국(Textures/sand_ripple). ShorelineWaves.cs가 찾아서 넣고, 없으면 0을 민다.
+            TEXTURE2D(_MG_SandRippleMap);
+            SAMPLER(sampler_MG_SandRippleMap);
+            float _MG_SandRippleStrength;
+
+            // 지면 무늬(Textures/ground). ShorelineWaves.cs가 넣는다. 초지로 녹는 띠를 MGTerrain과 같은 식으로 칠한다.
+            TEXTURE2D(_MG_GroundMap);
+            SAMPLER(sampler_MG_GroundMap);
+            float _MG_GroundMapOn; // 1 = 텍스처 있음, 0 = 예전 단색 근사
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -246,7 +274,7 @@ Shader "MG/Shoreline"
                 float  fogFactor  : TEXCOORD4;
                 // [비] 보간기 하나에 둘을 묶는다(x = 잔디선 기준 부호 높이 m, y = 하늘 노출도 0~1).
                 // 따로 두면 이 패스의 보간기가 7개가 되어 SM2.5 상한(8개)에 바짝 붙는다.
-                float2 bandSky    : TEXCOORD5;
+                float3 bandSky    : TEXCOORD5; // z = 섬 메시 끝에 가까운 정도 0~1
             };
 
             // 연안(해안선을 따라가는) 방향의 도달 시각 변주. -1~1.
@@ -292,6 +320,48 @@ Shader "MG/Shoreline"
                 return n * (0.5 * max(_MG_RippleParams.w, 0.0));
             }
 
+            // 초지 바탕색. MGTerrain.shader의 groundAlbedo와 같은 식, 같은 기본값이다(한쪽만 고치면 띠가 다시 보인다).
+            // 타일 3.2m / 얼룩 90m / 얼룩 세기 0.8 / 흙빛 0.65. 분기 안에서 부르므로 미분을 밖에서 받는다.
+            half3 MGGroundAlbedo(float2 xz, float2 dx, float2 dy, half turfFade)
+            {
+                const float2x2 rot = float2x2(0.7986, -0.6018, 0.6018, 0.7986);
+                const float ka = 1.0 / 3.2;
+                const float kb = 0.31 / 3.2;
+                const float km = 1.0 / 90.0;
+                float2 rxz = mul(rot, xz);
+                float2 rdx = mul(rot, dx);
+                float2 rdy = mul(rot, dy);
+
+                half macro = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap, xz * km, dx * km, dy * km).a;
+                half mid = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap,
+                    rxz * (km * 5.3), rdx * (km * 5.3), rdy * (km * 5.3)).a;
+                half blotch = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap,
+                    xz.yx * (km * 2.37) + 0.41, dx.yx * (km * 2.37), dy.yx * (km * 2.37)).a;
+                half3 a = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap, xz * ka, dx * ka, dy * ka).rgb;
+                half3 b = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap, rxz * kb, rdx * kb, rdy * kb).rgb;
+                half3 tex = lerp(a, b, lerp((half)0.30, (half)0.70, smoothstep(0.35, 0.65, mid)));
+
+                half lush = saturate(macro * 0.65 + mid * 0.35);
+                half3 tint = lerp(half3(1.04, 1.00, 0.80), half3(0.46, 0.66, 0.54), smoothstep(0.24, 0.56, lush));
+                half3 albedo = _GroundColor.rgb * tex * lerp(half3(1, 1, 1), tint, 0.8);
+                albedo *= lerp((half)1.06, (half)0.70, smoothstep(0.36, 0.60, mid * 0.6 + (1.0 - blotch) * 0.4));
+                albedo = lerp(dot(albedo, half3(0.2126, 0.7152, 0.0722)).xxx, albedo, 0.86);
+
+                half earth = smoothstep(0.58, 0.72, mid * 0.4 + blotch * 0.6) * 0.65;
+                // 가까운 바닥 무늬. 옆 땅(MGTerrain)과 같은 자리에서 같은 그림이 나와야 띠가 보이지 않는다.
+                UNITY_BRANCH
+                if (turfFade > 0.004)
+                {
+                    float2 turfSlope;
+                    half turfPick = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap, xz / 23.0, dx / 23.0, dy / 23.0).a;
+                    half4 turf = MGTurfAlbedo(xz, dx, dy, turfPick, turfSlope);
+                    albedo *= lerp((half3)1.0, turf.rgb, turfFade);
+                    earth = saturate(earth * (1.0 + (MG_TURF_GRASS_MEAN - turf.a) * 1.1 * turfFade));
+                }
+                half lum = dot(albedo, half3(0.2126, 0.7152, 0.0722));
+                return lerp(albedo, lum * half3(1.45, 0.92, 0.52), earth);
+            }
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
@@ -301,7 +371,7 @@ Shader "MG/Shoreline"
                 OUT.positionCS = TransformWorldToHClip(positionWS);
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 OUT.shore = IN.shore;
-                OUT.bandSky = float2(IN.band.x, IN.sky.x);
+                OUT.bandSky = float3(IN.band.x, IN.sky.x, IN.band.y);
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.fogFactor = ComputeFogFactor(OUT.positionCS.z);
                 return OUT;
@@ -310,7 +380,12 @@ Shader "MG/Shoreline"
             half4 frag(Varyings IN) : SV_Target
             {
                 // d = 물가까지의 수평 거리(m). + 내륙 / - 물속.
-                float d = IN.shore.x;
+                // 거리장은 정점마다 구운 값이라 삼각형 변을 따라 곧게 꺾인다. 수 미터 물결로 흔들어 젖은 선과
+                // 거품이 다각형으로 읽히지 않게 한다. 물가 근처(12m 안)에서만 흔든다.
+                float2 wp = IN.positionWS.xz;
+                float ragged = 0.30 * sin(wp.x * 1.13 + 1.7 * sin(wp.y * 0.61))
+                    + 0.22 * sin(wp.y * 1.71 + 1.3 * sin(wp.x * 0.83 + 2.0));
+                float d = IN.shore.x + ragged * saturate(1.0 - abs(IN.shore.x) / 12.0);
 
                 float period = max(_MG_ShoreParams.x, 0.5);
                 float celerity = max(_MG_ShoreParams.y, 0.2);
@@ -326,6 +401,11 @@ Shader "MG/Shoreline"
                 // "전선이 지나간 뒤 경과 시간 tau"를 그대로 얻는다(젖음/거품 곡선이 tau의 함수다).
                 float tLocal = _MG_ShoreTime - max(d, 0.0) / celerity;
                 tLocal += MGShoreWobble(IN.positionWS.xz) * period * _AlongshoreWobble;
+                // 전선이 매끈한 호로 올라오면 젖은 자리가 칼로 자른 듯 보인다. 모래 얼룩만큼 앞뒤로 어긋나게 해
+                // 물이 혀처럼 갈라져 번지게 한다. 젖음과 거품이 같은 시간을 쓰므로 함께 어긋난다.
+                half tongue = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, wp * 0.13).a * 0.6
+                    + SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, wp.yx * 0.41 + 0.3).a * 0.4;
+                tLocal += (tongue - 0.5) * 0.9;
                 float phase = frac(tLocal / period);   // HLSL frac은 음수에서도 0~1을 준다
                 float tau = phase * period;            // 전선 통과 후 경과 시간(s)
 
@@ -358,18 +438,45 @@ Shader "MG/Shoreline"
                 // 스며들듯 얼룩덜룩하게 사라진다. 텍스처가 없으면 fx = 0 → 거품 0(조용한 생략).
                 float2 foamUV = IN.positionWS.xz * _FoamTiling + float2(phase * 0.07, phase * -0.04);
                 half4 fx = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, foamUV);
-                half clump = lerp(0.55, 1.0, fx.a);                       // A: 큰 덩어리 - 굵기 변조
-                half shape = fx.r * clump;                                // R: 거품 마스크
-                half threshold = 1.0 - saturate(foamAmt);                 // 세기가 낮을수록 임계가 높다
-                half dissolve = smoothstep(threshold, threshold + _FoamDissolveSoft, fx.g); // G: 디졸브 노이즈
-                half foam = saturate(shape * dissolve);
+                // R(shore_lace): 거품 두께의 순위. 양이 줄면 막에 구멍이 커지고 실만 남아 끊어진다. MGShoreBreak과 같은 방식이다.
+                half threshold = 1.0 - saturate(foamAmt * lerp(0.65, 1.0, fx.a)); // A: 큰 얼룩 - 어느 구간은 성기게
+                half foam = smoothstep(threshold, threshold + _FoamDissolveSoft, fx.r);
                 half3 foamCol = _FoamColor.rgb * (0.82 + 0.30 * fx.b);    // B: 미세 디테일
 
                 // ---- 합성 ----
                 // 모래색은 아키타입 sandColor(× 명도 단계)를 그대로 쓴다 - 화산암섬의 검은 모래가
                 // 노래지지 않는 근거는 여기 한 줄이다(_BaseColor를 다른 색으로 덮지 않는다).
-                half4 sandTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv);
-                half3 sand = sandTex.rgb * _BaseColor.rgb;
+                // 무늬는 월드 좌표로 찍는다. 같은 그림을 크기와 방향이 다르게 두 번 겹쳐 반복이 눈에 띄지 않게 한다.
+                const float2x2 sandRot = float2x2(0.7986, -0.6018, 0.6018, 0.7986);
+                float2 sandUvA = wp * 0.25;
+                float2 sandUvB = mul(sandRot, wp) * 0.0925 + 0.37;
+                half4 sandTex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, sandUvA);
+                half4 sandWide = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, sandUvB);
+                half edge0 = SAMPLE_TEXTURE2D(_MG_GroundMap, sampler_MG_GroundMap, MG_SAND_EDGE_UV0(wp)).a;
+                half edge1 = SAMPLE_TEXTURE2D(_MG_GroundMap, sampler_MG_GroundMap, MG_SAND_EDGE_UV1(wp)).a;
+                half edge2 = SAMPLE_TEXTURE2D(_MG_GroundMap, sampler_MG_GroundMap, MG_SAND_EDGE_UV2(wp)).a;
+                // 얼룩을 -1~1로 편다. 지면 그림이 없으면 0이다.
+                half blotWide = clamp((edge0 - 0.44) * 3.2, -1.0, 1.0) * _MG_GroundMapOn;
+                half blotMid = clamp((edge1 - 0.44) * 3.2, -1.0, 1.0) * _MG_GroundMapOn;
+                half blotFine = clamp((edge2 - 0.44) * 3.2, -1.0, 1.0) * _MG_GroundMapOn;
+
+                // 0.85는 sand.png의 초록 평균. 넓은 겹은 밝기만 보탠다.
+                half3 sand = sandTex.rgb * lerp(1.0, sandWide.g / 0.85, 0.7) * _BaseColor.rgb;
+                // 마른 모래는 거의 희고 누런 기는 약하다. 자리마다 밝기와 따뜻함이 조금씩 다르다.
+                half dryLum = dot(sand, half3(0.2126, 0.7152, 0.0722));
+                sand = lerp(dryLum.xxx, sand, 0.80 + 0.12 * blotMid);
+                sand *= 1.0 + 0.09 * blotWide + 0.06 * blotMid;
+
+                // 물가에서 만조선까지는 늘 축축하고 단단하다. 경계는 물이 스민 만큼 들쭉날쭉하다.
+                float tide = IN.shore.y + ragged * 0.22 + 0.20 * blotMid + 0.10 * blotFine;
+                half damp = (1.0 - smoothstep(0.55, 1.15, tide)) * _ShoreTone;
+                half dampCore = (1.0 - smoothstep(-0.1, 0.9, tide)) * _ShoreTone;
+                sand *= lerp(1.0, 0.78, damp) * lerp(1.0, 0.88, dampCore);
+                half dampLum = dot(sand, half3(0.2126, 0.7152, 0.0722));
+                sand = max(dampLum + (sand - dampLum) * (1.0 + 0.06 * damp), 0.0) * lerp(half3(1.0, 1.0, 1.0), half3(1.05, 0.985, 0.95), damp);
+                // 만조선: 마지막 물이 두고 간 검불과 부스러기가 끊어진 줄로 남는다.
+                float wrack = (tide - 1.22) / 0.085;
+                sand *= 1.0 - 0.30 * exp(-wrack * wrack) * smoothstep(0.35, 0.75, edge2 + 0.35 * blotMid) * _ShoreTone;
 
                 // [B57] 모래 → 초지 색 전이. band = 잔디/모래 경계선 기준 부호 높이(m)이고 캡은
                 // 경계선 아래(음수)에만 존재한다. 경계선에서 1(= 완전한 초지색), _GrassFadeHeight
@@ -384,10 +491,22 @@ Shader "MG/Shoreline"
                 //     3~34% 밝은 초록 테가 생긴다. 결(std)은 leaf의 3%에 대해 1.5%로 조금 얕다.
                 //   · _GrassFadeHeight = 0(기본값 = 거리장을 안 구운 캡)이면 step이 0을 곱해
                 //     페이드가 통째로 꺼진다 - 분기 없는 무동작 폴백이다.
-                float fadeSpan = max(_GrassFadeHeight, 0.001);
-                half toGround = (half)(smoothstep(0.0, 1.0, saturate(1.0 + IN.bandSky.x / fadeSpan))
-                    * step(0.001, _GrassFadeHeight));
-                half3 ground = _GroundColor.rgb * (0.55 + 0.32 * sandTex.g);
+                // 고르게 섞으면 경계가 물가와 나란한 띠로 보인다. 얼룩을 기준값으로 써서, 풀 땅이 모래로
+                // 불규칙하게 파고들고 모래는 풀 사이에 조각으로 남게 한다. 경계선에서는 늘 완전한 초지색이다.
+                // 같은 값을 풀도 읽도록 식은 MGSandEdge.hlsl에 있다.
+                half toGround = MGSandEdge(IN.bandSky.x, _GrassFadeHeight,
+                    edge0, edge1, edge2, _MG_GroundMapOn);
+                // [표면·지형 8e8948b] 초지 무늬 평균이 약 12% 짙어져(계산값) 0.82 → 0.72로 함께 내렸다.
+                half3 ground = _GroundColor.rgb * (0.48 + 0.28 * sandTex.g);
+                half groundWet = saturate((half)_MG_Wetness);
+                half groundFlat = smoothstep(0.86, 0.985, (half)normalize(IN.normalWS).y);
+                float2 wpDx = ddx(wp);
+                float2 wpDy = ddy(wp);
+                UNITY_BRANCH
+                if (toGround > 0.01 && _MG_GroundMapOn > 0.5)
+                    ground = MGGroundAlbedo(wp, wpDx, wpDy, MGTurfFade(IN.positionWS));
+                // 비 젖음도 옆 땅과 같게 한다: SurfaceWetness의 0.70배에 MGTerrain의 경사별 배율을 곱한다.
+                ground *= lerp(1.0, 0.70 * lerp(1.18, 0.92, groundFlat), groundWet);
                 sand = lerp(sand, ground, toGround);
 
                 // 초지 쪽으로 넘어간 구간은 젖은 모래도 거품도 아니다(잔디 위로 물이 올라오면
@@ -400,24 +519,64 @@ Shader "MG/Shoreline"
                 // ---- [비] 비 젖음 ----
                 // 하늘 노출도. 채널을 굽지 않은 캡(_SkyBaked = 0)은 하늘이 전부 열린 것으로 본다.
                 half skyOpen = lerp((half)1.0, saturate((half)IN.bandSky.y), (half)saturate(_SkyBaked));
-                // landMask를 곱하는 이유: 캡 위쪽 가장자리는 이미 초지색으로 녹고 있는데, 그 너머의
-                // 지형 본체/초지 캡은 URP Lit이라 젖지 않는다. 여기서 끊지 않으면 잔디선에 **어두운
-                // 테두리**가 생긴다. 색이 수렴하는 바로 그 구간에서 젖음도 함께 0으로 수렴시킨다.
+                // landMask를 곱하는 이유: 초지로 넘어간 구간의 젖음은 위의 ground가 옆 땅(MGTerrain)과 같은
+                // 식으로 이미 받았다. 여기서 모래의 젖음까지 겹치면 잔디선에 어두운 테두리가 생긴다.
                 half rainWet = saturate((half)_MG_Wetness) * skyOpen * _RainWetMax * landMask;
 
                 // ★ max 합성 ★ 둘 다 같은 _WetDarken을 향하는 같은 축이라 곱/합이면 이중으로
                 // 어두워진다(0.6² = 0.36). max면 어느 쪽이 켜져도 상한이 정확히 한 번 걸린다.
                 float wetAll = max(wet, (float)rainWet);
 
-                half3 albedo = lerp(sand, sand * _WetDarken, wetAll);
+                // 젖은 모래는 어두워지면서 색이 짙어진다(알갱이 사이의 물이 빛을 더 오래 머물게 한다). 마른 모래가
+                // 희어진 만큼 채도를 1.20배로 되살려 젖은 자리에 갈색이 남게 한다. 밝기는 그대로다.
+                half sandLum = dot(sand, half3(0.2126, 0.7152, 0.0722));
+                half3 wetSand = max(sandLum + (sand - sandLum) * 1.20, 0.0) * _WetDarken;
+                half3 albedo = lerp(sand, wetSand, wetAll);
+                // 깊어질수록 해저 바닥(SeabedGenerator.UnderwaterSandColor)과 같은 색이 된다. 섬 밑동이 끝나는 원을 따라
+                // 모래색이 뚝 끊겨 보였다. 물가의 색은 그대로다.
+                half deep = max(1.0 - smoothstep(-3.0, -0.9, IN.shore.y), saturate(IN.bandSky.z) * (1.0 - smoothstep(-1.1, -0.6, IN.shore.y))) * _ShoreTone;
+                albedo = lerp(albedo, sandTex.rgb * half3(0.204, 0.180, 0.117), deep);
                 half smoothness = lerp(_DrySmoothness, _WetSmoothness, wetAll);
                 albedo = lerp(albedo, foamCol, foam);
                 smoothness = lerp(smoothness, 0.30, foam);               // 거품은 젖은 모래만큼 반짝이지 않는다
 
                 // ---- 라이팅: 메인 라이트 램버트(그림자 수신) + SH 앰비언트 + 블린-퐁 스페큘러 ----
                 float4 shadowCoord = TransformWorldToShadowCoord(IN.positionWS);
-                Light mainLight = GetMainLight(shadowCoord);
+                Light mainLight = GetMainLight(shadowCoord, IN.positionWS, half4(1, 1, 1, 1));
                 float3 normalWS = normalize(IN.normalWS);
+                float3 baseNormalWS = normalWS;
+
+                // ---- 모래 요철 ----
+                // 해변은 거의 수평이라 접선공간 xy를 월드 XZ로 바로 더한다.
+                // 물에 젖거나 축축한 모래는 다져져 매끈하고, 거품 아래와 먼 곳에서는 요철이 사라진다.
+                half hollow = 1.0;
+                UNITY_BRANCH
+                if (_MG_SandNormalStrength > 0.001)
+                {
+                    // 분기 안이라 미분을 직접 넘긴다. 색 그림과 같은 좌표로 읽어야 알갱이와 요철이 맞는다.
+                    half soft = (1.0 - 0.60 * damp) * (1.0 - 0.75 * wetAll);
+                    float2 gA = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_MG_SandNormalMap, sampler_MG_SandNormalMap,
+                        sandUvA, wpDx * 0.25, wpDy * 0.25)).xy;
+                    float2 gB = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_MG_SandNormalMap, sampler_MG_SandNormalMap,
+                        sandUvB, mul(sandRot, wpDx) * 0.0925, mul(sandRot, wpDy) * 0.0925)).xy;
+                    float2 g = (gA * (0.80 + 0.30 * blotMid) + mul(gB, sandRot) * (0.75 - 0.35 * blotWide)) * soft;
+                    hollow = 1.0 - 0.32 * saturate(1.0 - sandTex.a * 2.0) * soft - 0.22 * saturate(1.0 - sandWide.a * 2.0) * soft;
+
+                    // 물결 자국은 온 해변이 아니라 바람 맞는 마른 자리 몇 군데와 얕은 물속에만 있다.
+                    half ripple = smoothstep(0.10, 0.80, blotWide * 0.7 + blotMid * 0.45) * 0.8 * (1.0 - damp);
+                    ripple = max(ripple, (1.0 - smoothstep(-0.55, -0.10, IN.shore.y)) * 0.8) * _MG_SandRippleStrength;
+                    // 24도쯤 돌리고 크게 휘어 자로 그은 줄로 보이지 않게 한다.
+                    const float2x2 windRot = float2x2(0.9135, -0.4067, 0.4067, 0.9135);
+                    float2 bend = float2(0.0, 0.16 * sin(wp.x * 0.37 + 1.3 * sin(wp.y * 0.21)) + 0.07 * sin(wp.x * 1.1 + wp.y * 0.6));
+                    float2 r2 = UnpackNormal(SAMPLE_TEXTURE2D_GRAD(_MG_SandRippleMap, sampler_MG_SandRippleMap,
+                        (mul(windRot, wp) + bend) / 3.0, mul(windRot, wpDx) / 3.0, mul(windRot, wpDy) / 3.0)).xy;
+                    g += mul(r2, windRot) * ripple;
+
+                    float bump = _MG_SandNormalStrength * (1.0 - foam) * (1.0 - toGround)
+                        * saturate(1.0 - distance(IN.positionWS, GetCameraPositionWS()) / 90.0);
+                    normalWS = normalize(normalWS + float3(g.x, 0.0, g.y) * bump);
+                    hollow = lerp(1.0, hollow, saturate(bump));
+                }
 
                 // ---- [비] 빗방울 파문 ----
                 // 분기 조건을 **전역 하나**로만 잡는 것이 중요하다. _MG_RainIntensity는 드로우콜
@@ -435,7 +594,13 @@ Shader "MG/Shoreline"
                 half ndotl = saturate(dot(normalWS, mainLight.direction));
                 half shadow = mainLight.shadowAttenuation;
 
-                half3 color = albedo * (SampleSH(normalWS) + mainLight.color * (ndotl * shadow));
+                half3 ambient = SampleSH(normalWS);
+                #if defined(_SCREEN_SPACE_OCCLUSION)
+                    AmbientOcclusionFactor ao = GetScreenSpaceAmbientOcclusion(IN.positionCS.xy / _ScaledScreenParams.xy);
+                    ambient *= ao.indirectAmbientOcclusion;
+                    mainLight.color *= ao.directAmbientOcclusion;
+                #endif
+                half3 color = albedo * hollow * (ambient + mainLight.color * (ndotl * shadow));
 
                 float3 viewDir = normalize(GetCameraPositionWS() - IN.positionWS);
                 float3 halfDir = normalize(viewDir + mainLight.direction);
@@ -446,14 +611,105 @@ Shader "MG/Shoreline"
                     * _SpecularStrength * smoothness;
                 color += mainLight.color * (spec * shadow) * step(0.001, ndotl);
 
+                // ---- 초지로 넘어간 구간의 하늘 반사 ----
+                // 옆 땅은 URP PBR이라 젖을수록 하늘을 비춘다. 같은 식(환경 BRDF)을 더해야 띠만 다르게 보이지 않는다.
+                // 매끈함(×0.25)과 반사율(0.012)은 MGTerrain의 웅덩이가 아닌 땅 값이다(표면·지형 8a75da0).
+                UNITY_BRANCH
+                if (toGround > 0.01)
+                {
+                    half gs = lerp(0.15, 0.50, groundWet) * 0.25; // 0.50 = SurfaceWetness.WetSmoothness
+                    half rough = (1.0 - gs) * (1.0 - gs);
+                    half4 genc = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, sampler_GlossyEnvironmentCubeMap,
+                        reflect(-viewDir, normalWS), PerceptualRoughnessToMipmapLevel(1.0 - gs));
+                    half gf = pow(1.0 - saturate(dot(normalWS, viewDir)), 4.0);
+                    color += DecodeHDREnvironment(genc, _GlossyEnvironmentCubeMap_HDR)
+                        * (lerp(0.012, saturate(gs + 0.012), gf) / (rough * rough + 1.0) * toGround);
+                }
+
+                // ---- 젖은 모래의 하늘 반사 ----
+                // 물막이 남은 모래는 스치는 각에서 하늘을 비춘다. 요철이 아니라 원래 지형 노멀을 쓴다
+                // (물막은 요철을 덮는다). 마른 모래와 거품 위에서는 0이다.
+                // 비에 젖기만 한 모래는 물이 고인 물가의 절반만 비춘다.
+                half film = saturate(max(wet * wet, 0.5 * rainWet * rainWet) * (1.0 - foam)) * step(0.0, d + 0.35);
+                UNITY_BRANCH
+                if (film > 0.01)
+                {
+                    // 물막은 평평하게 고이므로 위쪽을 섞는다. 지형 삼각형마다 반사가 끊기는 것도 함께 줄어든다.
+                    float3 filmNormalWS = normalize(lerp(baseNormalWS, float3(0.0, 1.0, 0.0), 0.75));
+                    float3 r = reflect(-viewDir, filmNormalWS);
+                    r.y = abs(r.y);
+                    half4 enc = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, sampler_GlossyEnvironmentCubeMap,
+                        r, PerceptualRoughnessToMipmapLevel(0.22));
+                    half3 sky = DecodeHDREnvironment(enc, _GlossyEnvironmentCubeMap_HDR);
+                    // 스치는 각에서도 35%까지만 비춘다. 그 이상이면 젖은 모래의 갈색이 하늘색에 묻힌다.
+                    half fres = 0.02 + 0.33 * pow(1.0 - saturate(dot(filmNormalWS, viewDir)), 5.0);
+                    color = lerp(color, sky, fres * film);
+                }
+
                 color = MixFog(color, IN.fogFactor);
                 return half4(color, 1.0);
             }
             ENDHLSL
         }
-        // ShadowCaster/DepthOnly/DepthNormals 패스는 넣지 않는다(헤더 규약).
-        // 필요해지면 아래 Fallback의 URP Lit 패스가 그 자리를 채운다.
+        // SSAO(DepthNormals)와 바다의 물 기둥 계산이 모래 캡을 보도록 깊이 패스 두 개를 둔다.
+        // ShadowCaster는 여전히 없다(지면에서 8cm 뜬 덮개의 자기 그림자는 얼룩이 된다).
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On
+            ColorMask R
+
+            HLSLPROGRAM
+            #pragma vertex DepthVert
+            #pragma fragment DepthFrag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            float4 DepthVert(float4 positionOS : POSITION) : SV_POSITION
+            {
+                return TransformObjectToHClip(positionOS.xyz);
+            }
+
+            half4 DepthFrag(float4 positionCS : SV_POSITION) : SV_Target
+            {
+                return positionCS.z;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma vertex DepthNormalsVert
+            #pragma fragment DepthNormalsFrag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            struct DNVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 normalWS   : TEXCOORD0;
+            };
+
+            DNVaryings DepthNormalsVert(float4 positionOS : POSITION, float3 normalOS : NORMAL)
+            {
+                DNVaryings OUT;
+                OUT.positionCS = TransformObjectToHClip(positionOS.xyz);
+                OUT.normalWS = TransformObjectToWorldNormal(normalOS);
+                return OUT;
+            }
+
+            half4 DepthNormalsFrag(DNVaryings IN) : SV_Target
+            {
+                return half4(NormalizeNormalPerPixel(IN.normalWS), 0.0);
+            }
+            ENDHLSL
+        }
     }
 
-    Fallback "Universal Render Pipeline/Lit"
+    // Fallback Off: 깊이 패스를 아래에서 직접 그리므로 Lit 패스에 기대지 않는다.
+    Fallback Off
 }

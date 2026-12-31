@@ -525,9 +525,10 @@ namespace MakeGame.Systems
         /// <summary>
         /// 앞발 내려치기. 상체를 들었다가 아주 짧게(0.09초) 내려꽂고, 그 순간 가장 강한 충격 훅을 쏜다.
         /// </summary>
-        public void PlaySlam()
+        /// <param name="windupSeconds">상체를 드는 시간. 피할 틈을 주는 예고라 부르는 쪽이 정한다.</param>
+        public void PlaySlam(float windupSeconds)
         {
-            StartSequence(SlamRoutine());
+            StartSequence(SlamRoutine(windupSeconds));
         }
 
         /// <summary>
@@ -638,10 +639,10 @@ namespace MakeGame.Systems
         }
 
         /// <summary>앞발 내려치기: 들어올림 → 내려꽂기(0.09초) → 착지 충격 → 여진 → 복귀.</summary>
-        private IEnumerator SlamRoutine()
+        private IEnumerator SlamRoutine(float windupSeconds)
         {
             // 앞발을 들어올린다(위쪽 상한 0.10 안).
-            yield return Blend(new Vector3(0f, 0.070f, -0.028f), 0.20f);
+            yield return Blend(new Vector3(0f, 0.070f, -0.028f), windupSeconds - 0.09f);
             // 내려꽂는다. 0.09초 - 이 시퀀스에서 속도가 곧 무게로 읽히는 유일한 구간이다.
             yield return Blend(new Vector3(0f, -0.095f, 0.030f), 0.09f);
 

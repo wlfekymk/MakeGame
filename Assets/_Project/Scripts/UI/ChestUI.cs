@@ -102,9 +102,9 @@ namespace MakeGame.UI
         // 색: ArtDirection.md 팔레트 안에서만 쓴다(새 색을 만들지 않는다).
         private static readonly Color SunstrokeGold = new Color(0.902f, 0.749f, 0.2f, 1f);  // #E6BF33
 
-        // 재료표 rich text에 쓰는 색 문자열(Text.supportRichText). 위 Color 값과 같은 색이다.
+        // 재료표 rich text에 쓰는 색 문자열(Text.supportRichText). 부족한 재료는 UITheme.DangerText와 같은 색이다.
         private const string HexOk = "CCCCCC";
-        private const string HexShort = "CC3333";
+        private const string HexShort = "FF9E94";
 
         /// <summary>
         /// 창 위치를 세션 동안 기억한다. static인 이유는 인벤토리 창과 같다 - 이 컴포넌트는 씬 로드마다
@@ -684,7 +684,7 @@ namespace MakeGame.UI
                 int used = playerPanel.Buffer.Count;
                 int capacity = inventory.SlotCapacity;
                 playerCaption.text = $"내 소지품 {used}/{capacity}칸";
-                playerCaption.color = used >= capacity ? UIBuilder.DangerRed : UITheme.TextDim;
+                playerCaption.color = used >= capacity ? UITheme.DangerText : UITheme.TextDim;
             }
         }
 
@@ -706,7 +706,7 @@ namespace MakeGame.UI
             lastHeaderTier = tier;
 
             statusLabel.text = $"{used} / {capacity}" + (used >= capacity ? "  (가득 참)" : "");
-            statusLabel.color = used >= capacity ? UIBuilder.DangerRed
+            statusLabel.color = used >= capacity ? UITheme.DangerText
                 : (capacity > 0 && (float)used / capacity >= 0.8f ? SunstrokeGold : UITheme.TextPrimary);
 
             if (titleLabel != null)
@@ -851,7 +851,7 @@ namespace MakeGame.UI
 
             if (moved <= 0)
             {
-                ShowMessage($"소지품 칸이 모자라 {data.itemName}을(를) 꺼내지 못했다", UIBuilder.DangerRed);
+                ShowMessage($"소지품 칸이 모자라 {data.itemName}을(를) 꺼내지 못했다", UITheme.DangerText);
                 AudioManager.Instance?.PlayActionFail();
                 return;
             }
@@ -874,14 +874,14 @@ namespace MakeGame.UI
                 bool anyRoom = want > 1 && chest.CanAccept(data, 1);
                 ShowMessage(anyRoom
                     ? $"상자에 {data.itemName} {want}개가 다 들어가지 않는다 - 좌클릭으로 1개씩 넣어라"
-                    : $"상자가 가득 차 {data.itemName}을(를) 넣지 못했다", UIBuilder.DangerRed);
+                    : $"상자가 가득 차 {data.itemName}을(를) 넣지 못했다", UITheme.DangerText);
                 AudioManager.Instance?.PlayActionFail();
                 return;
             }
 
             if (!chest.TryDeposit(data, want))
             {
-                ShowMessage($"{data.itemName}을(를) 상자에 넣지 못했다", UIBuilder.DangerRed);
+                ShowMessage($"{data.itemName}을(를) 상자에 넣지 못했다", UITheme.DangerText);
                 AudioManager.Instance?.PlayActionFail();
                 return;
             }
@@ -908,7 +908,7 @@ namespace MakeGame.UI
                 return;
             }
 
-            ShowMessage(string.IsNullOrEmpty(failReason) ? "지금은 등급을 올릴 수 없다" : failReason, UIBuilder.DangerRed);
+            ShowMessage(string.IsNullOrEmpty(failReason) ? "지금은 등급을 올릴 수 없다" : failReason, UITheme.DangerText);
             AudioManager.Instance?.PlayActionFail();
         }
 

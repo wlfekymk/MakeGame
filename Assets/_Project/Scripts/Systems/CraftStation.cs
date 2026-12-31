@@ -132,7 +132,7 @@ namespace MakeGame.Systems
             BuildVisual();
 
             if (!IsPlacementTemplate)
-                transform.position = TerrainSampler.SnapToGround(transform.position);
+                transform.position = CaveVolume.SnapToGround(transform.position);
         }
 
         // ── 조회 ─────────────────────────────────────────────────────────────────
@@ -329,6 +329,10 @@ namespace MakeGame.Systems
             }
             visualBuilt = true;
 
+            if (StationModels.Attach(transform, StationModels.NameOf(kind)) != null)
+                return;
+
+            // 모델을 읽지 못했을 때만 아래의 예전 도형으로 대신한다.
             switch (kind)
             {
                 case CraftStationKind.Furnace:

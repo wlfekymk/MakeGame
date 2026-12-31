@@ -14,8 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: "정제 손도끼"
   description: "강철 날을 얹어 다시 벼린 손도끼. 채집량이 두 배가 되고 훨씬 오래 버틴다."
-  icon: {fileID: 21300000, guid: 978dd6cf290a81da8e34755ad3654b65, type: 3}
-  maxUses: 30
+  icon: {fileID: 21300000, guid: 10528bf80c3abd24fd75526dae385ce6, type: 3}
+  maxUses: 50
   blockedFromLargeIslandsByCurrent: 0
   isWeapon: 1
   weaponDamage: 20

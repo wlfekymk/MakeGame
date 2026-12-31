@@ -17,21 +17,32 @@ namespace MakeGame.Systems
         Aircraft,  // 경비행기를 수리해 떠나는 속성 경로 - 제목 "탈출"
 
         // [엔드게임 보스] 위 두 탈출 중 하나를 완성한 상태에서 **보스 3종의 트로피까지** 모은 경우.
+        // 배로는 출항을 고를 때, 경비행기로는 조건이 차는 순간에 판정한다.
         // 값을 중간에 끼워 넣지 않고 맨 뒤에 붙였다 - 이 enum은 세이브에 들어가지 않지만
         // (SaveData에 엔딩 종류 필드가 없다) 씬/프리팹에 int로 직렬화될 수 있는 형태라 규칙은 같다.
+        // → 이제 SaveData.seenEndings가 이 값을 비트 번호로 쓴다. **맨 뒤에만 추가할 것.**
         Trophy,    // 두 탈출 경로 중 하나 + 트로피 3개 - 제목 "정복"
+
+        // [섬에 남는 결말] 조건이 차도 저절로 나오지 않는다. 플레이어가 집(쉼터 Lv3)에서 직접 고른다.
+        Stay,      // 떠나지 않고 섬에서 살기로 한다 - 제목 "정착"
     }
 
     /// <summary>
-    /// 엔딩 달성 조건을 매 프레임 확인한다. 두 가지 엔딩 경로 중 먼저 달성한 쪽으로 게임을 종료시킨다.
+    /// 엔딩 달성 조건을 확인한다. 경비행기 엔딩만 조건이 차면 저절로 나오고, 배 엔딩과 섬에 남는 결말은
+    /// 플레이어가 직접 골라야 시작한다.
     /// 1) 탈출선(뗏목) 엔딩: 뗏목이 대양 항해 준비 완료(RaftStructure.IsOceanReady = 바닥판 6칸 이상 +
     ///    돛+키 또는 모터) + 상하지 않는 음식/물 확보 + 연료 확보
     ///    + 최소 경과 일수(requiredElapsedDays, Spec_11 기준 15일) 도달. 여러 단계를 밟아 꾸준히
-    ///    자원을 모으는 정공법 경로.
+    ///    자원을 모으는 정공법 경로. 조건이 차도 저절로 나오지 않고, 뗏목을 보고 Shift+상호작용 키를
+    ///    눌러 출항해야 한다(TryDepartFromInput). 이때 트로피가 3개면 정복이 된다.
     /// 2) 경비행기 수리 엔딩: 특대(XL) 섬의 경비행기 잔해(AircraftWreck)에서 엔진부품 등 희귀 재료를 모아
     ///    한 번에 수리를 완료하는 경로. AircraftRepairSystem.isRepairComplete + 최소 경과 일수
     ///    (aircraftRequiredElapsedDays, Design_MidGame 8장 기준 8일)를 함께 요구한다 - 예전에는
     ///    isRepairComplete 하나뿐이라 시간 조건이 0이었다(HasElapsedAircraftRequiredDays 주석 참고).
+    /// 3) 섬에 남는 결말: 쉼터 Lv3 + 직접 지은 집 + 물 증류기 + 최소 경과 일수(stayRequiredElapsedDays).
+    ///    배와 마찬가지로 자동으로 나오지 않고, 쉼터를 보고 Shift+상호작용 키를 눌러야 한다(TryStayFromInput).
+    ///
+    /// 엔딩은 종류마다 한 번씩 볼 수 있다. 본 종류는 seenEndings에 남고 저장 파일에도 들어간다.
     ///
     /// B4-1 (Spec_15 3단계 배선): SurvivalBalanceConfig를 선택적(nullable) 참조로 받는다.
     /// 폴백으로 읽는 config 필드 — requiredFoodCount ← endingRequiredFoodCount,
@@ -60,7 +71,11 @@ namespace MakeGame.Systems
         /// EndingUI가 같은 인스턴스를 재사용할 수 있도록 public이다(값을 캐시하지 않는다 - 뗏목은
         /// 씬 리로드마다 새 인스턴스가 되므로 죽은 참조를 들고 있으면 엔딩이 통째로 막힌다).
         /// </summary>
-        public RaftStructure Raft => raftStructure != null ? raftStructure : RaftStructure.Active;
+        public RaftStructure Raft => departingRaft != null ? departingRaft
+            : raftStructure != null ? raftStructure : RaftStructure.Active;
+
+        /// <summary>출항해서 배 엔딩을 보고 있는 뗏목. 여러 대일 때 통계가 그 뗏목을 가리키게 한다.</summary>
+        private RaftStructure departingRaft;
 
         [Tooltip("완성 여부를 확인할 경비행기 수리 시스템 (비워두면 경비행기 엔딩을 검사하지 않는다)")]
         public AircraftRepairSystem aircraftRepair;
@@ -78,6 +93,22 @@ namespace MakeGame.Systems
 
         [Tooltip("경비행기 엔딩에 필요한 최소 경과 일수 (Design_MidGame 8장 기준 8일). 0이면 이 조건을 끈다.")]
         public int aircraftRequiredElapsedDays = 8;
+
+        [Header("섬에 남는 결말")]
+        [Tooltip("섬에 남는 결말을 고를 수 있게 되는 최소 경과 일수. 배 엔딩(15일)보다 길게 둔다. 0이면 이 조건을 끈다.")]
+        public int stayRequiredElapsedDays = 20;
+
+        [Tooltip("섬에 남는 결말에 필요한 쉼터 단계")]
+        public int stayRequiredShelterLevel = 3;
+
+        [Tooltip("쉼터(섬에 남기)나 뗏목(출항)에서 상호작용 키와 함께 누르는 수식 키 (오른쪽 Shift도 인정한다)")]
+        public KeyCode choiceModifierKey = KeyCode.LeftShift;
+
+        /// <summary>씬에 살아 있는 판정기. 쉼터 상호작용·안내 문구·목표 창이 이 값으로 찾는다.</summary>
+        public static EndingChecker Active { get; private set; }
+
+        /// <summary>섬에 남는 경로에서 survivalClock 미연결 경고를 이미 남겼는지 여부(로그 스팸 방지).</summary>
+        private bool staySurvivalClockMissingWarned = false;
 
         /// <summary>survivalClock 미연결 경고를 이미 한 번 남겼는지 여부 (매 프레임 로그 스팸 방지용).</summary>
         private bool survivalClockMissingWarned = false;
@@ -117,7 +148,20 @@ namespace MakeGame.Systems
         public ItemData fuelItem;
         public int requiredFuelCount = 1;
 
-        private bool endingTriggered = false;
+        /// <summary>
+        /// 이미 본 엔딩의 비트마스크(비트 번호 = EndingKind 값). 예전에는 bool 하나(endingTriggered)라
+        /// 엔딩을 하나 보고 나면 같은 실행에서 다른 엔딩이 영영 나오지 않았다.
+        /// </summary>
+        private int seenEndings = 0;
+
+        /// <summary>
+        /// 이 기록이 없던 옛 저장(엔딩을 이미 본 상태)을 불러온 직후인지. 첫 판정에서 이미 성립해 있는
+        /// 탈출 엔딩을 "본 것"으로 적어, 불러오자마자 같은 엔딩이 다시 나오지 않게 한다.
+        /// </summary>
+        private bool absorbReadyEndings = false;
+
+        /// <summary>저장을 불러온 프레임. 지워진 옛 오브젝트가 아직 남아 있어 그 프레임에는 판정하지 않는다.</summary>
+        private int restoredFrame = -1;
 
         /// <summary>엔딩 연출 화면이 현재 표시 중인지 여부.</summary>
         private bool showEndingUI = false;
@@ -173,6 +217,15 @@ namespace MakeGame.Systems
         /// <summary>보스 트로피 엔딩 마지막 문장. 두 단어 제목 + 감탄사 없는 한 줄 규칙은 그대로다.</summary>
         private const string TrophyEndingSubtitle = "바다는 더 이상 당신을 붙잡지 못했다.";
 
+        /// <summary>섬에 남는 결말 제목.</summary>
+        private const string StayEndingTitle = "정착";
+
+        /// <summary>섬에 남는 결말의 마지막 문장.</summary>
+        private const string StayEndingSubtitle = "당신은 떠나지 않기로 했다.";
+
+        /// <summary>개발용 엔딩 미리보기가 쓰는 "제목|마지막 문장"(EndingUI.ApplyEndingMessage의 폴백 형식).</summary>
+        public const string StayEndingPreviewText = StayEndingTitle + "|" + StayEndingSubtitle;
+
         /// <summary>엔딩 연출 화면에 표시할 메시지.</summary>
         private string endingMessage = "";
 
@@ -185,8 +238,16 @@ namespace MakeGame.Systems
         /// <summary>달성한 엔딩의 종류. 아직 엔딩이 없으면 None이다.</summary>
         private EndingKind achievedEnding = EndingKind.None;
 
-        /// <summary>엔딩이 이미 달성되었는지 여부.</summary>
-        public bool EndingTriggered => endingTriggered;
+        /// <summary>엔딩을 하나라도 보았는지 여부.</summary>
+        public bool EndingTriggered => seenEndings != 0;
+
+        /// <summary>이미 본 엔딩의 비트마스크. SaveLoadController가 저장할 때 읽는다.</summary>
+        public int SeenEndings => seenEndings;
+
+        /// <summary>그 종류의 엔딩을 이미 보았는지 여부.</summary>
+        public bool HasSeenEnding(EndingKind kind) => (seenEndings & EndingBit(kind)) != 0;
+
+        private static int EndingBit(EndingKind kind) => kind == EndingKind.None ? 0 : 1 << (int)kind;
 
         /// <summary>
         /// 컴파일 차단 해제: UI/EndingUI.cs(새 UGUI 엔딩 화면)가 연출 화면을 표시/유지할지 판단하려면
@@ -241,7 +302,33 @@ namespace MakeGame.Systems
         /// </summary>
         private void Awake()
         {
+            Active = this;
             ApplyBalanceConfigFallback();
+        }
+
+        /// <summary>재컴파일(도메인 리로드)로 static이 비워진 뒤에도 다시 찾을 수 있게 등록한다.</summary>
+        private void OnEnable()
+        {
+            Active = this;
+        }
+
+        private void OnDestroy()
+        {
+            if (Active == this)
+                Active = null;
+        }
+
+        /// <summary>
+        /// 저장된 엔딩 기록으로 되돌린다(SaveLoadController가 불러올 때 부른다).
+        /// 과거 저장을 불러오면 그 뒤에 본 엔딩은 다시 볼 수 있다.
+        /// </summary>
+        /// <param name="savedSeenEndings">저장된 비트마스크. 이 필드가 없던 저장은 0이다.</param>
+        /// <param name="hadCompletedEnding">저장에 "첫 엔딩을 봤다"가 적혀 있는지.</param>
+        public void RestoreSeenEndings(int savedSeenEndings, bool hadCompletedEnding)
+        {
+            seenEndings = savedSeenEndings;
+            absorbReadyEndings = savedSeenEndings == 0 && hadCompletedEnding;
+            restoredFrame = Time.frameCount;
         }
 
         /// <summary>
@@ -292,8 +379,7 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 매 프레임 두 엔딩 경로의 조건을 확인하고, 성립한 것 중 우선순위가 높은 쪽을 트리거한다
-        /// (동시 성립 규칙은 ResolveAchievableEnding 주석 참고 - 검사 "순서"가 아니라 명시적 우선순위다).
+        /// 매 프레임 저절로 나오는 엔딩(경비행기, 경비행기로 이룬 정복)의 조건을 확인해 트리거한다.
         /// 엔딩 연출 화면이 떠 있는 동안에는 계속하기 입력만 감시한다.
         /// </summary>
         private void Update()
@@ -310,8 +396,14 @@ namespace MakeGame.Systems
                 return;
             }
 
-            if (endingTriggered)
+            if (restoredFrame == Time.frameCount)
                 return;
+
+            if (absorbReadyEndings)
+            {
+                absorbReadyEndings = false;
+                seenEndings |= GetReadyAutomaticEndings();
+            }
 
             EndingKind kind = ResolveAchievableEnding();
             if (kind != EndingKind.None)
@@ -319,68 +411,36 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 이번 프레임에 성립한 엔딩 중 **우선순위가 가장 높은 것**을 고른다. 아무것도 성립하지 않으면 None.
-        ///
-        /// [디렉터 결정 - 배 우선은 의도다] 두 조건이 같은 프레임에 동시에 성립할 수 있다(배 조건이
-        /// 15일 경과로 오래 대기하는 동안 경비행기 수리를 끝내두면 실제로 일어난다). 예전에는 Update가
-        /// 배를 먼저 검사하고 return 하는 **코드 순서의 부산물**로 배가 이겼고, 그것이 판단인지 우연인지
-        /// 코드에서 읽을 수 없었다(qa-reviewer 지적).
-        ///
-        /// 확정: **동시 성립 시 배 엔딩("귀환")을 보여준다.** 뗏목은 바닥판 6칸 + 돛·키 + 비축 물자 +
-        /// 경과 15일을 요구하는 훨씬 긴 경로다(Design_Progression.md 4장: 경비행기가 재료 4배·시간
-        /// 3~5배 싸다). 둘 다 달성했다면 더 어려운 쪽의 결말을 보여주는 것이 플레이어가 실제로 한 일에
-        /// 대한 정확한 응답이다.
-        ///
-        /// 구현도 순서에 의존하지 않게 바꿨다 - 아래 두 if의 위치를 뒤바꿔도 결과가 뒤집히지 않는다.
-        /// 우선순위는 GetEndingPriority 한 곳에만 있다.
+        /// 저절로 나올 엔딩 중 아직 보지 않은 것을 고른다. 없으면 None.
+        /// 정복은 탈출 조건 위에 얹힌 결말이라 함께 성립하면 정복을 보여준다.
+        /// 배 엔딩과 섬에 남는 결말은 플레이어가 고르는 것이라 여기서 다루지 않는다.
         /// </summary>
         private EndingKind ResolveAchievableEnding()
         {
-            EndingKind best = EndingKind.None;
+            int candidates = GetReadyAutomaticEndings() & ~seenEndings;
 
-            // 두 조건 모두 읽기 전용 판정이라(인벤토리 개수 조회 / bool 필드 읽기) 둘 다 평가해도
-            // 부작용이 없다. 먼저 성립한 쪽에서 빠져나가지 않는 이유가 이것이다.
-            bool boatReady = CheckBoatEndingConditions();
-            if (boatReady)
-                best = HigherPriority(best, EndingKind.Boat);
-
-            bool aircraftReady = aircraftRepair != null && aircraftRepair.isRepairComplete
-                && HasElapsedAircraftRequiredDays();
-            if (aircraftReady)
-                best = HigherPriority(best, EndingKind.Aircraft);
-
-            // [엔드게임 보스] 세 번째 엔딩. **기존 두 엔딩의 조건을 한 글자도 건드리지 않는다** -
-            // 탈출 수단(뗏목 또는 경비행기)이 이미 성립한 그 프레임에, 트로피 3개까지 있으면
-            // 결말만 더 높은 것으로 바뀐다. 그래서 보스를 한 마리도 잡지 않은 플레이는 예전과
-            // 100% 같고, 보스를 잡았다고 해서 엔딩이 **더 일찍** 나는 일도 없다.
-            if ((boatReady || aircraftReady) && BossCreature.AllTrophiesCollected)
-                best = HigherPriority(best, EndingKind.Trophy);
-
-            return best;
-        }
-
-        /// <summary>두 엔딩 종류 중 우선순위가 높은 쪽을 돌려준다(동점이면 a).</summary>
-        private static EndingKind HigherPriority(EndingKind a, EndingKind b)
-        {
-            return GetEndingPriority(b) > GetEndingPriority(a) ? b : a;
+            if ((candidates & EndingBit(EndingKind.Trophy)) != 0)
+                return EndingKind.Trophy;
+            if ((candidates & EndingBit(EndingKind.Aircraft)) != 0)
+                return EndingKind.Aircraft;
+            return EndingKind.None;
         }
 
         /// <summary>
-        /// 동시 성립 시의 우선순위. **값이 클수록 먼저 보여준다.** 이 게임의 엔딩 우선순위를 정의하는
-        /// 유일한 지점이므로, 순서를 바꾸고 싶으면 여기 숫자만 고치면 된다(Update의 검사 순서가 아니라).
+        /// 지금 조건이 성립한, 저절로 나오는 엔딩의 비트마스크. 이미 봤는지는 따지지 않는다.
+        /// 배 조건은 여기서 보지 않는다 - 뗏목이 준비돼도 출항을 고르기 전에는 아무 일도 없어야 한다.
         /// </summary>
-        private static int GetEndingPriority(EndingKind kind)
+        private int GetReadyAutomaticEndings()
         {
-            switch (kind)
-            {
-                // [엔드게임 보스] 트로피 엔딩은 "탈출 조건 + 보스 3종"이라 두 경로 어느 쪽보다도
-                // 엄격하게 위에 얹힌 조건이다. 동시 성립은 정의상 항상 일어나므로(트로피 엔딩은
-                // 다른 하나가 성립해야만 성립한다) 여기가 가장 높아야 세 번째 결말이 실제로 보인다.
-                case EndingKind.Trophy: return 3;
-                case EndingKind.Boat: return 2;      // 더 긴 경로 - 동시 성립 시 이쪽을 보여준다
-                case EndingKind.Aircraft: return 1;
-                default: return 0;                   // None
-            }
+            bool aircraftReady = aircraftRepair != null && aircraftRepair.isRepairComplete
+                && HasElapsedAircraftRequiredDays();
+            if (!aircraftReady)
+                return 0;
+
+            int ready = EndingBit(EndingKind.Aircraft);
+            if (BossCreature.AllTrophiesCollected)
+                ready |= EndingBit(EndingKind.Trophy);
+            return ready;
         }
 
         /// <summary>
@@ -397,36 +457,70 @@ namespace MakeGame.Systems
             return Time.unscaledTime - endingShownAtUnscaledTime >= ContinueKeyFallbackSeconds;
         }
 
+        // ── 배 엔딩: 출항 ─────────────────────────────────────────────────────────────────────
+
+        /// <summary>지금 출항하면 보게 될 엔딩. 트로피가 3개면 정복, 아니면 귀환이다.</summary>
+        private static EndingKind DepartEnding =>
+            BossCreature.AllTrophiesCollected ? EndingKind.Trophy : EndingKind.Boat;
+
+        /// <summary>출항으로 볼 엔딩이 아직 남아 있는지. 이미 본 결말이면 안내도 하지 않는다.</summary>
+        public bool CanChooseDepart => !HasSeenEnding(DepartEnding);
+
         /// <summary>
-        /// 배 엔딩의 모든 조건(뗏목 대양 준비 완료, 식량/식수, 연료, 최소 경과 일수)을 만족하는지 확인한다.
-        /// 경과 일수 조건 추가(B2-2, Spec_11): 배를 지나치게 빨리(초반 몇 시간 만에) 완성해 탈출해버리면
-        /// 생존 게임의 긴장감을 충분히 느끼기 전에 끝나버린다는 기획 의도를 반영해, 최소 경과 일수
-        /// (requiredElapsedDays) 조건을 추가했다.
+        /// 이 뗏목으로 출항할 수 있는지 확인한다. 할 수 있으면 null, 아니면 모자란 조건 하나를 짧은
+        /// 문구로 돌려준다. 안내 문구와 실제 판정이 이 결과 하나를 쓴다. 뗏목이 여러 대일 수 있으므로
+        /// 대표 뗏목이 아니라 **보고 있는 뗏목**을 받는다.
+        ///
+        /// 최소 경과 일수(B2-2, Spec_11)는 배를 지나치게 빨리 완성해 생존의 긴장감을 느끼기 전에
+        /// 끝나버리는 것을 막는 조건이다. 아이템 칸이 비어 있으면 그 비축 조건은 검사하지 않는다.
         /// </summary>
-        private bool CheckBoatEndingConditions()
+        public string GetDepartBlocker(RaftStructure raft)
         {
-            var raft = Raft;
-            if (raft == null || inventory == null)
+            if (raft == null)
+                return "뗏목";
+            if (raft.BaseTileCount < RaftStructure.OceanReadyTileCount)
+                return $"바닥판 {raft.BaseTileCount}/{RaftStructure.OceanReadyTileCount}칸";
+            if (!raft.IsOceanReady)
+                return "돛과 키, 또는 모터";
+
+            string supplies = GetSupplyBlocker(nonPerishableFoodItem, requiredFoodCount)
+                ?? GetSupplyBlocker(waterSupplyItem, requiredWaterCount)
+                ?? GetSupplyBlocker(fuelItem, requiredFuelCount);
+            if (supplies != null)
+                return supplies;
+
+            return HasElapsedRequiredDays()
+                ? null
+                : $"지낸 날 {survivalClock.ElapsedDays}/{requiredElapsedDays}일";
+        }
+
+        private string GetSupplyBlocker(ItemData item, int required)
+        {
+            if (item == null)
+                return null;
+
+            int have = inventory != null ? inventory.GetItemCount(item) : 0;
+            return have >= required ? null : $"{item.itemName} {have}/{required}";
+        }
+
+        /// <summary>
+        /// 뗏목을 보고 상호작용 키를 눌렀을 때, 수식 키(Shift)도 누르고 있고 조건이 찼으면 출항한다.
+        /// 시작했으면 true. false면 부른 쪽이 원래 동작(제작 창·조종)을 이어서 한다.
+        /// </summary>
+        public bool TryDepartFromInput(RaftStructure raft)
+        {
+            return IsChoiceModifierHeld() && TryDepart(raft);
+        }
+
+        /// <summary>조건이 찼고 아직 보지 않은 결말이면 출항해서 배 엔딩을 시작한다. 시작했으면 true.</summary>
+        public bool TryDepart(RaftStructure raft)
+        {
+            if (showEndingUI || !CanChooseDepart || GetDepartBlocker(raft) != null)
                 return false;
 
-            // [뗏목 재배선] 예전 조건은 "3단계 도면+재료를 다 넣었는가"(BoatConstructionSystem)였다.
-            // 이제는 해안에 실제로 지은 뗏목이 **대양에 나갈 수 있는 모양인가**를 본다:
-            // 바닥판 OceanReadyTileCount칸 이상 + 방향을 유지할 수 있는 추진(돛+키 또는 모터).
-            // 보급품(비상식량 12 / 생수 12 / 연료 1)과 최소 경과 15일 조건은 한 글자도 바뀌지 않았다.
-            bool boatComplete = raft.IsOceanReady;
-
-            bool hasEnoughFood = nonPerishableFoodItem == null
-                || inventory.GetItemCount(nonPerishableFoodItem) >= requiredFoodCount;
-
-            bool hasEnoughWater = waterSupplyItem == null
-                || inventory.GetItemCount(waterSupplyItem) >= requiredWaterCount;
-
-            bool hasEnoughFuel = fuelItem == null
-                || inventory.GetItemCount(fuelItem) >= requiredFuelCount;
-
-            bool hasElapsedEnoughDays = HasElapsedRequiredDays();
-
-            return boatComplete && hasEnoughFood && hasEnoughWater && hasEnoughFuel && hasElapsedEnoughDays;
+            departingRaft = raft;
+            TriggerEnding(DepartEnding);
+            return true;
         }
 
         /// <summary>
@@ -460,6 +554,57 @@ namespace MakeGame.Systems
         {
             return HasElapsedDaysOrWarn(aircraftRequiredElapsedDays, "경비행기",
                 ref aircraftSurvivalClockMissingWarned);
+        }
+
+        // ── 섬에 남는 결말 ────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 이 쉼터에서 섬에 남기로 할 수 있는지 확인한다. 고를 수 있으면 null, 아니면 모자란 조건
+        /// 하나를 짧은 문구로 돌려준다. 안내 문구·목표 창·실제 판정이 모두 이 결과 하나를 쓴다.
+        ///
+        /// 집과 물 증류기는 목표 기록(QuestSystem)을 본다. 한 번 해낸 일은 저장에 남으므로, 집 안에
+        /// 서 있을 때만 판정되는 실내 검사를 여기서 다시 하지 않아도 된다.
+        /// </summary>
+        public string GetStayBlocker(Shelter shelter)
+        {
+            if (shelter == null || shelter.level < stayRequiredShelterLevel)
+                return $"쉼터 Lv{stayRequiredShelterLevel}";
+
+            var quests = QuestSystem.Instance;
+            if (quests == null || !quests.IsCompleted(QuestSystem.HouseQuestId))
+                return "벽과 지붕을 갖춘 집";
+            if (!quests.IsCompleted(QuestSystem.WaterStillQuestId))
+                return "물 증류기";
+
+            if (!HasElapsedDaysOrWarn(stayRequiredElapsedDays, "섬에 남는", ref staySurvivalClockMissingWarned))
+                return $"지낸 날 {survivalClock.ElapsedDays}/{stayRequiredElapsedDays}일";
+
+            return null;
+        }
+
+        /// <summary>
+        /// 쉼터를 보고 상호작용 키를 눌렀을 때, 수식 키(Shift)도 누르고 있고 조건이 찼으면 섬에 남는
+        /// 결말을 시작한다. 시작했으면 true. false면 부른 쪽이 원래 동작(취침·집 짓기)을 이어서 한다.
+        /// </summary>
+        public bool TryStayFromInput(Shelter shelter)
+        {
+            return IsChoiceModifierHeld() && TryStay(shelter);
+        }
+
+        private bool IsChoiceModifierHeld()
+        {
+            return Input.GetKey(choiceModifierKey)
+                || (choiceModifierKey == KeyCode.LeftShift && Input.GetKey(KeyCode.RightShift));
+        }
+
+        /// <summary>조건이 찼고 아직 보지 않았으면 섬에 남는 결말을 시작한다. 시작했으면 true.</summary>
+        public bool TryStay(Shelter shelter)
+        {
+            if (showEndingUI || HasSeenEnding(EndingKind.Stay) || GetStayBlocker(shelter) != null)
+                return false;
+
+            TriggerEnding(EndingKind.Stay);
+            return true;
         }
 
         /// <summary>
@@ -498,6 +643,7 @@ namespace MakeGame.Systems
             {
                 case EndingKind.Aircraft: return AircraftEndingTitle;
                 case EndingKind.Trophy: return TrophyEndingTitle;
+                case EndingKind.Stay: return StayEndingTitle;
                 default: return BoatEndingTitle;
             }
         }
@@ -509,6 +655,7 @@ namespace MakeGame.Systems
             {
                 case EndingKind.Aircraft: return AircraftEndingSubtitle;
                 case EndingKind.Trophy: return TrophyEndingSubtitle;
+                case EndingKind.Stay: return StayEndingSubtitle;
                 default: return BoatEndingSubtitle;
             }
         }
@@ -523,7 +670,12 @@ namespace MakeGame.Systems
             string title = GetEndingTitle(kind);
             string subtitle = GetEndingSubtitle(kind);
 
-            endingTriggered = true;
+            // 같은 순간에 함께 성립해 있던 탈출 엔딩도 본 것으로 적는다. 적지 않으면 "계속하기"를 누른
+            // 바로 다음 프레임에 우선순위가 낮은 엔딩이 연달아 나온다. 정복은 두 탈출보다 높은 결말이라
+            // 나중에 다른 탈출 수단을 완성해도 낮은 결말로 되돌아가지 않게 둘 다 적는다.
+            seenEndings |= EndingBit(kind) | GetReadyAutomaticEndings();
+            if (kind == EndingKind.Trophy)
+                seenEndings |= EndingBit(EndingKind.Boat) | EndingBit(EndingKind.Aircraft);
             achievedEnding = kind;
             endingTitle = title;
             endingSubtitle = subtitle;
@@ -560,6 +712,7 @@ namespace MakeGame.Systems
         public void DismissEndingUI()
         {
             showEndingUI = false;
+            departingRaft = null;
             endingPresentationFinished = false; // 다음 엔딩은 다시 연출부터 시작한다
             Time.timeScale = 1f;
 

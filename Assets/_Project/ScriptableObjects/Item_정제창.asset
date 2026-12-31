@@ -14,8 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: "정제 창"
   description: "강철 촉을 박아 다시 만든 창. 근접과 투척 모두 기본 창보다 훨씬 강하다."
-  icon: {fileID: 21300000, guid: f3ddccc1c81ffa1ee8105a8c1a3b92ab, type: 3}
-  maxUses: 25
+  icon: {fileID: 21300000, guid: b3e0892091ec8bf9de5060d32937318e, type: 3}
+  maxUses: 40
   blockedFromLargeIslandsByCurrent: 0
   isWeapon: 1
   weaponDamage: 25

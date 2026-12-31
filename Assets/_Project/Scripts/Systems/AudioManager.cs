@@ -37,6 +37,7 @@ namespace MakeGame.Systems
         private AudioClip clipStageComplete;
         private AudioClip clipSaveOrLoad;
         private AudioClip clipBreak;
+        private AudioClip clipExplosion;
         private AudioClip clipOceanAmbient;
         private AudioClip clipRainAmbient;
         private AudioClip clipUnderwaterAmbient;
@@ -144,7 +145,7 @@ namespace MakeGame.Systems
             clipStageComplete = ProceduralAudioClipGenerator.CreateChord(new float[] { 523f, 659f, 784f }, 0.4f); // 배 제작 단계 완료: 3화음 팡파르
             clipSaveOrLoad = ProceduralAudioClipGenerator.CreateBeep(1046f, 0.06f); // 저장/불러오기: 짧은 확인음
             clipBreak = ProceduralAudioClipGenerator.CreateBeep(420f, 0.16f, 70f); // 도구/무기 파손: 뚝 끊기듯 빠르게 떨어지는 저음
-            clipOceanAmbient = ProceduralAudioClipGenerator.CreateOceanAmbientLoop(18f); // 파도 배경음 루프 (4초 -> 18초로 확장, 저주파 2중 주기로 불균일하게)
+            clipExplosion = ProceduralAudioClipGenerator.CreateNoiseBurst(0.9f); // 다이너마이트 폭발: 길게 잦아드는 소음
             clipRainAmbient = ProceduralAudioClipGenerator.CreateRainAmbientLoop(12f); // 비 배경음 루프 (4초 -> 12초로 확장. WeatherSystem이 비가 올 때만 재생)
             clipUnderwaterAmbient = ProceduralAudioClipGenerator.CreateUnderwaterAmbientLoop(6f); // 수중 앰비언스 루프 (UnderwaterAmbience가 수중 진입/이탈 시 페이드로 켜고 끈다)
 
@@ -211,6 +212,13 @@ namespace MakeGame.Systems
         /// 없어, 전투 중 손도끼가 갑자기 없어진 이유를 플레이어가 알아채기 어려웠다. 파손 시 재생한다.
         /// </summary>
         public void PlayBreak() => PlaySfx(clipBreak);
+
+        /// <summary>다이너마이트가 터질 때 재생한다. 멀수록 작게 들린다.</summary>
+        public void PlayExplosion(Vector3 position)
+        {
+            if (clipExplosion != null)
+                AudioSource.PlayClipAtPoint(clipExplosion, position, sfxVolume);
+        }
 
         /// <summary>
         /// 품질 개선(#18): 치료 아이템(붕대/해독제/부목) 사용 성공 시 재생한다. 예전에는 PlayCraftSuccess를
@@ -280,11 +288,17 @@ namespace MakeGame.Systems
             sfxSource.PlayOneShot(clip, sfxVolume);
         }
 
-        /// <summary>파도 배경음 루프 재생을 시작한다.</summary>
+        /// <summary>
+        /// 절차 합성 파도 루프를 시작한다. 지금은 IslandAmbience가 해안 거리에 반응하는 파도를 맡으므로,
+        /// 그 음원 파일이 없을 때만 쓰는 예비다(둘을 같이 틀면 파도가 두 겹이 된다).
+        /// </summary>
         private void PlayAmbientOcean()
         {
-            if (clipOceanAmbient == null || bgmSource == null)
+            if (bgmSource == null || IslandAmbience.HasSurf)
                 return;
+
+            if (clipOceanAmbient == null)
+                clipOceanAmbient = ProceduralAudioClipGenerator.CreateOceanAmbientLoop(18f);
 
             bgmSource.clip = clipOceanAmbient;
             bgmSource.volume = bgmVolume;

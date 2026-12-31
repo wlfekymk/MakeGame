@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc03dbb5ea3a2a44ea5624a49b0aa223, type: 3}
+  m_Name: Recipe_화약
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
+  recipeName: 화약
+  description: "천둥석과 불씨버섯의 기운을 한데 모아 반짝이는 가루로 바꾼다. (제작대 필요)"
+  requiredMaterials:
+  - item: {fileID: 11400000, guid: de0febcdb916e27962d7d3b087e3093f, type: 2}
+    quantity: 2
+  - item: {fileID: 11400000, guid: 45a9d25c72a338c3e68a6f30e1081f12, type: 2}
+    quantity: 2
+  resultItem: {fileID: 11400000, guid: d5f5f8a22170c2d68a2711e69f6dc25f, type: 2}
+  resultQuantity: 2
+  requiredSkill: 1
+  requiredSkillLevel: 2
+  experienceReward: 16

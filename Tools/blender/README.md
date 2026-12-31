@@ -7,11 +7,12 @@
 ```bash
 cd /path/to/MakeGame && python3 Tools/blender/units/rock.py       # rock_a~e
 cd /path/to/MakeGame && python3 Tools/blender/units/rockforms.py  # rock_mega/rubble/stack/cliff 7종
-cd /path/to/MakeGame && python3 Tools/blender/units/palm.py       # palm_a~f
-cd /path/to/MakeGame && python3 Tools/blender/units/bamboo.py     # bamboo_a~f
-cd /path/to/MakeGame && python3 Tools/blender/units/bush.py       # bush_a/b
+cd /path/to/MakeGame && python3 Tools/textures/foliage_atlas.py    # 잎 아틀라스(색+알파, 노멀)
+cd /path/to/MakeGame && python3 Tools/blender/units/flora.py      # palm, bamboo, tree, bush, 고사리와 꽃 전부 (numpy만 필요)
 cd /path/to/MakeGame && python3 Tools/blender/units/grass.py      # grass_a/b
 cd /path/to/MakeGame && python3 Tools/blender/units/driftwood.py  # crate_a/barrel_a/plankpile_a
+cd /path/to/MakeGame && python3 Tools/blender/units/boss_sculpt.py  # boss_a~c + 피부 텍스처 (pip: bpy scikit-image scipy pillow)
+cd /path/to/MakeGame && python3 Tools/blender/units/wildlife_sculpt.py   # wild_* 섬 생물 9종. 찍히는 WILD_RIG의 offset을 WildlifeVisual.Rigs에 옮긴다
 ```
 
 - Blender GUI 가 필요 없다. `bpy` 가 pip 모듈로 설치돼 있다(Blender 5.0.1 / Python 3.11).
@@ -125,13 +126,13 @@ md5 대조함) - 새 변종은 별도 빌더(rock) 또는 기본값이 기존 �
 | | `rock_stack_a` 겹바위 3덩이 | 4,454 | 2.60 × 3.30 × 2.35 | 〃 |
 | | `rock_cliff_a` 절벽(일자) | 7,028 | 8.50 × 5.90 × 4.20 (**y −0.5 부터**) | 〃 |
 | | `rock_cliff_b` 절벽(凹 굽음) | 7,028 | 9.50 × 6.70 × 4.60 (**y −0.5 부터**) | 〃 |
-| `units/palm.py` | `palm_a` | 1,388 | 3.52 × 5.30 × 3.82 | 줄기 cylinder `bark.png` 0.55m · 잎 planar `frond.png` |
+| (3단계 전 기록, 지금은 `units/flora.py`) | `palm_a` | 1,388 | 3.52 × 5.30 × 3.82 | 줄기 cylinder `bark.png` 0.55m · 잎 planar `frond.png` |
 | | `palm_b` | 1,652 | 4.39 × 6.79 × 4.75 | 〃 |
 | | `palm_c` | 1,784 | 5.55 × 7.95 × 5.30 | 〃 |
 | | `palm_d` 어린 나무 | 1,004 | 3.25 × 3.29 × 3.08 | 〃 |
 | | `palm_e` 폭풍 노목 | 2,024 | 5.10 × 7.41 × 4.57 | 〃 |
 | | `palm_f` 곧은 장년목 | 1,424 | 5.01 × 6.52 × 5.11 | 〃 |
-| `units/bamboo.py` | `bamboo_a` | 1,356 | 3.06 × 3.35 × 2.18 | 줄기 cylinder `bamboo.png` 0.30m ×2 · 잎 planar `frond.png` |
+| (3단계 전 기록, 지금은 `units/flora.py`) | `bamboo_a` | 1,356 | 3.06 × 3.35 × 2.18 | 줄기 cylinder `bamboo.png` 0.30m ×2 · 잎 planar `frond.png` |
 | | `bamboo_b` | 1,748 | 2.75 × 3.88 × 2.91 | 〃 |
 | | `bamboo_c` | 1,768 | 2.38 × 4.46 × 2.72 | 〃 |
 | | `bamboo_d` 어린 포기 | 508 | 1.92 × 2.04 × 2.35 | 〃 |

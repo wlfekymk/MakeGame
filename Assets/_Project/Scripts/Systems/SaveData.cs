@@ -291,6 +291,69 @@ namespace MakeGame.Systems
         [Header("밭 (농사)")]
         [Tooltip("설치된 밭 각각의 위치·회전과 심어 둔 작물·성장 진행도.")]
         public List<FarmPlotSaveEntry> farmPlots = new List<FarmPlotSaveEntry>();
+
+        // ── 상태 이상의 남은 시간 ─────────────────────────────────────────────────────────
+        // **맨 끝에 추가만 했다**(JsonUtility 관례). 이 필드가 없는 옛 세이브는 0으로 읽히고,
+        // SurvivalStats.RestoreStatusEffects가 "상태는 켜져 있는데 0"을 처음 값(출혈 30초·중독 45초)으로 채운다.
+
+        [Header("상태 이상 남은 시간")]
+        [Tooltip("중독이 저절로 나을 때까지 남은 시간(초).")]
+        public float poisonSecondsRemaining;
+
+        [Tooltip("출혈이 저절로 멎을 때까지 남은 시간(초).")]
+        public float bleedingSecondsRemaining;
+
+        // ── 목표 완료 기록 ────────────────────────────────────────────────────────────────
+        // **맨 끝에 추가만 했다**(JsonUtility 관례). 이 필드가 없는 옛 세이브는 빈 목록으로 읽히고,
+        // QuestSystem.RestoreCompleted가 현재 상태로 다시 판정한다. saveContentVersion은 올리지 않는다.
+
+        [Header("목표 완료 기록")]
+        [Tooltip("한 번 완료하면 유지되는 목표의 id 목록(QuestSystem).")]
+        public List<string> completedQuestIds = new List<string>();
+
+        // ── 지형 판 번호 ──────────────────────────────────────────────────────────────────
+        // 지형이 바뀌면 옛 저장의 플레이어·건축물·상자 좌표가 땅속이나 공중이 된다. 옮겨 주지 않고
+        // **불러오지 않는다**(사용자 결정, 2026-12-31: 옛 저장과의 호환은 포기한다). 이 필드가 없는
+        // 저장은 0으로 읽혀 "이전 지형"이 된다. 파일은 지우지 않는다.
+
+        [Header("지형 판 번호")]
+        [Tooltip("저장할 때의 지형 판 번호. 지금 번호와 다르면 이어할 수 없다.")]
+        public int terrainVersion;
+
+        /// <summary>
+        /// 지금 지형의 판 번호. **섬의 높이나 모양, 위치가 바뀌는 작업을 합칠 때마다 1씩 올린다**
+        /// (색·재질·풀만 바뀌면 올리지 않는다). 올리면 그 전의 저장은 모두 이어할 수 없게 된다.
+        /// </summary>
+        public const int CurrentTerrainVersion = 7;
+
+        // ── 본 엔딩 기록 ──────────────────────────────────────────────────────────────────
+        // **맨 끝에 추가만 했다.** 이 필드가 없는 옛 세이브는 0으로 읽히고, 엔딩을 이미 본 저장이면
+        // EndingChecker.RestoreSeenEndings가 지금 성립해 있는 엔딩을 본 것으로 적는다.
+
+        [Header("본 엔딩 기록")]
+        [Tooltip("이미 본 엔딩의 비트마스크(비트 번호 = EndingKind 값).")]
+        public int seenEndings;
+
+        // **맨 끝에 추가만 했다.** 이 필드가 없는 옛 세이브는 빈 목록으로 읽히고, 애완동물이 없다는 뜻이다.
+
+        [Header("애완동물")]
+        [Tooltip("길들인 동물 목록. 야생 짐승과 친해지던 정도는 저장하지 않는다.")]
+        public List<PetSaveEntry> pets = new List<PetSaveEntry>();
+
+        // ── 깊은 바다 난파선 ──────────────────────────────────────────────────────────────
+        // **맨 끝에 추가만 했다.** 이 필드가 없는 옛 세이브는 빈 목록으로 읽히고, 그때는 모든 지점이 가득 찬 상태다.
+
+        [Header("깊은 바다 난파선")]
+        [Tooltip("손댄 수거 지점의 남은 개수(DeepWreckSpawner).")]
+        public List<DeepWreckLootEntry> deepWreckLoot = new List<DeepWreckLootEntry>();
+    }
+
+    /// <summary>깊은 난파선 수거 지점 하나. key = 섬 번호 x 100 + 지점 번호.</summary>
+    [System.Serializable]
+    public class DeepWreckLootEntry
+    {
+        public int key;
+        public int remaining;
     }
 
     /// <summary>
@@ -320,7 +383,7 @@ namespace MakeGame.Systems
         [Tooltip("작물이 심겨 있는지. false이면 아래 두 값은 무시된다(빈 밭).")]
         public bool hasCrop;
 
-        [Tooltip("작물 종류(= FarmCropKind의 정수값). 0 = 야자 묘목 · 1 = 해조류 · 2 = 약초.")]
+        [Tooltip("작물 종류(= FarmCropKind의 정수값). 0 = 야자 묘목 · 1 = 해조류 · 2 = 약초 · 3 = 고구마 · 4 = 옥수수 · 5 = 토마토 · 6 = 딸기.")]
         public int cropKind;
 
         [Tooltip("지금까지 쌓인 성장 시간(게임 내 초). 작물의 총 성장 시간에 도달하면 수확할 수 있다.")]
@@ -328,6 +391,12 @@ namespace MakeGame.Systems
 
         [Tooltip("물주기 효과가 남아 있는 시간(게임 내 초). 0이면 마른 상태다.")]
         public float wateredSecondsRemaining;
+
+        [Tooltip("이번 수확에 쓸 거름을 줬는지.")]
+        public bool fertilized;
+
+        [Tooltip("이 포기에서 이미 거둔 횟수(여러 번 따는 작물).")]
+        public int harvestsTaken;
     }
 
     /// <summary>

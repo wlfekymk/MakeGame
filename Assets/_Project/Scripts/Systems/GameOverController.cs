@@ -187,6 +187,8 @@ namespace MakeGame.Systems
                     return "섬의 포식자에게 목숨을 잃었습니다.";
                 case DamageCause.SharkAttack:
                     return "바닷속에서 상어의 습격을 받아 목숨을 잃었습니다.";
+                case DamageCause.Explosion:
+                    return "다이너마이트 폭발에 휘말려 목숨을 잃었습니다.";
                 default:
                     return "무인도에서 생존하지 못했습니다.";
             }

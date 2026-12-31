@@ -48,11 +48,14 @@ namespace MakeGame.Systems
         /// <summary>스커트 오브젝트 이름 접두사. "Island_"로 시작하지 않는 것이 TerrainSampler 안전의 전제다.</summary>
         public const string SeabedNamePrefix = "Seabed_";
 
-        /// <summary>각도 분할 수. 요구 범위 48~64 안. 56 × (7+1)링 = 정점 448 ≤ 섬당 상한 500.</summary>
+        /// <summary>각도 분할 수. 요구 범위 48~64 안. 56 × (7+1)링 = 정점 448. 섬과 맞닿는 고리만 섬 테두리의 칸 수를 쓴다.</summary>
         private const int AngularSegments = 56;
 
         /// <summary>반경 방향 링 수(요구 범위 6~8). 링 경계는 rings+1개다.</summary>
         private const int RadialRings = 7;
+
+        /// <summary>섬 테두리에서 바닥을 띄우는 높이(m). 섬의 모래 덮개(IslandMeshGenerator.GroundCapOffset 0.08m)와 이어지게 한다.</summary>
+        private const float RimCover = 0.09f;
 
         /// <summary>스커트 외곽에서 도달하는 목표 수심(m, 해수면 기준).</summary>
         private const float OuterDepth = -18f;
@@ -125,7 +128,7 @@ namespace MakeGame.Systems
             };
 
             // ── 환형 메시 생성 ──────────────────────────────────────────────────────
-            int vertexCount = (RadialRings + 1) * AngularSegments;
+            int vertexCount = (RadialRings + 1) * AngularSegments + rimHeights.Length * 3;
             var vertices = new Vector3[vertexCount];
             var uvs = new Vector2[vertexCount];
 
@@ -152,9 +155,49 @@ namespace MakeGame.Systems
                 }
             }
 
-            var triangles = new int[RadialRings * AngularSegments * 6];
+            // 섬과 맞닿는 고리는 섬 테두리의 정점 자리를 그대로 쓴다. 칸 수가 다르면 들쭉날쭉한 테두리에서 틈이 벌어진다.
+            int rimStart = (RadialRings + 1) * AngularSegments;
+            int rimCount = rimHeights.Length;
+            for (int i = 0; i < rimCount; i++)
+            {
+                float angle = (float)i / rimCount * Mathf.PI * 2f;
+                float x = Mathf.Cos(angle) * radius;
+                float z = Mathf.Sin(angle) * radius;
+                vertices[rimStart + i] = new Vector3(x, rimHeights[i] + RimCover, z);
+                uvs[rimStart + i] = new Vector2(x * uvScale, z * uvScale);
+                // 섬 쪽으로 늘어뜨린 얇은 치마. 섬의 모래 덮개와 1cm 어긋난 틈으로 물빛이 검은 선처럼 비치던 것을 막는다.
+                vertices[rimStart + rimCount + i] = vertices[rimStart + i];
+                vertices[rimStart + rimCount * 2 + i] = vertices[rimStart + i] + Vector3.down * 0.3f;
+                uvs[rimStart + rimCount + i] = uvs[rimStart + rimCount * 2 + i] = uvs[rimStart + i];
+            }
+
+            var triangles = new int[((RadialRings - 1) * AngularSegments * 2 + rimCount * 3 + AngularSegments) * 3];
             int t = 0;
-            for (int ring = 0; ring < RadialRings; ring++)
+            for (int i = 0; i < rimCount; i++)
+            {
+                int next = (i + 1) % rimCount;
+                int top = rimStart + rimCount + i, topNext = rimStart + rimCount + next;
+                int low = rimStart + rimCount * 2 + i, lowNext = rimStart + rimCount * 2 + next;
+                triangles[t++] = top; triangles[t++] = low; triangles[t++] = topNext;
+                triangles[t++] = topNext; triangles[t++] = low; triangles[t++] = lowNext;
+            }
+            // 테두리와 첫 바깥 고리를 각도가 작은 쪽부터 번갈아 나아가며 잇는다. 감는 방향은 아래와 같다.
+            int inner = 0, outer = 0;
+            while (inner < rimCount || outer < AngularSegments)
+            {
+                int a = rimStart + inner % rimCount;
+                int c = AngularSegments + outer % AngularSegments;
+                bool stepInner = outer >= AngularSegments
+                    || (inner < rimCount && (long)(inner * 2 + 1) * AngularSegments <= (long)(outer * 2 + 1) * rimCount);
+                triangles[t++] = a;
+                triangles[t++] = stepInner ? rimStart + (inner + 1) % rimCount : AngularSegments + (outer + 1) % AngularSegments;
+                triangles[t++] = c;
+                if (stepInner)
+                    inner++;
+                else
+                    outer++;
+            }
+            for (int ring = 1; ring < RadialRings; ring++)
             {
                 int ringStart = ring * AngularSegments;
                 int nextRingStart = (ring + 1) * AngularSegments;
@@ -184,7 +227,14 @@ namespace MakeGame.Systems
             mesh.uv = uvs;
             mesh.triangles = triangles;
             mesh.RecalculateNormals();
+            // 치마는 바닥과 같은 빛을 받아야 선으로 보이지 않는다.
+            Vector3[] normals = mesh.normals;
+            for (int i = 0; i < rimCount; i++)
+                normals[rimStart + rimCount + i] = normals[rimStart + rimCount * 2 + i] = normals[rimStart + i];
+            mesh.normals = normals;
             mesh.RecalculateBounds();
+            // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+            mesh.RecalculateTangents();
 
             // ── 오브젝트 조립 ──────────────────────────────────────────────────────
             var go = new GameObject(name);
@@ -200,7 +250,7 @@ namespace MakeGame.Systems
             // 1장, enableInstancing). 색은 IslandSand 계열을 어둡고(×0.66) 채도를 낮춘(회색 35% 혼합)
             // "수중 모래". 50개 섬이 전부 같은 색이므로 머티리얼은 월드 전체에 정확히 1장이고,
             // 서브메시도 1개라 스커트는 섬당 1드로우콜이다.
-            renderer.sharedMaterial = ResourceVisualLibrary.GetMaterial(UnderwaterSandColor(), "sand");
+            renderer.sharedMaterial = SandMaterial();
             // 수심 2~18m 바닥이 물 위로 그림자를 쏘면 안 되고(요구: 캐스팅 off), 받는 쪽도 끈다 -
             // 수중 안개·깊이 흡수에 묻혀 보이지 않는 그림자에 드로우를 쓰지 않는다.
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -234,6 +284,9 @@ namespace MakeGame.Systems
             // 독립 rng 스트림(0xB0A7) - 기존 스트림(0x5EABED/0xC1A0/0xCA7E/0x1A9E/0x5EAF/0x0B0CCA)의
             // draw 순서에 영향 없음. 세이브 비대상(수거 여부 미저장 - 침몰 화물과 같은 한계).
             ShipwreckSpawner.Spawn(islandObject, radius);
+
+            // [깊은 난파선] 정해진 섬에만, 스커트 바깥의 더 깊은 바닥과 함께 놓는다. 난수를 쓰지 않는다.
+            DeepWreckSpawner.Spawn(islandObject, record.outerRadius);
 
             // 정점 수 총합 로그 예약(프레임당 1줄). 로거의 Start는 이 프레임의 모든 섬 생성이 끝난 뒤 돈다.
             pendingVertexTotal += vertexCount;
@@ -293,7 +346,8 @@ namespace MakeGame.Systems
                 / Mathf.Max(1e-4f, record.outerRadius - record.innerRadius));
 
             float rimY = SampleRim(record.rimHeights, Mathf.Atan2(localZ, localX));
-            float ease = 0.5f * (1f - Mathf.Cos(s * Mathf.PI)); // 코사인 감쇠(양끝 기울기 0)
+            // 섬 테두리도 바다 쪽으로 기울어 있으므로 평평하게 시작하지 않는다. 기울기가 꺾이면 그 선이 물빛 경계로 보인다.
+            float ease = Mathf.Lerp(0.5f * (1f - Mathf.Cos(s * Mathf.PI)), s, 0.4f);
             float baseY = Mathf.Lerp(rimY, OuterDepth, ease);
 
             // 기복은 월드 좌표 기반이라 섬끼리 스커트가 겹쳐도 무늬가 연속이고, TrySampleSeabed가
@@ -398,6 +452,9 @@ namespace MakeGame.Systems
         }
 
         // ── 재질 ────────────────────────────────────────────────────────────────────
+
+        /// <summary>해저 모래 재질(월드 전체 한 장). 깊은 난파선의 바닥도 함께 쓴다.</summary>
+        internal static Material SandMaterial() => ResourceVisualLibrary.GetMaterial(UnderwaterSandColor(), "sand");
 
         /// <summary>
         /// 수중 모래색: IslandSand(#C2B280)를 어둡게(×0.66) 하고 채도를 낮춘다(상대휘도 회색 35% 혼합).

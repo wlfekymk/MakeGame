@@ -65,12 +65,12 @@ namespace MakeGame.UI
 
         // ── 색 (ArtDirection 팔레트 안에서만 - 새 색을 만들지 않는다) ────────────
         private static readonly Color SunstrokeGold = new Color(0.902f, 0.749f, 0.2f, 1f);
-        private static readonly Color RowBackground = new Color(1f, 1f, 1f, 0.05f);
-        private static readonly Color RowBackgroundBlocked = new Color(1f, 1f, 1f, 0.02f);
+        private static readonly Color RowBackground = UIBuilder.SlotFilledColor;
+        private static readonly Color RowBackgroundBlocked = UIBuilder.SlotEmptyColor;
 
-        // 재료 줄 rich text 색(위 Color와 같은 값). 충분하면 회색, 모자라면 Danger Red.
+        // 재료 줄 rich text 색(위 Color와 같은 값). 충분하면 회색, 모자라면 UITheme.DangerText.
         private const string HexOk = "CCCCCC";
-        private const string HexShort = "CC3333";
+        private const string HexShort = "FF9E94";
 
         /// <summary>실패/안내 문구를 띄워 두는 시간(초).</summary>
         private const float MessageDuration = 3.5f;

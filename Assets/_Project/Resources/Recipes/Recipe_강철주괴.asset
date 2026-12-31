@@ -13,14 +13,14 @@ MonoBehaviour:
   m_Name: Recipe_강철주괴
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
   recipeName: "강철 주괴"
-  description: "용광로 불에 금속조각을 한꺼번에 녹여 강철 두 덩이를 뽑는다. 맨손 제련보다 금속조각과 연료를 아낀다. (용광로 필요)"
+  description: "용광로 불에 금속조각을 한꺼번에 녹여 강철 세 덩이를 뽑는다. 맨손 제련보다 금속조각과 연료를 아낀다. (용광로 필요)"
   requiredMaterials:
   - item: {fileID: 11400000, guid: 08fe47e3a4d3407ba4ea6f1a3a13e6e7, type: 2}
     quantity: 5
   - item: {fileID: 11400000, guid: 7fb050de192f45438680c437c1a1e88e, type: 2}
     quantity: 1
   resultItem: {fileID: 11400000, guid: 8861d846d807d66a94691479b8080abb, type: 2}
-  resultQuantity: 2
+  resultQuantity: 3
   requiredSkill: 1
   requiredSkillLevel: 3
   experienceReward: 26

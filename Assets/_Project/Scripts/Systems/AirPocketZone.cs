@@ -124,12 +124,13 @@ namespace MakeGame.Systems
 
             // 쉼머 튜닝: 잠수 기포(입 앞 좁은 콘, 4~7개/초)보다 작고 성기게, 볼륨 너비만큼 퍼뜨린다.
             var main = bubbleShimmer.main;
-            main.startSize = new ParticleSystem.MinMaxCurve(0.02f, 0.05f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.008f, 0.03f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.4f, 0.7f);
             main.startLifetime = new ParticleSystem.MinMaxCurve(1.2f, 2.0f);
 
             var emission = bubbleShimmer.emission;
             emission.rateOverTime = new ParticleSystem.MinMaxCurve(1.5f, 3f);
+            emission.burstCount = 0; // 숨을 내쉬는 묶음은 잠수 기포에만 쓴다
 
             var shape = bubbleShimmer.shape;
             shape.radius = useBoxVolume

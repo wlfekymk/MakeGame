@@ -199,13 +199,22 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 자루(원기둥)와 돌촉(정육면체)만으로 창 모양을 만든다. 프리팹이 없는 프로젝트라
-        /// 모든 시각 파츠가 이 방식이다(StructureVisualBuilder.CreateVisualPart가 콜라이더를 떼 준다).
+        /// 손에 들던 것과 같은 창 모델을 눕혀 붙인다. 모델을 아직 못 읽었을 때만 아래 방식으로 만든다:
+        /// 자루(원기둥)와 돌촉(정육면체)만으로 창 모양을 만든다(StructureVisualBuilder.CreateVisualPart가 콜라이더를 떼 준다).
         /// 원기둥의 기본 축은 로컬 +Y이므로 X로 90도 눕혀 자루가 이 오브젝트의 **정면(+Z)**을 향하게 한다
         /// - 그래야 비행 중 transform.rotation = LookRotation(velocity)이 창끝을 진행 방향으로 맞춘다.
         /// </summary>
         private void BuildVisual()
         {
+            GameObject model = HandToolModels.Create(HandToolModels.Find(weaponData), transform, castShadows: true);
+            if (model != null)
+            {
+                // 모델은 +Y로 서 있으므로 앞(+Z)으로 눕힌다. 촉 끝이 예전 모양과 같은 0.90m 앞에 오게 당긴다.
+                model.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                model.transform.localPosition = new Vector3(0f, 0f, -0.88f);
+                return;
+            }
+
             if (shaftMaterial == null)
                 shaftMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.Driftwood, "driftwood");
             if (tipMaterial == null)
@@ -317,7 +326,7 @@ namespace MakeGame.Systems
             {
                 RaycastHit hit = castHits[i];
                 Collider collider = hit.collider;
-                if (collider == null || hit.distance <= 0f)
+                if (collider == null)
                     continue;
 
                 Transform hitTransform = collider.transform;
@@ -338,6 +347,15 @@ namespace MakeGame.Systems
                     // 이미 물리친 위험 요소/잡힌 사냥감은 껍데기다. 트리거 구역도 통과시킨다.
                     if (hitHazard != null || hitCreature != null || collider.isTrigger)
                         continue;
+                }
+
+                // 처음부터 겹쳐 있으면 거리와 맞은 점이 0으로 나온다. 적의 몸 안에서 던졌으면 맞은 것으로
+                // 치고, 벽이나 땅에 스친 채 던진 것은 무시한다.
+                if (hit.distance <= 0f)
+                {
+                    if (!isTarget)
+                        continue;
+                    hit.point = transform.position;
                 }
 
                 if (found && hit.distance >= best.distance)
@@ -389,7 +407,8 @@ namespace MakeGame.Systems
         /// <summary>지정 위치의 지면으로 내려 꽂는다(빗나감·시간 초과·대상 명중 공통 경로).</summary>
         private void StickToGround(Vector3 around)
         {
-            Vector3 ground = TerrainSampler.SnapToGround(around);
+            // 동굴 안에서 떨어진 무기는 동굴 위 산등성이가 아니라 동굴 바닥에 꽂힌다.
+            Vector3 ground = CaveVolume.SnapToGround(around);
             transform.position = ground + Vector3.up * 0.35f;
 
             // 땅에 비스듬히 꽂힌 모양. 수평 방향은 날아온 방향을 유지한다.

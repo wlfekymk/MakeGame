@@ -53,7 +53,7 @@
 
 <div class="box"><div class="h">알아둘 것</div>
 <ul style="margin-bottom:0">
-<li>세 조건이 동시에 성립하면 <b>정복 &gt; 귀환 &gt; 탈출</b> 순으로 판정된다.</li>
+<li>경비행기는 조건이 차면 저절로 떠난다. 뗏목은 <b>직접 출항을 골라야</b> 떠난다 — 뗏목을 보고 <span class="key">Shift</span>+<span class="key">E</span>.</li>
 <li>트로피를 모아도 <b>더 빨리 나갈 수는 없다</b>. 탈것이 완성돼 있어야 한다.</li>
 <li>엔딩을 본 뒤에도 <span class="key">Space</span>로 계속 플레이할 수 있다.</li>
 <li><b>죽으면 리스폰이 없다.</b> 게임 오버 → 타이틀로 돌아가고, 마지막 <span class="key">F5</span> 이후의 진행은 사라진다.</li>
@@ -82,7 +82,7 @@
 <tr><td><span class="key">G</span></td><td>가방의 첫 설치 키트를 앞 3 m에 설치</td></tr>
 <tr><td><span class="key">Z</span></td><td>낚시 — 던지기, 입질하면 같은 키로 챔질</td></tr>
 <tr><td>우클릭 또는 <span class="key">T</span></td><td>창 던지기 (쿨다운 0.8초)</td></tr>
-<tr><td><span class="key">Shift</span>+<span class="key">E</span></td><td>물 증류기에서 <b>물병에 담기</b> (그냥 마시는 것보다 훨씬 이득)</td></tr>
+<tr><td><span class="key">Shift</span>+<span class="key">E</span></td><td>물 증류기에서 <b>물병에 담기</b> (그냥 마시는 것보다 훨씬 이득) · 준비된 뗏목에서 <b>출항하기</b></td></tr>
 <tr><td><span class="key">F</span></td><td>뗏목 조종 중 닻 내리기·올리기</td></tr>
 </tbody></table>
 
@@ -306,10 +306,10 @@
 <h4>Lv3</h4>
 <table class="tight">
 <thead><tr><th style="width:36mm">결과</th><th>재료</th><th class="n">경험치</th><th class="c">제작대</th></tr></thead><tbody>
-<tr><td>강철 주괴 <b>×2</b></td><td>금속조각 5 + 연료 1</td><td class="n">26</td><td class="c">용광로</td></tr>
+<tr><td>강철 주괴 <b>×3</b></td><td>금속조각 5 + 연료 1</td><td class="n">26</td><td class="c">용광로</td></tr>
 <tr><td><b>정제 손도끼</b></td><td>손도끼 1 + 강철 1 + 노끈 2</td><td class="n">32</td><td class="c">제작대</td></tr>
 <tr><td><b>정제 창</b></td><td>창 1 + 강철 1 + 대나무 1</td><td class="n">32</td><td class="c">제작대</td></tr>
-<tr><td><b>정제 칼</b></td><td>칼 1 + 강철 1 + 노끈 1</td><td class="n">30</td><td class="c">제작대</td></tr>
+<tr><td><b>정제 칼</b></td><td>칼 1 + 강철 2 + 노끈 1</td><td class="n">30</td><td class="c">제작대</td></tr>
 </tbody></table>
 
 <div class="box gold"><div class="h">정제 도구는 가방에 있기만 해도 모든 채집이 2배가 된다</div>
@@ -319,10 +319,10 @@
 <table class="tight">
 <thead><tr><th>제작대</th><th>여기서만 만들 수 있는 것</th></tr></thead><tbody>
 <tr><td><b>제작대</b></td><td>정제 칼 · 정제 손도끼 · 정제 창</td></tr>
-<tr><td><b>용광로</b></td><td>강철 주괴 (금속조각 5 + 연료 1 → <b>2개</b>)</td></tr>
+<tr><td><b>용광로</b></td><td>강철 주괴 (금속조각 5 + 연료 1 → <b>3개</b>)</td></tr>
 <tr><td><b>베틀</b></td><td>노끈 다발 (야자잎 6 → 3) · 천조각 (노끈 3 + 야자잎 4 → 2)</td></tr>
 </tbody></table>
-<p><b>강철은 용광로가 없어도 Lv1에 만들 수 있다</b>(금속조각 3 + 연료 1 → 1). 용광로는 금속조각당 효율을 0.33에서 0.4로 올려줄 뿐이다. 금속조각이 귀하면 용광로가 이득이고, 아니면 굳이 없어도 된다.</p>
+<p><b>강철은 용광로가 없어도 Lv1에 만들 수 있다</b>(금속조각 3 + 연료 1 → 1). 용광로는 금속조각당 효율을 0.33에서 0.6으로 올려준다. 금속조각이 귀하면 용광로가 이득이고, 아니면 굳이 없어도 된다.</p>
 
 <h2><span class="num">7</span>정착</h2>
 
@@ -349,17 +349,28 @@
 <p>Lv2부터 쉼터 주변 8 m가 통째로 그늘로 취급된다. 거기서 지내는 동안은 낮에도 일사병이 오르지 않는다. Lv3이면 14 m다.</p></div>
 
 <h3>건축 — <span class="key">B</span></h3>
-<p>부품은 항상 <b>나무(1티어)로 짓고, 지어진 자리에서 승급</b>한다. 티어는 나무 → 돌 → 강철 → 대리석 넷이다.</p>
+<p>같은 부품도 <b>고른 재료에 따라 모양이 달라진다</b>. 부품 숫자키를 한 번 더 누르면 재료가 바뀐다. 보통은 나무(1티어)로 짓고 지어진 자리에서 승급하며, 티어는 나무 → 돌 → 강철 → 대리석 넷이다. 재료가 넉넉하면 돌·강철·대리석으로 바로 지을 수도 있다.</p>
 <table class="tight">
 <thead><tr><th>부품</th><th class="c">키</th><th>설치 (나무)</th><th class="c">→ 돌</th><th class="c">→ 강철</th><th class="c">→ 대리석</th></tr></thead><tbody>
-<tr><td>바닥</td><td class="c">1</td><td>나뭇가지 2</td><td class="c">석재 2</td><td class="c">강철 2</td><td class="c">대리석 2</td></tr>
-<tr><td>벽</td><td class="c">2</td><td>나뭇가지 2</td><td class="c">석재 2</td><td class="c">강철 2</td><td class="c">대리석 2</td></tr>
-<tr><td>문</td><td class="c">3</td><td>나뭇가지 3 + 노끈 1</td><td class="c">석재 3</td><td class="c">강철 3</td><td class="c">대리석 3</td></tr>
-<tr><td>창문</td><td class="c">4</td><td>나뭇가지 2 + 대나무 1</td><td class="c">석재 2</td><td class="c">강철 2</td><td class="c">대리석 2</td></tr>
-<tr><td>계단</td><td class="c">5</td><td>나뭇가지 3 + 대나무 1</td><td class="c">석재 3</td><td class="c">강철 3</td><td class="c">대리석 3</td></tr>
-<tr><td>지붕</td><td class="c">6</td><td>나뭇가지 2 + 야자잎 2</td><td class="c">석재 2</td><td class="c">강철 2</td><td class="c">대리석 2+석재 1</td></tr>
+<tr><td>바닥</td><td class="c">1</td><td>나뭇가지 3</td><td class="c">석재 3</td><td class="c">강철 2</td><td class="c">대리석 3</td></tr>
+<tr><td>벽</td><td class="c">2</td><td>나뭇가지 3</td><td class="c">석재 3</td><td class="c">강철 2</td><td class="c">대리석 3</td></tr>
+<tr><td>문</td><td class="c">3</td><td>나뭇가지 4 + 노끈 1</td><td class="c">석재 4</td><td class="c">강철 3</td><td class="c">대리석 4</td></tr>
+<tr><td>창문</td><td class="c">4</td><td>나뭇가지 3 + 대나무 1</td><td class="c">석재 3</td><td class="c">강철 2</td><td class="c">대리석 3</td></tr>
+<tr><td>계단</td><td class="c">5</td><td>나뭇가지 4 + 대나무 2</td><td class="c">석재 4</td><td class="c">강철 3</td><td class="c">대리석 4</td></tr>
+<tr><td>지붕</td><td class="c">6</td><td>나뭇가지 3 + 야자잎 3</td><td class="c">석재 3</td><td class="c">강철 2</td><td class="c">대리석 3+석재 1</td></tr>
 <tr><td>보관 상자</td><td class="c">7</td><td>나뭇가지 8 + 노끈 3 + 야자잎 4</td><td colspan="3" class="c">아래 등급표 참고</td></tr>
 </tbody></table>
+<h4>재료별 모양 (1티어, 성능은 같다)</h4>
+<table class="tight">
+<thead><tr><th>부품</th><th>대나무</th><th>통나무</th><th>야자잎</th><th>돛천</th><th>널빤지</th></tr></thead><tbody>
+<tr><td>바닥</td><td>대나무 3</td><td>나뭇가지 4</td><td>-</td><td>-</td><td>(기본)</td></tr>
+<tr><td>벽</td><td>대나무 3</td><td>나뭇가지 4</td><td>나뭇가지 2 + 야자잎 2</td><td>-</td><td>(기본)</td></tr>
+<tr><td>문</td><td>대나무 4 + 노끈 1</td><td>나뭇가지 5 + 노끈 1</td><td>나뭇가지 3 + 야자잎 2 + 노끈 1</td><td>나뭇가지 4 + 천조각 1</td><td>(기본)</td></tr>
+<tr><td>창문</td><td>대나무 4</td><td>나뭇가지 5</td><td>나뭇가지 3 + 야자잎 2</td><td>-</td><td>(기본)</td></tr>
+<tr><td>계단</td><td>대나무 6</td><td>나뭇가지 7</td><td>-</td><td>-</td><td>(기본)</td></tr>
+<tr><td>지붕</td><td>나뭇가지 2 + 대나무 4</td><td>-</td><td>(기본)</td><td>나뭇가지 3 + 천조각 2</td><td>나뭇가지 6</td></tr>
+</tbody></table>
+<p>돌·강철·대리석으로 바로 지을 때는 석재 1에 거기까지의 승급 재료를 모두 더한 값이 든다.</p>
 <p><b>지붕은 그늘을 만든다.</b> 일사병 대책으로 지붕 몇 장만 깔아도 효과가 있다.</p>
 
 <h4>보관 상자 등급</h4>
@@ -411,9 +422,9 @@
 <tr><td>나뭇가지 · 돌조각 · 야자잎 · 코코넛 · 대나무</td><td class="c">아무 섬</td><td class="c">맨손</td><td>야자잎은 <b>칼을 들면 +1</b></td></tr>
 <tr><td>천조각 · 부싯돌 · 비상식량 · 연료</td><td class="c">아무 섬</td><td class="c">맨손</td><td>부싯돌이 초반 가장 귀하다</td></tr>
 <tr><td><b>생수</b></td><td class="c">중형 이상</td><td class="c">맨손</td><td>귀환 엔딩에 12개 필요</td></tr>
-<tr><td><b>금속조각</b></td><td class="c">대형 이상</td><td class="c"><b>손도끼</b></td><td>경비행기 · 강철 · 산소통</td></tr>
+<tr><td><b>금속조각</b></td><td class="c">대형 이상</td><td class="c"><b>손도끼</b></td><td>경비행기 · 강철 · 산소통. 다 캐면 3분 뒤 다시 찬다</td></tr>
 <tr><td><b>부력통</b></td><td class="c">대형 이상</td><td class="c">맨손</td><td>뗏목 상급 바닥판</td></tr>
-<tr><td>석재 원석 · 대리석 원석</td><td class="c">전 섬 / 대형+</td><td class="c"><b>손도끼</b></td><td>건축 승급용</td></tr>
+<tr><td>석재 원석 · 대리석 원석</td><td class="c">전 섬 / 대형+</td><td class="c"><b>손도끼</b></td><td>건축 승급용. 다 캐면 석재 3분, 대리석 5분 뒤 다시 찬다</td></tr>
 <tr><td><b>엔진부품</b></td><td class="c"><b>특대 섬만</b></td><td class="c">맨손</td><td>바다에서도 나온다 (아래)</td></tr>
 </tbody></table>
 
@@ -608,11 +619,11 @@
 <p><b>엔진부품 1개는 특대 섬에 도착한 뒤 그 섬에서 캐도 된다</b> — 여객기 2개로 모터(1) + 수리 선불(1)까지 대고, 나머지 1개는 현지 조달이다. 특대 섬에는 엔진부품 노드가 8개 배치되고 <b>맨손으로 캔다</b>. 급하면 난파선 잠수가 지름길이다.</p>
 
 <h3>귀환 — 뗏목</h3>
-<p>뗏목을 <b>대양 규격</b>(바닥판 6칸 + 돛·키 또는 모터)까지 키우고, <b>비상식량 12 · 생수 12 · 연료 1</b>을 실은 뒤 <b>15일(실제 150분)</b>이 지나야 한다. <b>모터도, 특대 섬도 필요 없다</b> — 엔진부품이 하나도 없어도 되는 유일한 엔딩이다.</p>
+<p>뗏목을 <b>대양 규격</b>(바닥판 6칸 + 돛·키 또는 모터)까지 키우고, <b>비상식량 12 · 생수 12 · 연료 1</b>을 실은 뒤 <b>15일(실제 150분)</b>이 지나야 한다. 조건이 차면 뗏목을 보고 <span class="key">Shift</span>+<span class="key">E</span>로 출항한다. 출항하지 않으면 계속 지낼 수 있다. <b>모터도, 특대 섬도 필요 없다</b> — 엔진부품이 하나도 없어도 되는 유일한 엔딩이다.</p>
 <p>생수 12개가 실질 병목이다. 생수는 <b>중형 이상 섬</b>에서만 채집되고, 물 증류기 + 물통으로도 만들 수 있다. 증류기 하나를 돌려두고 병에 담아 모으는 것이 가장 확실하다.</p>
 
 <h3>정복 — 트로피</h3>
-<p>위 둘 중 하나가 <b>성립하는 그 순간</b> 보스 전리품 3개를 모두 갖고 있으면 이 엔딩이 된다. 트로피만 모아서는 아무 데도 못 간다 — <b>탈것이 먼저다.</b></p>
+<p>경비행기 조건이 <b>차는 순간</b>이나 뗏목으로 <b>출항하는 순간</b>에 보스 전리품 3개를 모두 갖고 있으면 이 엔딩이 된다. 트로피만 모아서는 아무 데도 못 간다 — <b>탈것이 먼저다.</b></p>
 <p><b>심해 괴수는 특대 섬 해저에 있다.</b> 즉 정복 엔딩도 모터를 피해 갈 수 없다. 귀환 경로로 갈 생각이었더라도 트로피를 노린다면 모터를 만들어야 한다.</p>
 
 <div class="box gold"><div class="h">한눈에</div>

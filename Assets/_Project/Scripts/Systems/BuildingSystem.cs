@@ -35,6 +35,8 @@ namespace MakeGame.Systems
         /// 레이가 뗏목을 투과해 뒤쪽 지형에 자리를 잡던 것을 막은 결과다. **새 값은 끝에만 붙인다.**
         /// </summary>
         BlockedByRaft = 9,
+        /// <summary>치울 수 없는 큰 바위가 그 칸에 솟아 있다.</summary>
+        BlockedByRock = 10,
     }
 
     /// <summary>
@@ -221,11 +223,14 @@ namespace MakeGame.Systems
             public float yaw;
 
             /// <summary>
-            /// [건축 4티어] 부품 티어(1=나무 2=돌 3=강철 4=대리석). 신축은 언제나 1이고
-            /// TryUpgradePiece로만 오른다. **상자는 이 값을 쓰지 않는다** - 상자 등급은 chestState.tier가
+            /// [건축 4티어] 부품 티어(1=나무 2=돌 3=강철 4=대리석). 신축은 고른 재료의 시작 티어이고
+            /// TryUpgradePiece로 오른다. **상자는 이 값을 쓰지 않는다** - 상자 등급은 chestState.tier가
             /// 따로 들고 있다(두 승급 축이 한 필드에 겹치면 세이브 해석이 갈라진다).
             /// </summary>
             public int tier = 1;
+
+            /// <summary>무엇으로 지었는지. 1티어의 모양과 철거 때 돌려줄 재료를 정한다. 승급해도 바뀌지 않는다.</summary>
+            public BuildPieceStyle style;
 
             /// <summary>
             /// 보관 상자 전용. 내용물과 등급은 **실물이 아니라 이 기록이 들고 있다** - 갑판 재생성으로
@@ -284,6 +289,10 @@ namespace MakeGame.Systems
         private bool buildMode;
         private BuildPieceType selectedType = BuildPieceType.Floor;
         private int rotationSteps;
+
+        /// <summary>부품마다 마지막으로 고른 재료. 직접 고른 적이 없으면 항목이 없다(재료 고르기는 BuildingSystem.Style.cs).</summary>
+        private readonly Dictionary<BuildPieceType, BuildPieceStyle> chosenStyles = new Dictionary<BuildPieceType, BuildPieceStyle>();
+        private BuildPieceStyle selectedStyle = BuildPieceStyle.Basic;
 
         /// <summary>지금 조각을 놓는 중인가, 뗏목을 세우는 중인가.</summary>
         private BuildPlacementMode placementMode = BuildPlacementMode.Piece;
@@ -489,9 +498,9 @@ namespace MakeGame.Systems
         }
 
         /// <summary>이 부품의 재료를 전부 들고 있는지 확인한다(소모하지 않는다).</summary>
-        public bool HasMaterialsFor(BuildPieceType type)
+        public bool HasMaterialsFor(BuildPieceType type, BuildPieceStyle style = BuildPieceStyle.Basic)
         {
-            IReadOnlyList<BuildPieceCost> cost = BuildPieceCatalog.GetCost(type);
+            IReadOnlyList<BuildPieceCost> cost = BuildPieceCatalog.GetCost(type, style);
             if (cost == null)
                 return true;
 
@@ -519,6 +528,7 @@ namespace MakeGame.Systems
                 case BuildBlockReason.NotEnoughMaterials: return "재료가 모자란다";
                 case BuildBlockReason.OffDeck: return "갑판 밖이다";
                 case BuildBlockReason.StairInTheWay: return "계단이 지나가는 자리다";
+                case BuildBlockReason.BlockedByRock: return "바위가 가로막았다";
                 case BuildBlockReason.BlockedByRaft: return "뗏목이 가로막았다 - 갑판 위를 겨눠라";
                 default: return "놓을 자리를 찾는 중";
             }
@@ -631,6 +641,8 @@ namespace MakeGame.Systems
                 return;
 
             buildMode = on;
+            if (on)
+                selectedStyle = StyleFor(selectedType);
             if (!on)
             {
                 DestroyGhost();
@@ -662,6 +674,7 @@ namespace MakeGame.Systems
 
             placementMode = BuildPlacementMode.Piece;
             selectedType = type;
+            selectedStyle = StyleFor(type);
             rotationSteps = 0;
             Changed?.Invoke();
         }
@@ -976,7 +989,7 @@ namespace MakeGame.Systems
                 int tier = piece.type == BuildPieceType.Chest
                     ? (piece.chestState != null ? piece.chestState.tier : 0)
                     : piece.tier;
-                GameObject go = CreatePieceObject(piece.type, container, tier);
+                GameObject go = CreatePieceObject(piece.type, container, tier, piece.style);
                 if (go == null)
                 {
                     Debug.LogWarning("[BuildingSystem] 갑판 재생성 후 조각 실물을 다시 만들지 못했다.");
@@ -1360,10 +1373,11 @@ namespace MakeGame.Systems
         private void BuildPlacementCost(List<BuildPieceCost> buffer)
         {
             buffer.Clear();
-            AccumulateCost(buffer, BuildPieceCatalog.GetCost(selectedType));
+            AccumulateCost(buffer, BuildPieceCatalog.GetCost(selectedType, selectedStyle));
 
+            // 참 바닥은 계단과 같은 재료로 깐다(계단과 바닥의 재료 목록이 같다).
             if (selectedType == BuildPieceType.Stair && targetNeedsLanding)
-                AccumulateCost(buffer, BuildPieceCatalog.GetCost(BuildPieceType.Floor));
+                AccumulateCost(buffer, BuildPieceCatalog.GetCost(BuildPieceType.Floor, selectedStyle));
         }
 
         /// <summary>재료표 하나를 buffer에 더한다. 같은 이름은 개수를 합친다.</summary>
@@ -1520,6 +1534,12 @@ namespace MakeGame.Systems
             if (stairByKey.ContainsKey(PieceKey(space, cellX, cellZ, targetLevel - 1, NonWallAxis)))
             {
                 blockReason = BuildBlockReason.StairInTheWay;
+                return;
+            }
+
+            if (IsRockInCell(space, cellX, cellZ, topY, RockClearFloor))
+            {
+                blockReason = BuildBlockReason.BlockedByRock;
                 return;
             }
 
@@ -1780,6 +1800,12 @@ namespace MakeGame.Systems
                     return;
                 }
 
+                if (IsRockInCell(space, landingX, landingZ, targetLandingPosition.y, RockClearFloor))
+                {
+                    blockReason = BuildBlockReason.BlockedByRock;
+                    return;
+                }
+
                 if (!CanPlaceLandingFloor(space, landingX, landingZ, targetLandingPosition.y))
                 {
                     blockReason = space == BuildSpace.Deck ? BuildBlockReason.OffDeck : BuildBlockReason.NotOnGround;
@@ -1856,6 +1882,12 @@ namespace MakeGame.Systems
             if (space == BuildSpace.Deck && !IsDeckCellInBounds(cellX, cellZ))
             {
                 blockReason = BuildBlockReason.OffDeck;
+                return;
+            }
+
+            if (IsRockInCell(space, cellX, cellZ, bestY, RockClearRoof))
+            {
+                blockReason = BuildBlockReason.BlockedByRock;
                 return;
             }
 
@@ -1973,7 +2005,9 @@ namespace MakeGame.Systems
 
                 if (piece == null)
                 {
-                    bool isTerrain = collider.gameObject.name.StartsWith(TerrainNamePrefix, System.StringComparison.Ordinal);
+                    // 동굴 모델의 바닥과 벽도 지형으로 친다.
+                    bool isTerrain = collider.gameObject.name.StartsWith(TerrainNamePrefix, System.StringComparison.Ordinal)
+                        || CaveVolume.IsCaveCollider(collider.transform);
                     if (!isTerrain)
                     {
                         if (!IsDeckCollider(collider.transform))
@@ -2256,6 +2290,9 @@ namespace MakeGame.Systems
         /// </summary>
         private static bool TryGetCellGround(int cellX, int cellZ, float aroundY, out float maxGround, out float minGround)
         {
+            if (TryGetCaveCellGround(cellX, cellZ, aroundY, out maxGround, out minGround))
+                return true;
+
             float half = CellSize * 0.5f * 0.9f; // 셀 안쪽으로 조금 당겨서 잰다(바로 옆 절벽에 걸리지 않게)
             float centerX = CellCenterCoord(cellX);
             float centerZ = CellCenterCoord(cellZ);
@@ -2291,6 +2328,10 @@ namespace MakeGame.Systems
         /// </summary>
         private static bool TryGetGroundHeight(float x, float z, float aroundY, out float groundY)
         {
+            // 동굴 안에서는 위에서 재면 동굴 위 산등성이가 잡힌다. 천장 아래에서 잰 동굴 바닥을 쓴다.
+            if (CaveVolume.TryGetFloor(new Vector3(x, aroundY, z), out groundY))
+                return true;
+
             groundY = 0f;
             Vector3 origin = new Vector3(x, aroundY + 60f, z);
             int count = Physics.RaycastNonAlloc(origin, Vector3.down, groundBuffer, 120f);
@@ -2477,7 +2518,8 @@ namespace MakeGame.Systems
             // **순서가 곧 안전장치다.** 실물을 먼저 만들고, 성공한 뒤에야 재료를 지운다.
             // (이 프로젝트에서 아이템이 증발한 사고가 네 번 있었고 전부 반대 순서였다.)
             // 새로 놓는 상자는 언제나 소형(등급 0)이다 - 상위 등급은 업그레이드로만 도달한다.
-            GameObject go = CreatePieceObject(selectedType, parent, 0);
+            int startTier = selectedType == BuildPieceType.Chest ? 0 : BuildPieceCatalog.GetStartTier(selectedStyle);
+            GameObject go = CreatePieceObject(selectedType, parent, startTier, selectedStyle);
             if (go == null)
             {
                 Debug.LogWarning($"[BuildingSystem] '{BuildPieceCatalog.GetDisplayName(selectedType)}' 실물 생성에 " +
@@ -2491,7 +2533,7 @@ namespace MakeGame.Systems
             GameObject landingGo = null;
             if (needsLanding)
             {
-                landingGo = BuildPieceVisualBuilder.CreateSolid(BuildPieceType.Floor, parent);
+                landingGo = CreatePieceObject(BuildPieceType.Floor, parent, startTier, selectedStyle);
                 if (landingGo == null)
                 {
                     DiscardNewPiece(go);
@@ -2517,14 +2559,18 @@ namespace MakeGame.Systems
 
             PlacedPiece placed = RegisterPiece(selectedType, targetSpace, go, targetCellX, targetCellZ, targetLevel,
                 targetAxis, targetPosition, targetYaw);
+            placed.style = selectedStyle;
+            placed.tier = BuildPieceCatalog.ClampPieceTier(startTier);
 
             if (selectedType == BuildPieceType.Chest)
                 AttachChest(placed);
 
             if (landingGo != null)
             {
-                RegisterPiece(BuildPieceType.Floor, targetSpace, landingGo, targetLandingCellX, targetLandingCellZ,
-                    targetLevel + 1, NonWallAxis, targetLandingPosition, 0f);
+                PlacedPiece landing = RegisterPiece(BuildPieceType.Floor, targetSpace, landingGo, targetLandingCellX,
+                    targetLandingCellZ, targetLevel + 1, NonWallAxis, targetLandingPosition, 0f);
+                landing.style = selectedStyle;
+                landing.tier = placed.tier;
             }
 
             // Physics.autoSyncTransforms는 꺼져 있다(AGENT_BRIEF 4장). 방금 만든 콜라이더에 다음
@@ -2739,14 +2785,14 @@ namespace MakeGame.Systems
 
         /// <summary>
         /// 부품 실물을 만든다. tier의 의미가 종류에 따라 다르다 - 상자면 상자 등급(0~3, 크기가 다르다),
-        /// 그 외 부품이면 부품 티어(1~4, 재질만 다르다 · 0/1은 나무 그대로).
+        /// 그 외 부품이면 부품 티어(1~4 · 0/1은 style이 정한 1단계 모양 그대로).
         /// </summary>
-        private static GameObject CreatePieceObject(BuildPieceType type, Transform parent, int tier)
+        private static GameObject CreatePieceObject(BuildPieceType type, Transform parent, int tier, BuildPieceStyle style = BuildPieceStyle.Basic)
         {
             if (type == BuildPieceType.Chest)
                 return BuildPieceVisualBuilder.CreateChestSolid(parent, tier);
 
-            GameObject go = BuildPieceVisualBuilder.CreateSolid(type, parent);
+            GameObject go = BuildPieceVisualBuilder.CreateSolid(type, parent, style);
             if (go != null && tier > 1)
                 BuildPieceVisualBuilder.ApplyTier(go, tier);
             return go;
@@ -2872,6 +2918,12 @@ namespace MakeGame.Systems
         /// 복원이 대표 뗏목에 귀속시키는 것이 정확히 옛 동작이다(ResolveSavedRaft).
         /// </summary>
         public string raftId;
+
+        /// <summary>
+        /// [재료별 모양 추가 - 맨 끝에 추가만 했다] 무엇으로 지었는지(BuildPieceStyle의 정수값).
+        /// 이 필드가 없는 옛 세이브는 0(Basic)으로 읽히고, 그것이 정확히 옛 모양이다.
+        /// </summary>
+        public int style;
     }
 
     /// <summary>

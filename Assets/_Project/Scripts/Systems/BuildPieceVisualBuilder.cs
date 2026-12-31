@@ -5,7 +5,8 @@ namespace MakeGame.Systems
     /// <summary>
     /// 건축 부품(바닥/벽/문/창문/계단/지붕)의 실물 메시와 배치 미리보기(고스트)를 절차적으로 만든다.
     ///
-    /// 이 프로젝트에는 3D 모델 에셋이 0개다(AGENT_BRIEF 1장). 따라서 전부 프리미티브 조합이며,
+    /// 실물은 모델(<see cref="BuildPieceModels"/>)로 보이고, 콜라이더는 여기서 상자로 붙인다. 아래 프리미티브 조합은
+    /// 배치 미리보기(반투명이라 단순한 형태가 잘 읽힌다)와 모델을 읽지 못했을 때의 대체 모습으로 쓴다.
     /// 조립은 공용 도구인 <see cref="StructureVisualBuilder"/>를 그대로 재사용한다(색·텍스처·무광
     /// 처리의 단일 소스). 새 팔레트 색은 하나도 만들지 않는다.
     ///
@@ -117,12 +118,14 @@ namespace MakeGame.Systems
         /// 실제로 지어진 부품을 만든다. 콜라이더가 붙어 있어 바닥은 밟히고 벽은 막는다.
         /// **문의 구멍과 창의 구멍은 콜라이더가 비어 있다**(통짜 박스가 아니다).
         /// </summary>
-        public static GameObject CreateSolid(BuildPieceType type, Transform parent)
+        public static GameObject CreateSolid(BuildPieceType type, Transform parent, BuildPieceStyle style = BuildPieceStyle.Basic)
         {
             EnsureSolidMaterials();
 
             GameObject root = CreateRoot($"BuildPiece_{type}", parent);
-            BuildParts(type, root.transform, postMaterial, plankMaterial, lashingMaterial);
+            // 재료 모델을 못 읽으면 기본 모델로, 그것도 없으면 상자 조합으로 선다.
+            if (!SetModel(root, type, 1, style) && !SetModel(root, type, 1))
+                BuildParts(type, root.transform, postMaterial, plankMaterial, lashingMaterial);
             AddColliders(type, root);
             return root;
         }
@@ -136,7 +139,8 @@ namespace MakeGame.Systems
             EnsureSolidMaterials();
 
             GameObject root = CreateRoot($"BuildPiece_{BuildPieceType.Chest}", parent);
-            BuildChest(root.transform, postMaterial, plankMaterial, lashingMaterial, tier);
+            if (!SetModel(root, BuildPieceType.Chest, BuildPieceCatalog.ClampChestTier(tier) + 1))
+                BuildChest(root.transform, postMaterial, plankMaterial, lashingMaterial, tier);
             AddChestCollider(root, tier);
             return root;
         }
@@ -171,11 +175,116 @@ namespace MakeGame.Systems
                 UnityEngine.Object.Destroy(colliders[i]);
             }
 
-            BuildChest(root.transform, postMaterial, plankMaterial, lashingMaterial, tier);
+            if (!SetModel(root, BuildPieceType.Chest, BuildPieceCatalog.ClampChestTier(tier) + 1))
+                BuildChest(root.transform, postMaterial, plankMaterial, lashingMaterial, tier);
             AddChestCollider(root, tier);
         }
 
+        /// <summary>모델 오브젝트의 이름. 등급을 바꿀 때 이 자식의 메시와 재질을 갈아 끼운다.</summary>
+        private const string ModelName = "Model";
+        private const string FarModelName = "ModelFar";
+
+        // 가벼운 모델로 바꾸는 거리와 그리지 않는 거리(m). 집은 랜드마크라 카메라 끝(1,000m)까지 남긴다.
+        private const float FarModelDistance = 25f;
+        private const float ModelCullDistance = 1200f;
+        private const float LodSize = 2.5f;
+
         /// <summary>
+        /// 부품 모델(BuildPieceModels)을 루트 밑에 달거나, 이미 있으면 그 등급 것으로 바꾼다.
+        /// 모델을 읽지 못하면 false를 돌려주고, 부르는 쪽이 예전 상자 조합으로 대신한다.
+        /// 콜라이더는 루트에 따로 있어 여기서 바뀌지 않는다.
+        /// </summary>
+        private static bool SetModel(GameObject root, BuildPieceType type, int level, BuildPieceStyle style = BuildPieceStyle.Basic)
+        {
+            BuildPieceModels.Entry entry = BuildPieceModels.Get(type, level, style);
+            if (entry == null)
+                return false;
+
+            MeshRenderer near = SetModelPart(root, ModelName, entry.mesh, entry.materials);
+            MeshRenderer far = SetModelPart(root, FarModelName, entry.farMesh, entry.materials);
+            SetLods(root, near, far);
+            return true;
+        }
+
+        /// <summary>
+        /// 이름이 같은 켜진 자식의 메시와 재질을 바꾸고, 없으면 새로 단다. 메시가 null이면 그 자식을 끄고 null을 돌려준다.
+        /// 상자를 다시 만들 때 꺼 둔 옛 모델은 프레임 끝에 사라지므로 쓰지 않는다.
+        /// </summary>
+        private static MeshRenderer SetModelPart(GameObject root, string partName, Mesh mesh, Material[] materials)
+        {
+            Transform part = null;
+            for (int i = 0; i < root.transform.childCount && part == null; i++)
+            {
+                Transform child = root.transform.GetChild(i);
+                if (child.name == partName && child.gameObject.activeSelf)
+                    part = child;
+            }
+
+            if (mesh == null)
+            {
+                if (part != null)
+                {
+                    part.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(part.gameObject);
+                }
+                return null;
+            }
+
+            if (part == null)
+            {
+                var go = new GameObject(partName, typeof(MeshFilter), typeof(MeshRenderer));
+                go.layer = root.layer;
+                part = go.transform;
+                part.SetParent(root.transform, false);
+            }
+            part.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = part.GetComponent<MeshRenderer>();
+            renderer.sharedMaterials = materials;
+            return renderer;
+        }
+
+        /// <summary>
+        /// 두 모델을 거리로 나눈다. 전환 비율은 IslandMeshGenerator.AttachTreeParts와 같은 방법으로 거리에서 되짚는다.
+        /// 처음부터 먼 모델이 없는 부품에는 LODGroup을 달지 않는다.
+        /// </summary>
+        internal static void SetLods(GameObject root, MeshRenderer near, MeshRenderer far)
+        {
+            var group = root.GetComponent<LODGroup>();
+            if (group == null)
+            {
+                if (far == null)
+                    return;
+                group = root.AddComponent<LODGroup>();
+            }
+
+            float perMeter = LodSize * GraphicsLevel.HighLodBias / (2f * Mathf.Tan(30f * Mathf.Deg2Rad));
+            float cull = Mathf.Min(0.90f, perMeter / ModelCullDistance);
+            var nearRenderers = new Renderer[] { near };
+            // 등급을 올려 먼 모델이 없는 부품이 되면 한 단계짜리로 남긴다.
+            group.SetLODs(far == null
+                ? new[] { new LOD(cull, nearRenderers) }
+                : new[]
+                {
+                    new LOD(Mathf.Min(0.95f, perMeter / FarModelDistance), nearRenderers),
+                    new LOD(cull, new Renderer[] { far }),
+                });
+            group.localReferencePoint = new Vector3(0f, LodSize * 0.5f, 0f);
+            group.size = LodSize;
+        }
+
+        /// <summary>루트 이름("BuildPiece_종류")에서 부품 종류를 읽는다.</summary>
+        private static bool TryGetType(GameObject root, out BuildPieceType type)
+        {
+            const string prefix = "BuildPiece_";
+            type = BuildPieceType.Floor;
+            return root.name.StartsWith(prefix)
+                && System.Enum.TryParse(root.name.Substring(prefix.Length), out type);
+        }
+
+        /// <summary>
+        /// 이미 서 있는 부품을 새 재질 등급으로 바꾼다. 모델이 있으면 메시와 재질을 함께 갈아 끼우고
+        /// 콜라이더와 루트는 건드리지 않는다. 아래 설명은 모델 없이 상자 조합으로 서 있는 부품의 경우다.
+        ///
         /// 이미 서 있는 부품의 **렌더러 머티리얼만** 티어 재질로 갈아 끼운다. 지오메트리·콜라이더·루트는
         /// 일절 건드리지 않는다(상자 RebuildChest가 형상을 다시 만드는 것과 달리, 부품 티어는 재질 교체가
         /// 전부다). 각 렌더러가 어느 슬롯(구조재/널판/결속)이었는지는 지금 물고 있는 공유 머티리얼의
@@ -186,6 +295,13 @@ namespace MakeGame.Systems
         {
             if (root == null)
                 return;
+
+            if (root.transform.Find(ModelName) != null)
+            {
+                if (TryGetType(root, out BuildPieceType type) && type != BuildPieceType.Chest)
+                    SetModel(root, type, BuildPieceCatalog.ClampPieceTier(tier));
+                return;
+            }
 
             EnsureSolidMaterials();
             EnsureTierMaterials();
@@ -375,15 +491,58 @@ namespace MakeGame.Systems
             postMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.Driftwood, "wood");
             plankMaterial = StructureVisualBuilder.CreateColorMaterial(
                 Color.Lerp(StructureVisualBuilder.Driftwood, StructureVisualBuilder.SalvageMarkerWhite, 0.22f), "wood");
-            lashingMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.PalmFiber, "leaf");
+            // 결속은 잎이 아니라 꼬아 만든 노끈이다. 예전에는 PalmFiber에 잎 텍스처를 입혀 화면에서 연두색으로 떴다.
+            lashingMaterial = CreateSurfaceMaterial(LashingRope, "rope", new Vector2(6f, 1f), 0f, 0.12f);
+        }
+
+        /// <summary>마른 노끈 색. 널판(갈색)과 갈리도록 밝은 삼베색으로 둔다.</summary>
+        internal static readonly Color LashingRope = new Color(0.80f, 0.70f, 0.52f);
+
+        /// <summary>
+        /// 금속성과 매끈함까지 정한 재질을 만든다. StructureVisualBuilder.CreateColorMaterial은 매끈함을
+        /// 0.15로 정한 채 젖음 명부에 올리므로, 나중에 바꾸면 비가 그칠 때 0.15로 되돌아간다.
+        /// 그래서 값을 모두 정한 **뒤에** 명부에 올린다. 비에 젖으면 매끈함이 0.50으로 옮겨 가므로
+        /// 그보다 낮게 정해야 비 올 때 오히려 무뎌지지 않는다.
+        /// </summary>
+        internal static Material CreateSurfaceMaterial(Color color, string textureName, Vector2 tiling,
+            float metallic, float smoothness)
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            var material = new Material(shader != null ? shader : Shader.Find("Standard"));
+            material.name = StructureVisualBuilder.RuntimeMaterialPrefix + "Build_" + textureName;
+            material.color = color;
+
+            if (material.HasProperty("_Metallic"))
+                material.SetFloat("_Metallic", metallic);
+            if (material.HasProperty("_Smoothness"))
+                material.SetFloat("_Smoothness", smoothness);
+            if (material.HasProperty("_Glossiness"))
+                material.SetFloat("_Glossiness", smoothness);
+
+            var albedo = Resources.Load<Texture2D>($"Textures/{textureName}");
+            if (albedo != null)
+            {
+                material.mainTexture = albedo;
+                material.mainTextureScale = tiling;
+            }
+
+            var normalMap = Resources.Load<Texture2D>($"Textures/{textureName}_n");
+            if (normalMap != null && material.HasProperty("_BumpMap"))
+            {
+                material.SetTexture("_BumpMap", normalMap);
+                material.EnableKeyword("_NORMALMAP");
+            }
+
+            SurfaceWetness.Register(material);
+            return material;
         }
 
         /// <summary>
         /// 티어별 슬롯 머티리얼을 한 번만 만든다. 1티어는 기존 나무 3종을 **그대로 재사용**하므로
         /// (새 인스턴스 없음) 나무 부품의 겉모습은 티어 도입 전과 비트 하나 다르지 않다.
         /// · 2티어 돌: 회색(WeatheredStone 계열) + "rock" 텍스처.
-        /// · 3티어 강철: 어두운 금속(SalvageMetal을 어둡게) + "metal" 텍스처(에셋이 없으면 단색 - 안전).
-        /// · 4티어 대리석: 밝은 백색(명도 0.90 부근) + "noise" 텍스처(매끈한 무늬).
+        /// · 3티어 강철: 어두운 금속(SalvageMetal 계열) + "steel_plate" 텍스처 + 금속성(에셋이 없으면 단색 - 안전).
+        /// · 4티어 대리석: 밝은 백색(명도 0.90 부근) + "marble" 텍스처(회색 결).
         /// </summary>
         private static void EnsureTierMaterials()
         {
@@ -393,7 +552,8 @@ namespace MakeGame.Systems
             EnsureSolidMaterials();
 
             Color stone = StructureVisualBuilder.WeatheredStone;
-            Color metal = StructureVisualBuilder.SalvageMetal;
+            // 표류 금속의 푸른 기를 덜어 벼린 강철의 회색으로 민다(그대로 쓰면 하늘빛까지 받아 파란 판자로 보인다).
+            Color metal = Color.Lerp(StructureVisualBuilder.SalvageMetal, new Color(0.66f, 0.66f, 0.65f), 0.7f);
             var marble = new Color(0.90f, 0.89f, 0.87f);
 
             tierPostMaterials = new Material[BuildPieceCatalog.PieceTierCount];
@@ -412,15 +572,19 @@ namespace MakeGame.Systems
                 Color.Lerp(stone, StructureVisualBuilder.SalvageMarkerWhite, 0.18f), "rock");
             tierLashingMaterials[1] = StructureVisualBuilder.CreateColorMaterial(stone * 0.65f, "rock");
 
-            // 3티어(강철): 어두운 금속. 결속 자리는 리벳 띠처럼 가장 어둡게.
-            tierPostMaterials[2] = StructureVisualBuilder.CreateColorMaterial(metal * 0.62f, "metal");
-            tierPlankMaterials[2] = StructureVisualBuilder.CreateColorMaterial(metal * 0.82f, "metal");
-            tierLashingMaterials[2] = StructureVisualBuilder.CreateColorMaterial(metal * 0.45f, "metal");
+            // 3티어(강철): 테두리에 이음선이 있는 강판. 금속성을 1로 두면 하늘 반사만 남아 그늘에서 검게 죽으므로 조금 낮춘다.
+            // 결속 자리는 리벳 띠처럼 가장 어둡게.
+            var steelTiling = new Vector2(1f, 1f);
+            tierPostMaterials[2] = CreateSurfaceMaterial(metal * 0.78f, "steel_plate", steelTiling, 0.75f, 0.45f);
+            tierPlankMaterials[2] = CreateSurfaceMaterial(
+                Color.Lerp(metal, StructureVisualBuilder.SalvageMarkerWhite, 0.15f), "steel_plate", steelTiling, 0.75f, 0.48f);
+            tierLashingMaterials[2] = CreateSurfaceMaterial(metal * 0.45f, "steel_plate", steelTiling, 0.75f, 0.40f);
 
-            // 4티어(대리석): 밝은 백색 0.90. 결속 자리는 살짝 회색 줄무늬(결)로.
-            tierPostMaterials[3] = StructureVisualBuilder.CreateColorMaterial(marble * 0.90f, "noise");
-            tierPlankMaterials[3] = StructureVisualBuilder.CreateColorMaterial(marble, "noise");
-            tierLashingMaterials[3] = StructureVisualBuilder.CreateColorMaterial(marble * 0.78f, "noise");
+            // 4티어(대리석): 회색 결이 흐르는 흰 돌. 갈아 낸 면이라 다른 돌보다 매끈하다.
+            var marbleTiling = new Vector2(1f, 1f);
+            tierPostMaterials[3] = CreateSurfaceMaterial(marble * 0.90f, "marble", marbleTiling, 0f, 0.42f);
+            tierPlankMaterials[3] = CreateSurfaceMaterial(marble, "marble", marbleTiling, 0f, 0.46f);
+            tierLashingMaterials[3] = CreateSurfaceMaterial(marble * 0.72f, "marble", marbleTiling, 0f, 0.42f);
         }
 
         private static void EnsureGhostMaterials()
@@ -445,9 +609,15 @@ namespace MakeGame.Systems
         /// </summary>
         private static Material CreateGhostMaterial(Color baseColor)
         {
+            return CreateTransparentMaterial(baseColor, GhostAlpha);
+        }
+
+        /// <summary>위와 같은 방식의 반투명 재질을 원하는 투명도로 만든다.</summary>
+        internal static Material CreateTransparentMaterial(Color baseColor, float alpha)
+        {
             var material = StructureVisualBuilder.CreateColorMaterial(baseColor, "noise");
 
-            var tinted = new Color(baseColor.r, baseColor.g, baseColor.b, GhostAlpha);
+            var tinted = new Color(baseColor.r, baseColor.g, baseColor.b, alpha);
             material.color = tinted;
             if (material.HasProperty("_BaseColor"))
                 material.SetColor("_BaseColor", tinted);
@@ -510,6 +680,17 @@ namespace MakeGame.Systems
             }
         }
 
+        /// <summary>
+        /// 널판 하나. 번호가 홀수면 상자를 축 둘레로 반 바퀴 돌려 놓는다. 자리와 크기는 그대로이고
+        /// 텍스처만 뒤집히므로, 나란한 널에 똑같은 결(특히 대리석 무늬)이 줄지어 반복되지 않는다.
+        /// </summary>
+        private static GameObject PlankPart(Transform root, string name, Vector3 position, Vector3 scale,
+            Material material, int index, Vector3 flipAxis)
+        {
+            Quaternion rotation = (index % 2 == 0) ? Quaternion.identity : Quaternion.AngleAxis(180f, flipAxis);
+            return StructureVisualBuilder.CreateVisualPart(root, name, PrimitiveType.Cube, position, scale, material, rotation);
+        }
+
         private static GameObject Part(Transform root, string name, Vector3 position, Vector3 scale, Material material)
         {
             return StructureVisualBuilder.CreateVisualPart(root, name, PrimitiveType.Cube, position, scale, material);
@@ -527,8 +708,8 @@ namespace MakeGame.Systems
             for (int i = 0; i < 4; i++)
             {
                 float z = -0.75f + 0.5f * i;
-                Part(root, $"Deck_{i}", new Vector3(0f, -plankThickness * 0.5f, z),
-                    new Vector3(BuildPieceCatalog.CellSize, plankThickness, plankWidth), plank);
+                PlankPart(root, $"Deck_{i}", new Vector3(0f, -plankThickness * 0.5f, z),
+                    new Vector3(BuildPieceCatalog.CellSize, plankThickness, plankWidth), plank, i, Vector3.up);
             }
 
             for (int s = -1; s <= 1; s += 2)
@@ -559,8 +740,8 @@ namespace MakeGame.Systems
             float[] plankX = { -0.66f, -0.22f, 0.22f, 0.66f };
             for (int i = 0; i < plankX.Length; i++)
             {
-                Part(root, $"Plank_{i}", new Vector3(plankX[i], halfHeight, 0f),
-                    new Vector3(0.42f, WallHeight, PlankThickness), plank);
+                PlankPart(root, $"Plank_{i}", new Vector3(plankX[i], halfHeight, 0f),
+                    new Vector3(0.42f, WallHeight, PlankThickness), plank, i, Vector3.forward);
             }
 
             Part(root, "Lashing_Low", new Vector3(0f, 0.50f, 0f),

@@ -173,11 +173,11 @@ namespace MakeGame.Systems
             var rng = new System.Random(unchecked(worldSeed * 397 ^ islandId ^ SeedSalt));
 
             int wreckCount;
-            if (radius < 70f)
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Small)
                 wreckCount = rng.NextInt(0, 2);   // 소형 0~1
-            else if (radius < 115f)
+            else if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Medium)
                 wreckCount = rng.NextInt(1, 3);   // 중형 1~2
-            else if (radius < 170f)
+            else if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Large)
                 wreckCount = rng.NextInt(1, 3);   // 대형 1~2
             else
                 wreckCount = 2;                   // 특대 2

@@ -76,10 +76,10 @@ namespace MakeGame.Systems
         public float strokeMaxDuration = 0.15f;
 
         [Tooltip("섬광 색(번개는 푸른빛이 도는 백색이다).")]
-        public Color flashColor = new Color(0.72f, 0.80f, 1f, 1f);
+        public Color flashColor = new Color(0.86f, 0.91f, 1f, 1f);
 
         [Tooltip("섬광이 환경광(RenderSettings.ambient*)에 더하는 최대 밝기. 그림자 속까지 밝아진다.")]
-        public float flashAmbientBoost = 2.2f;
+        public float flashAmbientBoost = 1.2f;
 
         [Tooltip("섬광이 스카이박스 _Exposure에 곱하는 최대 증분(1.6이면 최대 2.6배). 하늘이 번쩍인다.")]
         public float flashSkyExposureBoost = 1.6f;
@@ -379,7 +379,16 @@ namespace MakeGame.Systems
             float u = Mathf.Pow((float)rng.NextDouble(), 0.65f);
             float minDist = Mathf.Max(50f, thunderMinDistance);
             float maxDist = Mathf.Max(minDist + 50f, thunderMaxDistance);
-            float distance = Mathf.Lerp(minDist, maxDist, u);
+            Strike(Mathf.Lerp(minDist, maxDist, u), rain);
+        }
+
+        /// <summary>정해진 거리(m)에 벼락을 떨어뜨린다. 하늘의 섬광과 거리만큼 늦은 천둥이 함께 온다. 연출이 직접 부르기도 한다.</summary>
+        public void Strike(float distance, float rain)
+        {
+            EnsureRng();
+
+            float minDist = Mathf.Max(50f, thunderMinDistance);
+            float maxDist = Mathf.Max(minDist + 50f, thunderMaxDistance);
             float proximity = 1f - Mathf.Clamp01(Mathf.InverseLerp(minDist, maxDist, distance));
 
             // 섬광 밝기: 가까우면 1.0, 가장 멀면 0.42. 강우가 셀수록 구름이 낮아 조금 더 밝게 번진다.
@@ -919,10 +928,10 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 카메라가 해수면 아래인지 직접 판정한다. UnderwaterAmbience.IsUnderwater를 읽지 않는
+        /// 카메라가 보이는 수면(파도 포함) 아래인지 직접 판정한다. UnderwaterAmbience.IsUnderwater를 읽지 않는
         /// 이유는 UnderwaterVisuals가 적어 둔 것과 같다 — 그 값은 LateUpdate에서 쓰이는데
         /// LateUpdate끼리는 실행 순서가 보장되지 않아 프레임에 따라 한 프레임 늦은 값을 보게 된다.
-        /// 같은 입력(Camera.main.y · WorldMapManager.seaLevel)으로 직접 재면 순서 계약이 아예 없다.
+        /// 같은 입력(카메라 위치 · OceanWaves.VisualSurfaceY)으로 직접 재면 순서 계약이 아예 없다.
         /// </summary>
         private bool IsCameraUnderwater()
         {
@@ -933,7 +942,8 @@ namespace MakeGame.Systems
             if (targetCamera == null || worldMap == null)
                 return false;
 
-            return targetCamera.transform.position.y < worldMap.seaLevel;
+            Vector3 cameraPosition = targetCamera.transform.position;
+            return cameraPosition.y < OceanWaves.VisualSurfaceY(cameraPosition, worldMap.seaLevel);
         }
 
         /// <summary>

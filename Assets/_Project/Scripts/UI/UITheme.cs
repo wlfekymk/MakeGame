@@ -71,26 +71,61 @@ namespace MakeGame.UI
         public const int FontButton = 16;
 
         // ── 색 ────────────────────────────────────────────────
-        /// <summary>패널 구분선. ArtDirection 4.3이 지정한 흰색 알파 0.12 그대로.</summary>
-        public static readonly Color Separator = new Color(1f, 1f, 1f, 0.12f);
+        /// <summary>
+        /// 버튼 바탕. 모든 버튼이 초록이면 "지금 쓰는 슬롯" 같은 **선택 표시**와 구분되지 않아
+        /// 평소 버튼은 바랜 표류목 색으로 두고, 선택 표시에만 진한 색을 쓴다.
+        /// </summary>
+        public static readonly Color ButtonIdle = new Color(0.40f, 0.33f, 0.26f, 1f);
+
+        /// <summary>지금 쓰는 저장 칸. 표류목 버튼 사이에서 구분되는 호박색이고 설정 화면도 같이 쓴다.</summary>
+        public static readonly Color SlotInUse = new Color(0.66f, 0.42f, 0.16f, 1f);
+
+        /// <summary>월드 위에 바로 얹히는 HUD 글자의 그림자(상자 없이도 밝은 모래 위에서 읽히게).</summary>
+        public static readonly Color HudShadow = new Color(0f, 0f, 0f, 0.85f);
+
+        /// <summary>설정 막대의 빈 부분과 찬 부분.</summary>
+        public static readonly Color SliderTrack = new Color(0.20f, 0.165f, 0.125f, 1f);
+        public static readonly Color SliderFill = new Color(0.72f, 0.50f, 0.22f, 1f);
+
+        /// <summary>플레이 화면의 짧은 글자와 작은 그림 뒤에 까는 판. Linear라 이보다 옅으면 회색으로 뜬다.</summary>
+        public static readonly Color HudPlate = new Color(0.05f, 0.04f, 0.03f, 0.92f);
+
+        /// <summary>패널 구분선. 돛천 위의 짙은 나무색. Linear 색 공간에서는 옅은 흰색이 회색으로 떠 보인다.</summary>
+        public static readonly Color Separator = new Color(0.36f, 0.29f, 0.21f, 1f);
 
         /// <summary>헤더 배경(제목 줄). 기존 UIBuilder.WindowTitleBarColor와 같은 값.</summary>
         public static readonly Color HeaderBackground = new Color(1f, 1f, 1f, 0.07f);
 
-        /// <summary>상세 패널 배경. 본문보다 한 단계만 밝게 해 "카드 안의 카드"로 읽히게 한다.</summary>
-        public static readonly Color PaneBackground = new Color(1f, 1f, 1f, 0.035f);
+        /// <summary>상세 패널 배경. 본문보다 한 단계 어둡게 해 파인 칸처럼 읽히게 한다.</summary>
+        public static readonly Color PaneBackground = new Color(0.082f, 0.068f, 0.055f, 0.92f);
 
         /// <summary>빈 칸 테두리. 있는지 없는지 겨우 보이는 정도.</summary>
-        public static readonly Color SlotFrameIdle = new Color(1f, 1f, 1f, 0.10f);
+        public static readonly Color SlotFrameIdle = new Color(0.62f, 0.52f, 0.38f, 0.28f);
 
         /// <summary>마우스를 올린 칸의 테두리.</summary>
-        public static readonly Color SlotFrameHover = new Color(1f, 1f, 1f, 0.55f);
+        public static readonly Color SlotFrameHover = new Color(0.93f, 0.82f, 0.60f, 0.85f);
 
-        /// <summary>본문 글자(=Neutral Gray #CCCCCC).</summary>
-        public static readonly Color TextPrimary = new Color(0.8f, 0.8f, 0.8f, 1f);
+        /// <summary>본문 글자(뼈색).</summary>
+        public static readonly Color TextPrimary = new Color(0.90f, 0.86f, 0.77f, 1f);
 
         /// <summary>부가 설명 글자.</summary>
-        public static readonly Color TextDim = new Color(0.55f, 0.55f, 0.55f, 1f);
+        public static readonly Color TextDim = new Color(0.73f, 0.68f, 0.59f, 1f);
+
+        /// <summary>부족·실패를 알리는 글자. Danger Red(#CC3333)는 막대와 버튼용이라 어두운 창 위의 작은 글자로는 읽기 어렵다.</summary>
+        public static readonly Color DangerText = new Color(1f, 0.62f, 0.58f, 1f);
+
+        // ── 해도(지도와 미니맵) ─────────────────────────────────
+        /// <summary>종이 위의 잉크. 글자와 해안선.</summary>
+        public static readonly Color ChartInk = new Color(0.16f, 0.10f, 0.06f, 1f);
+
+        /// <summary>안 가 본 바다. 해도 그림에 곱하는 색이라 그을린 종이처럼 어두워진다.</summary>
+        public static readonly Color ChartUnexplored = new Color(0.86f, 0.80f, 0.72f, 1f);
+
+        /// <summary>가 본 바다. 어두운 종이 위에 얹는 밝은 번짐.</summary>
+        public static readonly Color ChartExplored = new Color(0.93f, 0.88f, 0.72f, 1f);
+
+        /// <summary>종이 위 글자 둘레의 밝은 테.</summary>
+        public static readonly Color ChartGlow = new Color(0.93f, 0.86f, 0.70f, 0.75f);
 
         // ── 튜토리얼 레퍼런스에서 그대로 옮긴 값 ─────────────────
         // 출처: ui-toolkit-pt2~pt6의 ItemSlot.uss / ItemTooltip.uss (Docs/Attribution.md).
@@ -109,8 +144,8 @@ namespace MakeGame.UI
         /// <summary>고스트(끌고 다니는 아이콘)의 불투명도. 원본은 슬롯을 그대로 복제해 띄운다.</summary>
         public const float DragGhostAlpha = 0.85f;
 
-        /// <summary>툴팁 배경(ItemTooltip.uss #ItemTooltip background-color: rgba(24,22,30,0.95)).</summary>
-        public static readonly Color TooltipBackground = new Color(0.094f, 0.086f, 0.118f, 0.95f);
+        /// <summary>툴팁 배경. 짙은 돛천 그림(ui_cloth)에 곱하는 색이라 흰색이다.</summary>
+        public static readonly Color TooltipBackground = new Color(1f, 1f, 1f, 0.98f);
 
         /// <summary>툴팁 테두리 겸 툴팁 안 구분선(rgba(255,255,255,0.15)).</summary>
         public static readonly Color TooltipBorder = new Color(1f, 1f, 1f, 0.15f);

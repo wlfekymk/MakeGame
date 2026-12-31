@@ -73,6 +73,50 @@ namespace MakeGame.Systems
         private static readonly int ShoreTimeProperty = Shader.PropertyToID("_MG_ShoreTime");
         private static readonly int ShoreParamsProperty = Shader.PropertyToID("_MG_ShoreParams");
 
+        private static readonly int SandNormalMapProperty = Shader.PropertyToID("_MG_SandNormalMap");
+        private static readonly int SandNormalStrengthProperty = Shader.PropertyToID("_MG_SandNormalStrength");
+
+        private static readonly int SandRippleMapProperty = Shader.PropertyToID("_MG_SandRippleMap");
+        private static readonly int SandRippleStrengthProperty = Shader.PropertyToID("_MG_SandRippleStrength");
+
+        private static readonly int GroundMapProperty = Shader.PropertyToID("_MG_GroundMap");
+        private static readonly int GroundMapOnProperty = Shader.PropertyToID("_MG_GroundMapOn");
+
+        [Tooltip("해변 모래 요철(Textures/sand_n)의 세기. 0이면 끈다.")]
+        public float sandNormalStrength = 1f;
+
+        [Tooltip("모래의 물결 자국(Textures/sand_ripple) 세기. 0이면 끈다.")]
+        public float sandRippleStrength = 1f;
+
+        /// <summary>
+        /// 모래 노멀맵을 찾아 전역으로 넣는다. 텍스처가 없으면 세기 0을 밀어 예전처럼 매끈한 모래로 남는다
+        /// (셰이더가 분기째 건너뛴다). 캡 머티리얼을 만드는 쪽을 건드리지 않으려고 전역으로 준다.
+        /// </summary>
+        private void PushSandNormal()
+        {
+            var normalMap = Resources.Load<Texture2D>("Textures/sand_n");
+            if (normalMap != null)
+                Shader.SetGlobalTexture(SandNormalMapProperty, normalMap);
+            Shader.SetGlobalFloat(SandNormalStrengthProperty, normalMap != null ? Mathf.Max(0f, sandNormalStrength) : 0f);
+
+            var rippleMap = Resources.Load<Texture2D>("Textures/sand_ripple");
+            if (rippleMap != null)
+                Shader.SetGlobalTexture(SandRippleMapProperty, rippleMap);
+            Shader.SetGlobalFloat(SandRippleStrengthProperty, rippleMap != null ? Mathf.Max(0f, sandRippleStrength) : 0f);
+        }
+
+        /// <summary>
+        /// 지면 무늬(MGTerrain이 쓰는 ground.png)를 전역으로 넣는다. 모래가 초지로 녹는 띠가 옆 땅과 같은
+        /// 무늬를 갖게 하기 위해서다. 텍스처가 없으면 0을 밀어 예전의 단색 근사로 남는다.
+        /// </summary>
+        private static void PushGroundMap()
+        {
+            var groundMap = Resources.Load<Texture2D>("Textures/ground");
+            if (groundMap != null)
+                Shader.SetGlobalTexture(GroundMapProperty, groundMap);
+            Shader.SetGlobalFloat(GroundMapOnProperty, groundMap != null ? 1f : 0f);
+        }
+
         /// <summary>마지막으로 셰이더에 밀어 넣은 파라미터. 값이 바뀐 프레임에만 다시 민다.</summary>
         private static Vector4 pushedParams;
 
@@ -98,7 +142,7 @@ namespace MakeGame.Systems
         /// 파도 시계(초). 셰이더의 _MG_ShoreTime과 같은 값이다.
         /// Time.timeScale = 0에서 멈춘다(타이틀 정지 계약).
         /// </summary>
-        public static float ShoreTime => Time.time;
+        public static float ShoreTime => VisualClock.Now;
 
         // ── 수명 주기 ────────────────────────────────────────────────────────────
 
@@ -115,6 +159,8 @@ namespace MakeGame.Systems
             pushedParams = Vector4.zero;
             PushParams(7.5f, 1.8f, 2.0f, 4.5f);
             Shader.SetGlobalFloat(ShoreTimeProperty, 0f);
+            Shader.SetGlobalFloat(SandNormalStrengthProperty, 0f);
+            Shader.SetGlobalFloat(GroundMapOnProperty, 0f);
 
             SceneManager.sceneLoaded += (scene, mode) =>
             {
@@ -130,6 +176,8 @@ namespace MakeGame.Systems
         {
             Active = this;
             PushParams(wavePeriod, frontSpeed, runupCalm, runupStorm);
+            PushSandNormal();
+            PushGroundMap();
         }
 
         private void OnDestroy()
@@ -144,7 +192,7 @@ namespace MakeGame.Systems
         /// </summary>
         private void Update()
         {
-            Shader.SetGlobalFloat(ShoreTimeProperty, Time.time);
+            Shader.SetGlobalFloat(ShoreTimeProperty, VisualClock.Now);
             PushParams(wavePeriod, frontSpeed, runupCalm, runupStorm);
         }
 

@@ -54,6 +54,8 @@ namespace MakeGame.Systems
         {
             cachedParticleMaterial = null;
             cachedSoftDotTexture = null;
+            cachedBubbleMaterial = null;
+            cachedBubbleTexture = null;
         }
 
         /// <summary>
@@ -205,6 +207,31 @@ namespace MakeGame.Systems
             ApplyFadeOut(ps, 1f);
             ApplyShrinkOverLifetime(ps);
 
+            return ps;
+        }
+
+        /// <summary>밤에 불 둘레의 공기가 물드는 둥근 빛무리. 멀리서도 불이 있는 곳이 따뜻하게 보인다.</summary>
+        public static ParticleSystem CreateCampfireGlow(Transform parent, Vector3 localPosition)
+        {
+            ParticleSystem ps = CreateSystem("CampfireGlow", parent, localPosition, true);
+
+            var main = ps.main;
+            main.loop = true;
+            main.duration = 2f;
+            main.startLifetime = 2f;
+            main.startSpeed = 0f;
+            main.startSize = new ParticleSystem.MinMaxCurve(2.6f, 3.4f);
+            main.startColor = new Color(1f, 0.55f, 0.22f, 0.10f);
+            main.maxParticles = 4;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 1.5f; // 두세 장이 겹쳐 천천히 숨 쉬듯 바뀐다
+
+            var shape = ps.shape;
+            shape.enabled = false;
+
+            ApplyFadeOut(ps, 1f);
             return ps;
         }
 
@@ -419,7 +446,7 @@ namespace MakeGame.Systems
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.30f, 0.55f);
             main.startSpeed = 0f;                       // 파문은 번지기만 하고 이동하지 않는다
             main.gravityModifier = 0f;
-            main.startSize = new ParticleSystem.MinMaxCurve(0.10f, 0.22f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.11f);
             // 알파는 아래 ApplyFadeOut의 시작 알파(0.5)가 단독으로 정하게 1로 둔다.
             // colorOverLifetime은 startColor를 "곱하기" 때문에 양쪽에 0.45를 넣으면 0.2가 되어
             // 화면에서 사실상 보이지 않는다(이 파일 ApplyFadeOut 주석의 함정과 같은 것).
@@ -454,13 +481,12 @@ namespace MakeGame.Systems
 
         /// <summary>
         /// 잠수 기포. 수중에서 카메라에 붙어 위로 떠오르는 작은 흰/청백 원 — 스프라이트 없이
-        /// 이 파일의 공용 소프트닷 텍스처/머티리얼(CreateSystem → GetParticleMaterial, URP 실측
-        /// 검증 경로)을 그대로 쓴다. 시뮬레이션은 World 공간: 에미터(카메라 자식)가 움직여도
+        /// 테두리만 밝은 물방울 그림(GetBubbleMaterial)을 쓴다. 시뮬레이션은 World 공간: 에미터(카메라 자식)가 움직여도
         /// 이미 뱉은 기포는 월드에 남아 제자리에서 떠올라야 "물속"으로 읽힌다(Local이면 기포가
         /// 카메라에 끌려다녀 화면 스티커처럼 보인다). 흔들림은 노이즈 모듈의 약한 균일 강도로
-        /// 만든다 — 상승 속도(0.8~1.4)에 비해 충분히 작아 수직 성분은 묻히고 수평 흔들림만 남는다.
+        /// 만든다 — 상승 속도(0.5~1.0)에 비해 충분히 작아 수직 성분은 묻히고 수평 흔들림만 남는다.
         /// useUnscaledTime: 사망/엔딩으로 timeScale이 0이 되어도 얼어붙지 않게 한다(RainSplashes와 동일).
-        /// 비용: maxParticles 30(최대 방출 7/s × 수명 2.5s = 17.5개라 여유), 할당은 생성 1회뿐.
+        /// 비용: maxParticles 30(2초마다 최대 14개 + 1.5/s, 수명 2.5s면 약 22개라 여유), 할당은 생성 1회뿐.
         /// </summary>
         public static ParticleSystem CreateDiveBubbles(Transform parent)
         {
@@ -470,24 +496,35 @@ namespace MakeGame.Systems
             main.loop = true;
             main.duration = 2f;
             main.startLifetime = new ParticleSystem.MinMaxCurve(1.5f, 2.5f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.8f, 1.4f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.08f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.5f, 1.0f);
+            // 눈앞 0.6m에서 3~8cm면 화면 높이의 12%까지 차지해 앞을 가린다. 숨방울 크기(4~18mm)로 둔다.
+            main.startSize = new ParticleSystem.MinMaxCurve(0.004f, 0.018f);
             // 흰색~청백 사이에서 입자마다 무작위(불꽃이 두 색을 섞는 것과 같은 이유의 입체감).
             // 알파는 아래 ApplyFadeOut의 시작 알파(0.7)가 단독으로 정하게 1로 둔다
             // (colorOverLifetime은 startColor를 "곱한다" — RainSplashes 주석의 함정과 동일).
-            main.startColor = new ParticleSystem.MinMaxGradient(Color.white, new Color(0.80f, 0.90f, 1f, 1f));
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.80f, 0.95f, 0.98f, 1f), new Color(0.55f, 0.78f, 0.86f, 1f));
             main.gravityModifier = 0f; // 상승은 startSpeed(에미터 위 방향)가 담당한다
             main.maxParticles = 30;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.useUnscaledTime = true;
 
             var emission = ps.emission;
-            emission.rateOverTime = new ParticleSystem.MinMaxCurve(4f, 7f);
+            // 고르게 새지 않고 숨을 내쉴 때 한 번에 몰려 나온다(2초마다, 가끔 거른다).
+            emission.rateOverTime = 1.5f;
+            emission.SetBursts(new[]
+            {
+                new ParticleSystem.Burst(0.2f, 5, 9, 1, 0.01f) { probability = 0.75f },
+                new ParticleSystem.Burst(0.45f, 2, 5, 1, 0.01f) { probability = 0.6f },
+            });
+
+            var renderer = ps.GetComponent<ParticleSystemRenderer>();
+            if (renderer != null)
+                renderer.sharedMaterial = GetBubbleMaterial();
 
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 6f;      // 거의 수직으로만 올라가고
+            shape.angle = 9f;      // 거의 수직으로만 올라가고
             shape.radius = 0.06f;  // 입 주변의 좁은 점에서 나온다
 
             // 약한 수평 흔들림. 균일 강도 0.12는 상승 속도의 1/7 수준이라 궤적이 좌우로만 살짝
@@ -501,6 +538,49 @@ namespace MakeGame.Systems
             ApplyFadeOut(ps, 0.7f); // 시작 알파 ~0.7, 위로 갈수록(수명 끝으로 갈수록) 페이드
 
             return ps;
+        }
+
+        private static Material cachedBubbleMaterial;
+        private static Texture2D cachedBubbleTexture;
+
+        /// <summary>
+        /// 물방울 재질. 가운데는 거의 비치고 테두리와 왼쪽 위의 작은 반짝임만 남아, 겹쳐도 뒤의 물고기가 보인다.
+        /// </summary>
+        private static Material GetBubbleMaterial()
+        {
+            if (cachedBubbleMaterial != null)
+                return cachedBubbleMaterial;
+
+            const int size = 64;
+            cachedBubbleTexture = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f) / size * 2f - 1f, dy = (y + 0.5f) / size * 2f - 1f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy) / 0.92f;
+                    float inside = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.93f, 1.03f, r));
+                    // 위쪽 테두리는 수면 빛을 받아 밝고, 아래쪽은 옅다.
+                    float rim = Mathf.Pow(Mathf.Clamp01(r), 7f) * (0.55f + 0.35f * dy);
+                    float gx = dx + 0.34f, gy = dy - 0.40f;
+                    float glint = Mathf.Exp(-(gx * gx + gy * gy) * 42f);
+                    float alpha = Mathf.Clamp01(inside * (0.05f + rim + glint));
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)(alpha * 255f));
+                }
+            }
+            cachedBubbleTexture.SetPixels32(pixels);
+            cachedBubbleTexture.Apply(true);
+
+            cachedBubbleMaterial = new Material(GetParticleMaterial()) { hideFlags = HideFlags.HideAndDontSave };
+            if (cachedBubbleMaterial.HasProperty("_BaseMap"))
+                cachedBubbleMaterial.SetTexture("_BaseMap", cachedBubbleTexture);
+            cachedBubbleMaterial.mainTexture = cachedBubbleTexture;
+            return cachedBubbleMaterial;
         }
 
         /// <summary>

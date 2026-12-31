@@ -32,7 +32,7 @@
 //  * 시간은 셰이더 내장 _Time이 아니라 C#이 매 프레임 넣는 _MG_GodRayTime(Time.time)이다 -
 //    타이틀 화면(timeScale = 0) 정지 관례(MGOcean _MG_WaveTime과 동일).
 //  * ZTest LEqual - 빛기둥이 해저/바위를 뚫고 보이면 안 된다(가산이라 더 눈에 띈다).
-//  * Queue "Transparent-5"(2995) - 카우스틱(2990) 다음, 바다 수면(3000)보다 먼저.
+//  * Queue "Transparent+1"(3001) - 카우스틱(3000) 다음. 바다 수면(2999)이 불투명하게 덮으므로 그보다 나중이어야 한다.
 //  * CBUFFER(UnityPerMaterial)에 Properties 스칼라/색/벡터 전부 - SRP Batcher 호환.
 //  * ShadowCaster/DepthOnly 패스 없음 - 반투명 가산 장식이 그림자/깊이에 낄 이유가 없다.
 Shader "MG/GodRay"
@@ -42,6 +42,7 @@ Shader "MG/GodRay"
         _RayColor("빛기둥 색(수중 산란이라 청백)", Color) = (0.62, 0.88, 0.92, 1)
         _Intensity("가산 세기(은은함이 요구 - 기본 0.30)", Range(0.0, 2.0)) = 0.30
         _SunTilt("태양 방위로 기우는 정도(0 = 완전 수직)", Range(0.0, 1.0)) = 0.25
+        _Field("빛기둥이 되풀이되는 폭(m). 물속에 고정되어 헤엄치면 지나친다", Float) = 46.0
         _MaxDistance("빛기둥을 그리는 최대 거리(m)", Float) = 55.0
         _NearFade("이 거리보다 가까우면 사라진다(m, 화면 덮기 방지)", Float) = 6.0
         _SoftDistance("해저와 만나는 자리의 소프트 페이드 거리(m)", Float) = 3.0
@@ -55,7 +56,7 @@ Shader "MG/GodRay"
         Tags
         {
             "RenderType" = "Transparent"
-            "Queue" = "Transparent-5"
+            "Queue" = "Transparent+1"
             "RenderPipeline" = "UniversalPipeline"
             "IgnoreProjector" = "True"
         }
@@ -85,6 +86,7 @@ Shader "MG/GodRay"
                 half4 _RayColor;
                 half _Intensity;
                 half _SunTilt;
+                float _Field;
                 float _MaxDistance;
                 float _NearFade;
                 float _SoftDistance;
@@ -118,7 +120,10 @@ Shader "MG/GodRay"
                 float shaftLen = IN.shaftSize.y;
 
                 // 기둥 중심(월드). 루트 y가 해수면이므로 이 점이 곧 수면 위의 기둥 머리다.
-                float3 centerWS = TransformObjectToWorld(float3(IN.positionOS.x, 0.0, IN.positionOS.z));
+                float3 centerWS = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
+                // 카메라에 붙어 다니지 않게 월드에 고정한 자리를 _Field마다 되풀이한다. 되풀이되는 경계는 아래의 거리 페이드가 가린다.
+                float2 around = (IN.positionOS.xz - centerWS.xz) / _Field;
+                centerWS.xz += (frac(around + 0.5) - 0.5) * _Field;
 
                 // 하강 축: 완전 수직에 태양 방위를 _SunTilt만큼만 섞는다(굴절 근사 - 헤더 주석).
                 float3 axis = normalize(float3(_MG_SunDir.x * _SunTilt, -1.0,
@@ -155,7 +160,8 @@ Shader "MG/GodRay"
                 // (5) 거리: 너무 가까우면(화면을 덮는다) 죽이고, 멀면 안개에 묻히게 죽인다.
                 float dist = distance(centerWS, camPos);
                 float nearFade = smoothstep(_NearFade * 0.35, _NearFade, dist);
-                float farFade = smoothstep(_MaxDistance, _MaxDistance * 0.45, dist);
+                float farFade = smoothstep(_Field * 0.5, _Field * 0.30, distance(centerWS.xz, camPos.xz));
+                farFade *= smoothstep(_MaxDistance, _MaxDistance * 0.45, dist);
 
                 // 월드 XZ 밝기 얼룩 - 헤엄쳐 나아가면 빛기둥이 밝아졌다 어두워진다(시차감).
                 float worldMod = 0.55 + 0.45 * sin(centerWS.x * 0.071 + 1.3)
@@ -176,10 +182,13 @@ Shader "MG/GodRay"
                 float u = saturate(IN.uvData.x + wobble);
                 float across = sin(u * PI);
                 across *= across;
+                // 한 기둥 안에 가는 살이 여러 가닥 지나간다. 가닥은 천천히 옆으로 흐른다.
+                float strand = sin(u * 17.0 + phase * 3.0 + t * 0.35) + sin(u * 29.0 - phase * 5.0 - t * 0.52);
+                across *= 0.62 + 0.24 * strand;
 
                 // (2) 세로: 위(수면) 밝고 아래로 제곱 소멸. (3) 수면 접합부 미세 페이드.
                 float down = saturate(1.0 - IN.uvData.y);
-                float vertical = down * down * smoothstep(0.0, 0.08, IN.uvData.y);
+                float vertical = down * down * smoothstep(0.0, 0.30, IN.uvData.y) * 1.3; // 옆에서 볼 때 윗변이 직선으로 잘려 보이지 않게 길게 녹인다
 
                 // 느린 맥동 - 수면 파도가 빛을 모았다 흩는 리듬.
                 float pulse = 0.72 + 0.28 * sin(t * 0.55 + phase * 1.7);

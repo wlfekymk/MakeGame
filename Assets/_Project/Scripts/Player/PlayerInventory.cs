@@ -11,7 +11,7 @@ namespace MakeGame.Player
     /// </summary>
     public class PlayerInventory : MonoBehaviour
     {
-        [Tooltip("불시착 직후 챙길 수 있는 시작 아이템 목록 (고무보트, 생수, 라이터, 칼 등)")]
+        [Tooltip("불시착 직후 챙길 수 있는 시작 아이템 목록 (고무보트, 생수, 라이터). 칼은 여기 있어도 주지 않고 여객기 잔해에서 찾게 한다")]
         public List<ItemData> startingItemPool = new List<ItemData>();
 
         [Tooltip("현재 플레이어가 소지 중인 아이템 목록.\n" +
@@ -94,6 +94,9 @@ namespace MakeGame.Player
         {
             foreach (var itemData in startingItemPool)
             {
+                // 칼은 여객기 잔해에서 찾는다(WreckKnife).
+                if (itemData == null || !MakeGame.Systems.WreckKnife.IsStartingItem(itemData.itemName))
+                    continue;
                 AddItemIgnoringCapacity(itemData);
             }
         }

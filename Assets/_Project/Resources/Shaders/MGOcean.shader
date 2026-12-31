@@ -19,12 +19,12 @@
 //      - Transparent 큐는 URP Forward에서 메인 라이트 그림자를 받지 않는다. 이 셰이더는 원래
 //        그림자 수신을 넣지 않았으므로(아래 라이팅 주석) 실질 변화 없음.
 //      - 반투명끼리는 소트 순서 문제가 생길 수 있으나, 바다는 월드에 평면 1장뿐이라 실질 무해.
-//      - ZWrite Off라 뎁스 프리패스/포스트가 수면을 "표면"으로 보지 않는다(수중 지형이 그대로 보임 - 의도).
+//      - 뎁스 프리패스에 끼지 않아 _CameraDepthTexture에는 수면이 없다(수중 지형이 그대로 보임 - 의도).
 //  * Cull Off - 잠수 중 아래에서 올려다볼 때 수면 뒷면이 보여야 한다. 뒷면 렌더 시에는
 //    SV_IsFrontFace로 노멀을 뒤집고, 깊이차가 음수가 될 수 있으므로 클램프한다(아티팩트 방지).
 //  * [파도 v4 - OceanWaves.cs 단일 소스] 파도 파라미터(진폭·파수·각속도·방향)는 더 이상 이 파일에
 //    상수로 박혀 있지 않다. C#의 MakeGame.Systems.OceanWaves가 Shader.SetGlobalVector로 밀어주는
-//    전역 6개(_MG_WaveAmp / _MG_WaveK / _MG_WaveOmega / _MG_WaveDirX / _MG_WaveDirZ / _MG_SeaState)를
+//    전역 6개(_MG_WaveAmp / _MG_WaveK / _MG_WavePhase / _MG_WaveDirX / _MG_WaveDirZ / _MG_SeaState)를
 //    읽는다. 같은 수를 C#도 읽어 부력·뗏목 흔들림·수영 수면 판정을 계산하므로, 파라미터를 한 곳
 //    (OceanWaves의 상수 표)만 고치면 물리와 시각이 함께 움직인다.
 //    ※ 이 전역들은 반드시 Properties 블록 **밖**·UnityPerMaterial CBUFFER **밖**에 선언한다.
@@ -33,13 +33,18 @@
 //    ※ 드라이버(OceanWaves)가 없으면 전역이 0이라 바다가 평평하게 보인다(우아한 열화). 런타임에는
 //      SubsystemRegistration 시점에 기본값이 즉시 밀리므로 실제로 0인 프레임은 없다. 에디터
 //      씬 뷰(비플레이)에서만 평평하게 보인다.
-//  * [파도 v4] **버텍스 파도를 쓰지 않는다.** 바다 메시는 WorldMapManager.GenerateOceanMesh가
-//    만든 40,000m / 64칸 격자라 **한 칸이 625m**다. 나이퀴스트상 표현 가능한 최단 파장이 1,250m인데
-//    실제 파장은 21~118m이므로, 정점을 옮기면 파도가 아니라 625m짜리 삼각형이 통째로 들썩이는
-//    에일리어싱이 된다. 그래서 정점은 평면 그대로 두고, 같은 파고 함수의 **해석적 기울기로 픽셀
-//    단위 노멀만** 흔든다(격자 밀도와 무관). 높이 함수는 C#(OceanWaves)에서만 실제로 쓰인다 -
-//    부력·뗏목·수영 판정이 거기서 나오므로 파도의 체감은 전부 살아 있다.
-//    (이전 v2/v3의 "진폭 합계 0.24m 버텍스 파도" 계약은 이 근거로 폐기했다.)
+//  * [파도 v6] **수면이 실제로 오르내린다.** 예전에는 바다 격자 한 칸이 625m라 정점에 파도를 실을 수
+//    없었고, 그래서 뗏목은 출렁이는데 수면은 평평했다. 이제 WorldMapManager가 카메라를 따라다니는
+//    방사형 격자(GetOceanRadialMesh, 발밑 0.6m 간격)를 쓰므로 정점이 OceanWaves와 같은 파고를
+//    그대로 탄다. 두 가지로 감쇠한다:
+//      - 섬 근처(_MG_OceanIslands): 물가와 쇄파 리본은 y = 0 평면이 전제라 파고를 0으로 눕힌다.
+//        감쇠식은 OceanWaves.VisualWaveMask와 **같은 식**이다. 한쪽만 고치면 수중 판정이 어긋난다.
+//      - 원거리(180~420m): 격자 간격이 파장을 못 따라가는 곳에서는 노멀만 남긴다.
+//  * [파도 v6] ZWrite On - 수면이 오르내리면 마루가 뒤의 수면을 가려야 한다. 불투명 패스가 끝난 뒤에
+//    쓰므로 _CameraDepthTexture(물 기둥 계산)에는 영향이 없다. Offset 1,1은 물가에서 같은 평면에
+//    놓이는 쇄파 리본(MGShoreBreak)이 수면에 잘리지 않게 하는 여유다.
+//  * [물 v6] 잔물결은 water_n 텍스처 4겹이다(사인 2겹은 줄무늬로 보였다). 텍스처가 없으면
+//    _WaterNormalOn = 0이라 예전 사인 잔물결로 돌아간다.
 //  * 파도 시간은 셰이더 내장 _Time이 아니라 C#(Update)이 매 프레임 넣는 _MG_WaveTime을 쓴다.
 //    Time.time은 Time.timeScale = 0에서 멈추므로 타이틀 화면에서 바다가 정지하는 기존 동작이
 //    그대로 유지된다(UV 스크롤도 같은 이유로 C#에서 멈춘다).
@@ -58,9 +63,8 @@
 //        1m 넘는 파고에 묻히는 것이 자연스럽다. 폭풍(거칠기 1)에서도 25%는 남겨 완전히 사라지지는 않는다.
 //      - 앞면 전용(frontGate) + 거리 감쇠(90m). 파문은 파장 수십 cm라 원거리에서는 알리아싱만 남는다.
 //    텍스처가 없으면(RainWetness가 검은 텍스처를 바인딩) A = 0 → 진폭 0 → 파문만 조용히 빠진다.
-//  * [MainTexture] _BaseMap + _BaseMap_ST - C#의 mainTexture/mainTextureScale(oceanSize/10)/
-//    mainTextureOffset(Update 스크롤)이 URP Lit 때와 같은 의미로 그대로 통한다
-//    ("1타일 = 월드 10미터" 툴팁 계약 유지).
+//  * [물 v6] _BaseMap(water.png)은 더 이상 읽지 않는다. C#이 URP Lit 폴백과 같은 코드로
+//    mainTexture를 넣으므로 프로퍼티만 남겨 둔다. 텍스처 읽기 예산: 예전보다 +4회 이내(PM 한도).
 Shader "MG/Ocean"
 {
     Properties
@@ -74,16 +78,20 @@ Shader "MG/Ocean"
         _AbyssColor("아주 깊은 물 흡수색(짙은 파랑)", Color) = (0.02, 0.11, 0.30, 1)
         _FoamColor("해안 거품색", Color) = (0.92, 0.96, 0.97, 1)
         _DepthFadeShallow("흡수 시작 깊이(m, 이보다 얕으면 청록)", Float) = 2.0
+        _WaterNormalMap("잔물결(RG 기울기 / B 높이 / A 마루)", 2D) = "bump" {}
+        _WaterNormalOn("잔물결 텍스처가 있는가(C#이 1을 넣는다)", Range(0.0, 1.0)) = 0.0
+        _FoamMap("거품(shore_foam: R 마스크 / G 디졸브 / B 디테일 / A 덩어리)", 2D) = "black" {}
+        _ShoreFoamMap("물가 거품(shore_lace: R 두께 순위). MGShoreline과 같은 그림", 2D) = "black" {}
+        _Absorption("빛 흡수율(1/m, RGB). 붉은빛이 먼저 사라져 청록이 된다", Vector) = (0.42, 0.10, 0.075, 0)
+        _Turbidity("물의 탁함(1/m). 클수록 바닥이 빨리 가려진다", Range(0.02, 1.0)) = 0.16
         _DepthFadeDeep("흡수 완료 깊이(m, 이보다 깊으면 짙은 파랑/불투명)", Float) = 12.0
         _FoamDepth("해안 거품 최대 깊이(m)", Float) = 0.7
         _FresnelPower("프레넬 지수(클수록 깊은색이 수평선에 몰린다)", Range(0.5, 8.0)) = 3.0
         _Smoothness("스페큘러 매끄러움", Range(0.0, 1.0)) = 0.85
-        _SpecularStrength("스페큘러 세기", Range(0.0, 2.0)) = 0.7
+        _SpecularStrength("스페큘러 세기", Range(0.0, 4.0)) = 2.0
         _RefractionStrength("굴절 세기(얕은 물이 일렁이는 정도). 0이면 끈다", Range(0.0, 1.0)) = 0.55
-        // 기본값 0.40: 스치는 각에서 물리적으로는 하늘이 거의 100% 이겨야 맞지만, 이 프로젝트의
-        // _DeepColor 블렌드가 이미 "하늘 반사 흉내"를 하고 있어 1.0으로 두면 둘이 겹쳐 수평선이
-        // 뿌옇게 뜬다. 눈으로 보고 정해야 하는 값이라 낮게 잡아 두고 노브로 남긴다.
-        _SkyReflection("하늘 반사 세기(프레넬에 곱해진다). 0이면 끈다", Range(0.0, 1.0)) = 0.40
+        // 실제 물의 프레넬(F0 = 0.02, 5제곱)을 쓰므로 1에 가까운 값이 자연스럽다.
+        _SkyReflection("하늘 반사 세기(프레넬에 곱해진다). 0이면 끈다", Range(0.0, 1.0)) = 0.85
         _CrestColor("파도 마루 투과광 색(역광에서 물이 비쳐 보이는 색)", Color) = (0.35, 0.78, 0.72, 1)
         _CrestGlow("파도 마루 투과광 세기(0이면 끈다)", Range(0.0, 3.0)) = 1.15
         _WaveAmplitude("큰 파도 노멀 세기 배율(1 = OceanWaves가 밀어준 진폭 그대로)", Range(0.0, 2.0)) = 1.0
@@ -102,7 +110,8 @@ Shader "MG/Ocean"
         Tags
         {
             "RenderType" = "Transparent"
-            "Queue" = "Transparent"
+            // 카메라를 따라다녀 정렬 거리가 늘 짧다. 같은 큐면 비·연기·불꽃보다 나중에 그려져 덮어 버린다.
+            "Queue" = "Transparent-1"
             "RenderPipeline" = "UniversalPipeline"
         }
 
@@ -111,16 +120,19 @@ Shader "MG/Ocean"
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
 
-            // [v3] 반투명 바다: 알파 블렌드, 깊이 안 씀(수중 지형이 비쳐 보여야 한다),
+            // 반투명 바다: 알파 블렌드, 깊이는 쓴다(헤더 [파도 v6]. 수중 지형은 불투명 텍스처로 비친다),
             // 양면 렌더(잠수 중 아래에서 수면 뒷면이 보여야 한다).
             Blend SrcAlpha OneMinusSrcAlpha
-            ZWrite Off
+            ZWrite On
+            Offset 1, 1
             Cull Off
 
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            // 구름 그림자(SkySystem이 태양광 쿠키로 깐다)를 수면도 받는다.
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -155,10 +167,21 @@ Shader "MG/Ocean"
                 float _MG_WaveTime;
                 half _RainRippleStrength;
                 float _RainRippleFadeDistance;
+                float4 _Absorption;
+                float _Turbidity;
+                half _WaterNormalOn;
             CBUFFER_END
 
-            TEXTURE2D(_BaseMap);
-            SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_WaterNormalMap);
+            SAMPLER(sampler_WaterNormalMap);
+            TEXTURE2D(_ShoreFoamMap); SAMPLER(sampler_ShoreFoamMap);
+            TEXTURE2D(_FoamMap);
+            SAMPLER(sampler_FoamMap);
+
+            // [파도 v6] 카메라 근처 섬(OceanWaves.cs가 민다). xy = 중심 XZ, z = 지형 반지름, w = 유효 1/0.
+            // 여덟 칸을 매번 전부 채운다. 전역이라 CBUFFER 밖이다.
+            #define MG_OCEAN_ISLANDS 8
+            float4 _MG_OceanIslands[MG_OCEAN_ISLANDS];
 
             // ---- [파도 v4] OceanWaves.cs가 Shader.SetGlobalVector로 밀어주는 파도 파라미터 ----
             // 성분 4개가 각 float4의 x/y/z/w 채널에 하나씩 들어간다(C# 쪽 Vector4 채널 매핑과 동일).
@@ -166,12 +189,13 @@ Shader "MG/Ocean"
             // UnityPerMaterial에 있으면 되므로 이 선언은 배칭을 깨지 않는다.
             float4 _MG_WaveAmp;     // A_i (m)
             float4 _MG_WaveK;       // k_i = 2π / 파장 (rad/m)
-            float4 _MG_WaveOmega;   // ω_i = sqrt(g·k_i) · 속도배율 (rad/s)
+            float4 _MG_WavePhase;   // 누적 위상 ∫ω_i dt (rad). ω × 시간으로 구하면 비가 올 때 파도가 질주한다
             float4 _MG_WaveDirX;    // D_i.x (단위벡터)
             float4 _MG_WaveDirZ;    // D_i.z (단위벡터)
             float4 _MG_SeaState;    // x = 바다 거칠기 0~1, y = 평균 해수면 y(m)
 
             // ---- [비 파문] RainWetness.cs가 미는 전역(위 헤더의 계약) ----
+            float _MG_MoonGlint;      // 밤에 달빛 길을 더 밝히는 배수(낮에는 0). DayNightCycle이 넣는다
             float _MG_RainIntensity;  // 비 세기 0~1(0이면 아래 분기가 통째로 빠진다)
             float _MG_RainTime;       // 파문 시계(초). timeScale = 0에서 멈춘다(타이틀 정지 계약)
             float4 _MG_RippleParams;  // x 타일링(1/m) · y 속도(회/s) · z sRGB 보정 · w 세기 배율
@@ -180,52 +204,48 @@ Shader "MG/Ocean"
             TEXTURE2D(_MG_RippleMap);
             SAMPLER(sampler_MG_RippleMap);
 
-            // 알파 계약(v3): 내려다볼 때 ~0.5(바닥이 보인다) → 스치는 각 ~0.95(수평선은
+            // 뒷면(수중) 물 색 비율: 올려다볼 때 0.30(하늘이 밝게 든다) → 스치는 각 0.80(수평선은
             // 하늘 반사처럼 사실상 불투명). 프레넬 색 블렌드와 같은 항(fresnel)을 재사용한다.
-            #define MG_ALPHA_DOWN  0.5
-            #define MG_ALPHA_GRAZE 0.95
-            #define MG_ALPHA_ABYSS 0.97   // 깊은 물 기둥 위에서의 상한(깊은 바다는 사실상 불투명).
+            #define MG_ALPHA_DOWN  0.30
+            #define MG_ALPHA_GRAZE 0.80
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
-                float2 uv         : TEXCOORD0;
             };
 
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
-                float2 uv         : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 float  fogFactor  : TEXCOORD2;
+                float  waveMask   : TEXCOORD3; // 섬 근처에서 0으로 눕는 파고 배율
             };
 
             // ---- [파도 v4] Gerstner 성분 4개 합성(수평 압축항 Q = 0 → 방향성 정현파 합) ----
             // 파라미터는 전부 전역이다. C#(OceanWaves.SampleWaveOffset / SampleSlope)이 아래 두 식을
             // **문자 그대로 같은 형태로** 구현하고, 같은 전역값을 쓰므로 두 쪽 결과가 일치한다.
-            //   h(p,t)  = Σ A_i · sin( k_i · dot(D_i, p) + ω_i · t )
-            //   ∂h/∂p   = Σ D_i · (A_i · k_i) · cos( k_i · dot(D_i, p) + ω_i · t )
-            // Q를 0으로 둔 이유: 수평 압축은 정점을 옮겨야만 보이는데 바다 격자(625m)가 그것을
-            // 표현할 수 없고(헤더 참고), Q > 0이면 C#(높이 역산 반복 필요)과 셰이더(평면 픽셀 셰이딩)
-            // 사이에 위상 불일치만 생긴다.
+            //   h(p,t)  = Σ A_i · sin( k_i · dot(D_i, p) + φ_i )
+            //   ∂h/∂p   = Σ D_i · (A_i · k_i) · cos( k_i · dot(D_i, p) + φ_i ),  φ_i = ∫ω_i dt
+            // Q를 0으로 둔 이유: Q > 0이면 C#은 높이를 역산하는 반복이 필요하고, 픽셀 셰이딩과
+            // 위상도 어긋난다.
 
-            // 성분 i의 위상 θ_i = k_i·dot(D_i, p) + ω_i·t 를 4개 한꺼번에 구한다.
-            float4 MGWavePhase(float2 p, float t)
+            // 성분 i의 위상 θ_i = k_i·dot(D_i, p) + φ_i 를 4개 한꺼번에 구한다.
+            float4 MGWavePhase(float2 p)
             {
-                return _MG_WaveK * (_MG_WaveDirX * p.x + _MG_WaveDirZ * p.y) + _MG_WaveOmega * t;
+                return _MG_WaveK * (_MG_WaveDirX * p.x + _MG_WaveDirZ * p.y) + _MG_WavePhase;
             }
 
-            // 파고(평균 해수면 기준 편차, m). 셰이더에서는 직접 쓰지 않지만(정점 변위 미채택)
-            // C# 쪽 식과의 대조를 위해 같은 자리에 남겨 둔다.
-            float MGWaveHeight(float2 p, float t)
+            // 파고(평균 해수면 기준 편차, m). 정점 변위에 쓴다.
+            float MGWaveHeight(float2 p)
             {
-                return dot(_MG_WaveAmp, sin(MGWavePhase(p, t)));
+                return dot(_MG_WaveAmp, sin(MGWavePhase(p)));
             }
 
             // 파고 함수의 해석적 기울기(dH/dx, dH/dz). 프래그먼트에서 큰 파도의 노멀 성분으로 쓴다.
-            float2 MGWaveSlope(float2 p, float t)
+            float2 MGWaveSlope(float4 phase)
             {
-                float4 c = _MG_WaveAmp * _MG_WaveK * cos(MGWavePhase(p, t));
+                float4 c = _MG_WaveAmp * _MG_WaveK * cos(phase);
                 return float2(dot(_MG_WaveDirX, c), dot(_MG_WaveDirZ, c));
             }
 
@@ -244,6 +264,31 @@ Shader "MG/Ocean"
                 float fade2 = saturate(1.0 - viewDist / 500.0);
                 s += dir2 * (0.14 * fade2) * cos(dot(p, dir2) * 0.55 + t * 1.35);
                 return s;
+            }
+
+            // [파도 v6] 섬 근처 파고 감쇠. OceanWaves.VisualWaveMask와 같은 식이어야 한다.
+            float MGWaveMask(float2 p)
+            {
+                float m = 1.0;
+                [unroll]
+                for (int i = 0; i < MG_OCEAN_ISLANDS; i++)
+                {
+                    float r = max(_MG_OceanIslands[i].z, 1.0);
+                    float k = smoothstep(1.02, 1.50, distance(p, _MG_OceanIslands[i].xy) / r);
+                    m = min(m, lerp(1.0, k, _MG_OceanIslands[i].w));
+                }
+                return m;
+            }
+
+            // [물 v6] 잔물결 한 겹. 축을 angle만큼 돌려 읽고 기울기를 되돌린다(겹마다 각이 달라 반복이 안 읽힌다).
+            // 반환 xy = 기울기(표준편차 단위), z = 마루 값. 원거리는 밉이 평균(0)으로 수렴시켜 알리아싱이 없다.
+            float3 MGWaterLayer(float2 p, float tileMeters, float2 cs, float metersPerSecond, float t)
+            {
+                float2 q = float2(cs.x * p.x + cs.y * p.y, -cs.y * p.x + cs.x * p.y);
+                q.x -= metersPerSecond * t;
+                float4 c = SAMPLE_TEXTURE2D(_WaterNormalMap, sampler_WaterNormalMap, q / tileMeters);
+                float2 n = (c.rg * 2.0 - 1.0) * 3.5;
+                return float3(cs.x * n.x - cs.y * n.y, cs.y * n.x + cs.x * n.y, c.a);
             }
 
             // [v3] 해안 거품 가장자리를 흔드는 잔물결 노이즈(-1~1 근방). 파장 서로 다른 사인 2겹의
@@ -285,21 +330,33 @@ Shader "MG/Ocean"
                 return n * (0.5 * max(_MG_RippleParams.w, 0.0));
             }
 
+            // 씬 깊이(m). 해저 메시가 없는 먼바다는 far plane(1000m)으로 읽히는데, 그대로 쓰면 수평선 근처가
+            // "얕은 물"로 계산되어 거품이 끼고 반사가 약해진다. 아무것도 없는 자리는 끝없이 깊은 것으로 본다.
+            float MGSceneEyeDepth(float2 uv)
+            {
+                float raw = SampleSceneDepth(uv);
+                #if UNITY_REVERSED_Z
+                    bool isEmpty = raw < 1e-7;
+                #else
+                    bool isEmpty = raw > 0.9999999;
+                #endif
+                return isEmpty ? 1e6 : LinearEyeDepth(raw, _ZBufferParams);
+            }
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
 
-                // [파도 v4] 정점은 옮기지 않는다. 바다 격자 한 칸이 625m라(WorldMapManager.GenerateOceanMesh,
-                // 64칸 × 40,000m) 파장 21~118m의 파도를 정점에 실으면 파도가 아니라 에일리어싱이 된다
-                // (나이퀴스트 최단 표현 파장 1,250m). 파도의 시각 표현은 프래그먼트의 해석적 노멀이
-                // 전부 담당하고(격자 밀도와 무관), 실제 높이는 C#(OceanWaves)이 물리에만 쓴다.
+                // [파도 v6] OceanWaves(부력·수영)와 같은 식으로 정점을 올린다. 감쇠 두 가지는 헤더 참고.
                 float3 positionWS = TransformObjectToWorld(IN.positionOS.xyz);
 
+                float mask = MGWaveMask(positionWS.xz);
+                float farFade = 1.0 - smoothstep(180.0, 420.0, distance(positionWS.xz, _WorldSpaceCameraPos.xz));
+                positionWS.y += MGWaveHeight(positionWS.xz) * mask * farFade * _WaveAmplitude;
+
+                OUT.waveMask = mask;
                 OUT.positionWS = positionWS;
                 OUT.positionCS = TransformWorldToHClip(positionWS);
-                // _BaseMap_ST 존중: C#의 mainTextureScale(oceanSize/10)과 mainTextureOffset(스크롤)이
-                // 여기서 URP Lit과 동일하게 적용된다.
-                OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
                 OUT.fogFactor = ComputeFogFactor(OUT.positionCS.z);
                 return OUT;
             }
@@ -310,237 +367,268 @@ Shader "MG/Ocean"
                 float3 toCamera = _WorldSpaceCameraPos - IN.positionWS;
                 float viewDist = length(toCamera);
                 float3 viewDir = toCamera / max(viewDist, 0.0001);
+                float2 posXZ = IN.positionWS.xz;
+                float frontGate = isFrontFace ? 1.0 : 0.0;
 
-                // [파도 v4] 바다 거칠기(0 맑음 ~ 1 폭풍). OceanWaves가 WeatherSystem의 상태에서 보간해
-                // 밀어준다. 큰 파도의 진폭·속도는 이미 전역 파라미터에 반영돼 있고, 여기서는 잔물결
-                // 세기와 화이트캡만 추가로 태운다.
-                half seaRough = saturate(_MG_SeaState.x);
+                // 바다 거칠기(0 맑음 ~ 1 폭풍). OceanWaves가 날씨에서 보간해 밀어준다.
+                float seaRough = saturate(_MG_SeaState.x);
 
-                // 노멀 = 큰 파도 기울기 + 잔물결 2겹. 진폭이 작아도 기울기는 스페큘러를 충분히 흔든다.
-                float2 waveSlope = MGWaveSlope(IN.positionWS.xz, t) * _WaveAmplitude;
+                // ---- 노멀: 큰 파도 기울기 + 잔물결 4겹 ----
+                // 섬 근처에서도 큰 파도의 음영은 40% 남긴다(완전히 0이면 석호가 유리판이 된다).
+                float4 wavePhase = MGWavePhase(posXZ);
+                float2 waveSlope = MGWaveSlope(wavePhase) * (_WaveAmplitude * lerp(0.4, 1.0, IN.waveMask));
                 float2 slope = waveSlope;
-                slope += MGRippleSlope(IN.positionWS.xz, t, viewDist) * (_RippleStrength * (1.0 + 0.8 * seaRough));
+                float crestSeed = 0.0;
 
-                // [비 파문] 비가 올 때만 도는 분기다. 조건이 **전역 하나**뿐이라 드로우콜 전체에서
-                // 상수이고(워프가 갈라지지 않는다), 맑은 날에는 텍스처 샘플 2회가 통째로 빠진다.
-                // 거칠기에 반비례(1 - 0.75·seaRough) · 거리 감쇠(_RainRippleFadeDistance) ·
-                // 앞면 전용. 화이트캡 판정은 위 waveSlope를 그대로 쓰므로 여기 결과에 영향받지 않는다.
+                if (_WaterNormalOn > 0.5)
+                {
+                    // 타일 3.7 / 11.3 / 37 / 143m, 가중치는 기울기 표준편차. 서로 나누어떨어지지 않는
+                    // 크기와 각도라 합성 무늬가 되풀이되지 않는다.
+                    float3 w1 = MGWaterLayer(posXZ,   3.7, float2(0.955,  0.296), 0.35, t);
+                    float3 w2 = MGWaterLayer(posXZ,  11.3, float2(0.853, -0.523), 0.70, t);
+                    float3 w3 = MGWaterLayer(posXZ,  37.0, float2(0.622,  0.783), 1.40, t);
+                    float3 w4 = MGWaterLayer(posXZ, 143.0, float2(0.362, -0.932), 2.60, t);
+                    float2 fine = w1.xy * 0.050 + w2.xy * 0.060 + w3.xy * 0.050 + w4.xy * 0.036;
+                    slope += fine * (_RippleStrength * (0.75 + 0.9 * seaRough));
+                    crestSeed = saturate(w2.z * 0.5 + w3.z * 0.7);
+                }
+                else
+                {
+                    slope += MGRippleSlope(posXZ, t, viewDist) * (_RippleStrength * (1.0 + 0.8 * seaRough));
+                }
+
+                // [비 파문] 조건이 전역 하나라 워프가 갈라지지 않는다. 화이트캡 판정(waveSlope)에는 안 섞는다.
+                // 부호가 빼기인 이유: 최종 노멀이 (-slope.x, 1, -slope.y)라 접선공간 xy를 더하려면 빼야 한다.
                 UNITY_BRANCH
                 if (_MG_RainIntensity > 0.001)
                 {
                     float rippleFade = saturate(1.0 - viewDist / max(_RainRippleFadeDistance, 1.0));
                     float rippleAmt = saturate(_MG_RainIntensity) * rippleFade
-                        * (1.0 - 0.75 * seaRough) * (isFrontFace ? 1.0 : 0.0);
-                    // 부호가 **빼기**인 이유: 최종 노멀이 float3(-slope.x, 1, -slope.y)라,
-                    // 접선공간 노멀 xy를 그대로 더하려면(= MGShoreline과 같은 규약) slope에서 빼야 한다.
-                    // 파문은 좌우대칭이라 부호를 틀려도 화면상 거의 같지만, 두 셰이더가 같은 텍스처를
-                    // 같은 뜻으로 읽는다는 계약을 지켜 둔다.
-                    slope -= MGRainRippleSlope(IN.positionWS.xz, _MG_RainTime)
-                        * (_RainRippleStrength * rippleAmt);
+                        * (1.0 - 0.75 * seaRough) * frontGate;
+                    slope -= MGRainRippleSlope(posXZ, _MG_RainTime) * (_RainRippleStrength * rippleAmt);
                 }
 
                 float3 normalWS = normalize(float3(-slope.x, 1.0, -slope.y));
-                // [v3] 수중 처리: Cull Off로 그려지는 뒷면(카메라가 물속에서 위를 올려다볼 때)은
-                // 노멀을 뒤집어야 프레넬/라이팅이 성립한다. 뒤집지 않으면 dot(N,V)가 음수로 포화되어
-                // 수면 전체가 프레넬 최대(짙은 색, 알파 0.95)로 막혀 물속에서 하늘이 안 보인다.
+                // 뒷면(물속에서 올려다보기)은 노멀을 뒤집어야 프레넬/라이팅이 성립한다.
                 normalWS = isFrontFace ? normalWS : -normalWS;
 
-                // ---- [v3] 물 기둥 깊이: 씬 아이 깊이 - 수면 아이 깊이. ----
-                // 씬 깊이는 불투명 패스가 남긴 것이라(이 셰이더는 Transparent+ZWrite Off) 수면 아래
-                // 지형/오브젝트까지의 거리다. 원근 카메라 전제(이 게임의 플레이 카메라).
                 float2 screenUV = IN.positionCS.xy / _ScaledScreenParams.xy;
-                float sceneEyeDepth = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
-                float surfaceEyeDepth = -TransformWorldToView(IN.positionWS).z;
-                // 카메라가 수중일 때(뒷면 렌더)는 수면 너머가 물 밖 세상이라 이 차이가 음수가 되거나
-                // 의미를 잃는다 - max(0)으로 클램프하고, 깊이 효과 자체를 앞면 전용으로 게이트해서
-                // (아래 frontGate) 수중에서 거품/흡수색이 엉뚱하게 나타나는 아티팩트를 막는다.
-                float waterColumn = max(sceneEyeDepth - surfaceEyeDepth, 0.0);
-                float frontGate = isFrontFace ? 1.0 : 0.0;
+                float surfaceEyeDepth = max(-TransformWorldToView(IN.positionWS).z, 0.01);
+                float sceneEyeDepth = MGSceneEyeDepth(screenUV);
 
-                // 프레넬 기반 색 블렌드: 내려다보면(N·V 큼) 청록, 수평선 쪽(N·V 작음)은 깊은 파랑.
-                half fresnel = pow(1.0 - saturate(dot(normalWS, viewDir)), _FresnelPower);
-                half3 waterColor = lerp(_ShallowColor.rgb, _DeepColor.rgb, fresnel);
+                // 수직 수심(m). 시선 방향 물 기둥은 스치는 각에서 무한정 길어지므로 거품 판정에는 이쪽을 쓴다.
+                // 같은 시선 위의 두 점이라 닮은꼴 비례로 바닥 높이가 그대로 나온다.
+                float camHeight = max(_WorldSpaceCameraPos.y - IN.positionWS.y, 0.0);
+                float verticalDepth = max(sceneEyeDepth / surfaceEyeDepth - 1.0, 0.0) * camHeight;
+                // 눈높이보다 솟은 마루는 위 비례가 0이 되어 얕은 물로 읽힌다. 그러면 하늘 반사가 꺼져 수평선에 검은 줄이 생긴다.
+                if (IN.positionWS.y >= _WorldSpaceCameraPos.y)
+                    verticalDepth = max(sceneEyeDepth - surfaceEyeDepth, 0.0);
 
-                // [v3] 깊이 기반 흡수색: 얕음(<_DepthFadeShallow) 청록 → 깊음(>_DepthFadeDeep) 짙은 파랑.
-                // 내려다보는 성분(1-fresnel)에만 흡수색을 태워, 스치는 각에서는 기존 프레넬 블렌드
-                // (하늘 반사 느낌의 _DeepColor)가 그대로 이긴다.
-                half depthT = saturate((waterColumn - _DepthFadeShallow)
-                    / max(_DepthFadeDeep - _DepthFadeShallow, 0.001)) * frontGate;
-                half3 absorbColor = lerp(_ShallowColor.rgb, _AbyssColor.rgb, depthT);
-                waterColor = lerp(absorbColor, waterColor, fresnel);
-
-                // [v3] 깊이 기반 해안 거품: 물 깊이 0~_FoamDepth(0.7m) 구간의 부드러운 흰 띠.
-                // MGFoamNoise로 판정 깊이를 ±0.18m 흔들어 등깊이선이 자로 잰 라인으로 안 보이게 하고,
-                // 같은 노이즈로 거품 농도도 일렁이게 한다. 앞면 전용(수중에서는 무의미한 값이라 차단).
-                float foamNoise = MGFoamNoise(IN.positionWS.xz, t);
-                half foam = 1.0 - smoothstep(0.0, max(_FoamDepth, 0.001), waterColumn + foamNoise * 0.18);
-                foam *= (0.75 + 0.25 * foamNoise) * frontGate;
-                foam = saturate(foam);
-
-                // [파도 v4] 화이트캡: 거친 바다에서 **큰 파도의 마루(기울기가 가장 가파른 곳)** 에만
-                // 흰 거품을 얹는다. 판정에 waveSlope(잔물결 제외)를 쓰는 것이 핵심이다 - 잔물결까지
-                // 넣으면 근거리 전체가 하얘진다.
-                // [파도 v5] 진폭이 2.4배가 되면서 기울기도 그만큼 커졌다(잔잔 최대 0.024 → 0.053,
-                // 폭풍 0.066 → 0.154). 임계/폭을 그대로 두면 흐린 날에도 바다가 통째로 하얘지므로
-                // (실측 최대 세기 0.066 → 0.450) 임계 0.030 → 0.066 · 폭 0.032 → 0.070으로 같이 올렸다.
-                // 임계 0.066은 잔잔한 바다의 **이론 최대 기울기 0.053보다 위**라, 맑은 날에는 한 점도
-                // 나오지 않는 성질이 그대로 보장된다. 랜덤 40만 점 실측 최대 세기(맑음/흐림/폭풍):
-                //   종전 0.000 / 0.066 / 0.738  →  개정 0.000 / 0.081 / 0.809 (유지~소폭 증가).
-                // 임계값이 half의 유효 자릿수 경계에 가까운 작은 수라 float으로 계산한다.
-                float waveSteep = length(waveSlope);
-                float whitecap = saturate((waveSteep - 0.066) / 0.070) * seaRough;
-                // 거품 가장자리를 같은 노이즈로 흩뜨리고, 깊이 거품과 같은 이유로 앞면 전용으로 막는다
-                // (수중에서 올려다볼 때 흰 반점이 알파를 불투명 쪽으로 밀면 하늘이 가려진다).
-                whitecap *= (0.7 + 0.3 * foamNoise) * frontGate;
-                foam = saturate(max(foam, whitecap * 0.6));
-
-                half3 grain = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv).rgb;
-                half3 albedo = grain * waterColor * _BaseColor.rgb;
-                albedo = lerp(albedo, _FoamColor.rgb, foam);
-
-                // 라이팅: 메인 라이트 램버트 + 블린-퐁 스페큘러 + SH 앰비언트.
-                // GGX/그림자 수신은 일부러 뺐다 - include 실패 가능성이 낮은 단순한 구성을 택한다.
-                // (v3 참고: Transparent 큐는 어차피 메인 라이트 그림자를 받지 않으므로 이 선택과 정합한다.)
-                Light mainLight = GetMainLight();
-                half ndotl = saturate(dot(normalWS, mainLight.direction));
-                half3 color = albedo * (SampleSH(normalWS) + mainLight.color * ndotl);
-
-                // ---- [실사감 D2] 하늘 반사 ----
-                // 지금까지 이 바다에는 하늘도 지형도 비치지 않았다. 프레넬로 _DeepColor를 섞어
-                // "하늘 반사처럼 보이는 색"을 흉내 냈을 뿐이라, 노을이 져도 수면은 그대로 파랬다.
-                // 조사에서 "흐린 반사는 즉시 게임 티가 난다"를 3순위로 꼽은 것이 이 부분이다.
-                //
-                // 리플렉션 프로브(기본값 = 스카이박스)를 거칠기에 맞는 밉으로 샘플한다. 거친 바다일수록
-                // 반사를 흐리게 하는 것이 핵심이다 - 잔물결이 이는 수면은 하늘을 또렷하게 되비치지 않는다.
-                //
-                // 뒷면(수중에서 올려다보기)에서는 끈다. 그쪽에서 필요한 것은 반사가 아니라 투과다.
-                if (_SkyReflection > 0.001 && frontGate > 0.5)
+                // ---- 굴절: 노멀만큼 화면 좌표를 밀어 물속 풍경을 다시 읽는다 ----
+                // 아주 얕은 곳(0.3m 이하)에서는 왜곡을 줄여 물가 선이 찢기지 않게 한다. 밀린 자리가 수면보다
+                // 앞(물 밖 물체)이면 원래 좌표로 되돌린다.
+                // 뒷면(물속에서 올려다보기)은 더 크게 흔든다. 물 밖 나무가 또렷한 그림자로 비치지 않게 한다.
+                float refractScale = 0.045 * _RefractionStrength
+                    * (isFrontFace ? saturate(verticalDepth / 0.3) : 2.2)
+                    / max(surfaceEyeDepth * 0.12, 1.0);
+                float2 refractUV = clamp(screenUV + normalWS.xz * refractScale, 0.002, 0.998);
+                float refractedDepth = MGSceneEyeDepth(refractUV);
+                if (refractedDepth < surfaceEyeDepth)
                 {
-                    half3 reflectVector = reflect(-viewDir, normalWS);
-                    half reflectRough = lerp((half)0.02, (half)0.28, seaRough);
-
-                    // ★ GlossyEnvironmentReflection 대신 큐브맵을 직접 샘플한다.
-                    //   그 함수는 URP 버전과 Forward+ 여부에 따라 인자 개수가 다른 오버로드가 있어,
-                    //   컴파일러 없이 작업하는 지금 상황에서 감수할 이유가 없는 위험이다.
-                    //   아래 네 심볼(unity_SpecCube0 / DecodeHDREnvironment /
-                    //   PerceptualRoughnessToMipmapLevel)은 오래 안정적이고, 이 코드가 하는 일은
-                    //   그 함수의 비-Forward+ 경로와 정확히 같다.
-                    half mip = PerceptualRoughnessToMipmapLevel(reflectRough);
-                    half4 encoded = SAMPLE_TEXTURECUBE_LOD(
-                        unity_SpecCube0, samplerunity_SpecCube0, reflectVector, mip);
-                    half3 skyColor = DecodeHDREnvironment(encoded, unity_SpecCube0_HDR);
-
-                    // 프레넬만큼 섞는다. 거품 위에서는 죽인다(흰 거품은 하늘을 되비치지 않는다).
-                    color = lerp(color, skyColor, saturate(fresnel * _SkyReflection) * (1.0 - foam));
+                    refractUV = screenUV;
+                    refractedDepth = sceneEyeDepth;
                 }
+                float waterColumn = max(refractedDepth - surfaceEyeDepth, 0.0);
 
-                float3 halfDir = normalize(mainLight.direction + viewDir);
-                half specPower = exp2(_Smoothness * 10.0 + 1.0);
-                half spec = pow(saturate(dot(normalWS, halfDir)), specPower);
-                // 프레넬만큼 스페큘러를 키워 수평선 쪽 물비늘 반짝임을 강조한다. 거품 위에서는 죽인다.
-                color += mainLight.color * (spec * _SpecularStrength * (0.4 + 0.6 * fresnel))
-                    * step(0.001, ndotl) * (1.0 - foam);
+                float nDotV = saturate(dot(normalWS, viewDir));
+                float farT = saturate(viewDist / 600.0);
 
-                // ---- [실사감 D3] 파도 마루 투과광 ----
-                // 태양을 마주 보고 볼 때, 서 있는 물의 등이 얇아 빛을 통과시키며 밝게 타오른다.
-                // 조사에서 "진짜 물"의 4순위로 꼽힌 항목이고, 우리 쇄파 리본(MGShoreBreak)에는
-                // 이미 있는데 정작 넓은 바다에는 없었다.
-                //
-                // 진짜 subsurface scattering이 아니라 역광 근사다 - 조사한 사례들도 대부분 이 값싼
-                // 판을 쓴다(그쪽이 아티스트가 만지기도 쉽다).
-                //
-                // 기울기를 마스크로 쓰는 이유: 평평한 수면은 두꺼워 빛이 통과하지 않는다. 서 있는
-                // 면만 얇다. seaRough를 곱해 잔잔한 날에는 한 점도 안 나오게 하고, 거품 위에서는
-                // 죽인다(흰 거품이 다시 빛나면 그냥 과노출로 보인다).
-                half crestBackLit = saturate(dot(-viewDir, mainLight.direction));
-                half crestGlow = crestBackLit * crestBackLit * crestBackLit
-                    * saturate(waveSteep * 7.0) * seaRough * _CrestGlow
-                    * frontGate * (1.0 - foam);
-                color += _CrestColor.rgb * mainLight.color * crestGlow;
+                // ---- 반사용 노멀 ----
+                // 잔물결을 그대로 쓰면 먼 수면에서 물결 앞뒷면의 반사가 흰색과 남색으로 갈라져 거칠어 보인다.
+                // 멀수록 기울기를 눕히고, 눕힌 만큼은 아래 거칠기(sigma)로 옮겨 평균 밝기로 되돌린다.
+                // 햇빛 길은 부서지는 반짝임이 필요하므로 원래 노멀(normalWS)을 계속 쓴다.
+                float calm = smoothstep(8.0, 178.0, viewDist);
+                float2 softSlope = waveSlope * (1.0 - 0.6 * calm) + (slope - waveSlope) * lerp(0.75, 0.16, calm);
+                float3 softNormalWS = normalize(float3(-softSlope.x, 1.0, -softSlope.y));
+                softNormalWS = isFrontFace ? softNormalWS : -softNormalWS;
 
-                // ---- [v3] 알파 합성 ----
-                // 1) 프레넬: 내려다보면 ~0.5(바닥이 보인다) → 스치는 각 ~0.95(하늘 반사처럼 불투명).
-                // 2) 깊이: 물 기둥이 깊을수록 불투명하게(깊은 바다 바닥은 어차피 안 보여야 자연스럽다).
-                // 3) 거품: 거품은 수면 위 흰 막이라 불투명 쪽으로 민다.
-                half alpha = lerp(MG_ALPHA_DOWN, MG_ALPHA_GRAZE, fresnel);
-                alpha = lerp(alpha, MG_ALPHA_ABYSS, depthT);
-                alpha = lerp(alpha, MG_ALPHA_GRAZE, foam);
-                alpha *= _BaseColor.a; // 호환용 전체 틴트 알파(기본 1).
+                // 물의 프레넬. 거친 수면을 평균한 근사식(Bruneton 2010)이라 수평선이 거울처럼 하얘지지 않는다.
+                float sigma = 0.05 + 0.08 * calm + 0.05 * seaRough;
+                float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(softNormalWS, viewDir)), 5.0 * exp(-2.69 * sigma))
+                    / (1.0 + 22.7 * pow(sigma, 1.5));
 
-                color = MixFog(color, IN.fogFactor);
+                // ---- 거품 ----
+                float2 drift = float2(0.021, -0.013) * t;
+                half4 fx = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, posXZ * 0.16 + drift + normalWS.xz * 0.06);
+                float foamNoise = MGFoamNoise(posXZ, t);
 
-                // ---- [실사감 D1] 굴절 ----
-                // 수면 노멀만큼 화면 좌표를 밀어 불투명 텍스처를 다시 읽는다. 지금까지 수중 지형은
-                // 하드웨어 알파 블렌딩으로 **왜곡 없이** 비쳤을 뿐이라, 얕은 물 특유의 일렁임이
-                // 통째로 없었다(조사에서 "진짜 물"의 1순위로 꼽힌 항목의 절반이다).
-                //
-                // 세 가지를 지킨다.
-                //  (1) **얕은 곳에서만 일렁인다**(1-depthT). 깊은 바다는 흡수색이 이겨 굴절이 보이지
-                //      않고, 수평선 쪽에서 화면 좌표를 밀면 먼 수면이 통째로 뭉개진다.
-                //  (2) **앞면 전용**(frontGate). 수중에서 올려다볼 때 뒤에 있는 것은 하늘인데
-                //      스카이박스는 불투명 텍스처에 없다. 그쪽은 지금까지의 알파 블렌딩을 그대로 둔다.
-                //  (3) 왜곡된 지점이 수면보다 **앞**이면(= 물 밖 물체) 원래 좌표로 되돌린다.
-                //      이게 없으면 물가의 모래가 수면 위로 번지는 고전적인 아티팩트가 난다.
-                //
-                // 거리로 왜곡 폭을 줄인다 - 안 줄이면 먼 수면이 통째로 뭉개진다.
-                //
-                // ★ 이 블록이 MixFog **뒤**에 있는 이유: 불투명 텍스처의 픽셀은 그것이 그려질 때
-                //   이미 안개가 먹은 값이다. 합성한 뒤에 다시 MixFog를 걸면 배경에만 안개가 두 번
-                //   먹어 먼 얕은 여울이 필요 이상으로 하얗게 뜬다. 수면 색을 먼저 안개에 태우고,
-                //   그다음 이미 안개가 먹은 배경과 합치는 순서라야 양쪽이 한 번씩만 먹는다.
-                // ★ 앞면에서는 **언제나** 수동 합성한다. refractAmount는 "얼마나 일렁이게 할까"만
-                //   정한다. 예전에는 합성 자체를 refractAmount로 블렌딩했는데, 그러면 중간값에서
-                //   하드웨어 블렌딩 결과와 최대 6% 어긋나 수심을 따라 색 띠가 생긴다(검수 F4).
-                //   왜곡이 0이어도 lerp(behind, color, alpha)는 하드웨어 블렌딩과 **정확히** 같은
-                //   그림이므로, 항상 합성하는 쪽이 오차가 없다.
-                //
-                //   합성이 안전한 근거: URP는 스카이박스를 그린 **뒤에** 색을 복사하므로
-                //   _CameraOpaqueTexture에는 하늘도 들어 있다. 수평선 너머라고 검게 비지 않는다.
-                half refractAmount = _RefractionStrength * (1.0 - depthT) * frontGate;
-                if (frontGate > 0.5)
+                // (1) 물가: 얕을수록 짙고, 바깥쪽은 파도 주기(7.5초)로 밀려오는 띠가 된다.
+                // 지형 삼각형의 곧은 변이 거품 선으로 드러나지 않도록 큰 덩어리(fx.a)와 잔물결로 수심을 흔든다.
+                float foamDepth = verticalDepth + foamNoise * 0.14 + (fx.a - 0.5) * 0.30;
+                float edge = 1.0 - smoothstep(0.0, max(_FoamDepth, 0.001), foamDepth);
+                float pulse = 0.5 + 0.5 * sin(foamDepth * 7.0 + t * 0.838 + crestSeed * 2.5 + foamNoise * 0.6);
+                // 난바다에는 물가가 없다. 거기서 얕게 읽히는 것은 수면 바로 아래의 물체(상어, 뗏목, 난파물)이므로, 몸 전체를
+                // 거품으로 덮지 않고 물과 맞닿은 가는 선만 남긴다. 덮으면 물체 자리가 희게 뚫린 것처럼 보인다.
+                float openSea = smoothstep(0.03, 0.25, IN.waveMask);
+                float shoreAmt = saturate(edge * edge * 0.95 + edge * 0.60 * pulse) * frontGate * (1.0 - openSea);
+                edge *= 1.0 - openSea;
+                float touch = 1.0 - smoothstep(0.0, 0.30, waterColumn + (fx.a - 0.5) * 0.16);
+                shoreAmt = max(shoreAmt, touch * 0.55 * openSea * frontGate);
+
+                // (2) 화이트캡: 거친 바다에서 큰 파도의 마루에만. 기울기로 고르면 파도의 앞면과 뒷면이 한 번씩 하얘져
+                // 마루는 비고 옆면이 깜빡인다. 높이로 고르고, 위상을 조금 늦춰 거품이 마루 뒤로 끌리게 한다.
+                // 잔물결 마루(crestSeed)로 덩어리를 쪼갠다.
+                float waveSteep = length(waveSlope);
+                float crestH = dot(_MG_WaveAmp, sin(wavePhase - 0.30)) / max(dot(_MG_WaveAmp, float4(1, 1, 1, 1)), 0.001);
+                float capAmt = smoothstep(0.38, 0.85, crestH) * smoothstep(0.35, 1.0, seaRough) * IN.waveMask * frontGate
+                    * lerp(1.0, 0.45 + 0.9 * crestSeed, _WaterNormalOn);
+
+                // 알파 페이드가 아니라 디졸브로 지워 거품이 레이스처럼 풀어진다(MGShoreline과 같은 방식).
+                // 텍스처가 없으면 fx = 0이라 뒤의 단색 항만 남는다.
+                float foamAmt = saturate(capAmt);
+                float threshold = 1.0 - foamAmt;
+                float lace = saturate(fx.r * lerp(0.55, 1.0, fx.a) * (1.5 + 0.8 * crestSeed))
+                    * smoothstep(threshold, threshold + 0.22, fx.g);
+                float foam = saturate(max(lace, foamAmt * foamAmt * foamAmt * 0.55));
+
+                // 물가는 부서지는 거품과 같은 실 무늬로 푼다. 흰 파도용 그림(꽉 찬 덩어리)을 쓰면 얕은 물 위에
+                // 흰 판이 떠 있는 것처럼 보였다. 크기와 방향이 다른 두 장을 겹쳐 두꺼운 곳과 얇은 곳을 만든다.
+                float2 laceUV = posXZ * 0.16 + drift + normalWS.xz * 0.06;
+                float2 laceUV2 = mul(float2x2(0.80, 0.60, -0.60, 0.80), posXZ) * 0.43 + 0.37 - drift * 1.6;
+                float4 laceGrad = float4(ddx(laceUV), ddy(laceUV));
+                float4 laceGrad2 = float4(ddx(laceUV2), ddy(laceUV2));
+                UNITY_BRANCH
+                if (shoreAmt > 0.002)
                 {
-                    float refractScale = 0.045 * refractAmount / max(surfaceEyeDepth * 0.12, 1.0);
-                    float2 refractUV = screenUV + normalWS.xz * refractScale;
-                    refractUV = clamp(refractUV, 0.002, 0.998);
+                    float rim = 1.0 - saturate(shoreAmt * lerp(0.45, 1.10, fx.a));
+                    float web = SAMPLE_TEXTURE2D_GRAD(_ShoreFoamMap, sampler_ShoreFoamMap, laceUV, laceGrad.xy, laceGrad.zw).r;
+                    float web2 = SAMPLE_TEXTURE2D_GRAD(_ShoreFoamMap, sampler_ShoreFoamMap, laceUV2, laceGrad2.xy, laceGrad2.zw).r;
+                    float thick = smoothstep(rim, rim + 0.42, web) * (0.45 + 0.75 * smoothstep(rim, rim + 0.55, web2));
+                    foam = max(foam, saturate(max(thick, shoreAmt * shoreAmt * shoreAmt * 0.22)));
+                }
+                // 수면이 모래와 만나는 선은 지형 삼각형의 곧은 변이다. 물이 아주 얕은 첫 몇 cm에서 거품을 녹여
+                // 거품이 네모난 판으로 잘려 보이지 않게 한다. 뿌리는 얼룩으로 흩뜨린다.
+                foam *= lerp(1.0, smoothstep(0.0, 0.16, verticalDepth + (fx.a - 0.5) * 0.10), saturate(edge * 4.0));
 
-                    float refractedDepth = LinearEyeDepth(SampleSceneDepth(refractUV), _ZBufferParams);
-                    if (refractedDepth < surfaceEyeDepth)
-                        refractUV = screenUV;
+                // ---- 빛 ----
+                Light mainLight = GetMainLight();
+                #if defined(_LIGHT_COOKIES)
+                    mainLight.color *= SampleMainLightCookie(IN.positionWS);
+                #endif
+                half ndotl = saturate(dot(softNormalWS, mainLight.direction));
+                half3 ambient = SampleSH(softNormalWS);
 
+                // water.png(10m 타일)를 곱하던 자리. 격자 반복이 보이고 읽기도 1회 들어서, 그 텍스처의
+                // 평균색(선형)만 남기고 결은 잔물결 마루(crestSeed)로 준다. 바다 전체 밝기는 예전과 같다.
+                half3 grain = half3(0.595, 0.653, 0.715) * (0.94 + 0.14 * crestSeed);
+
+                float depthT = saturate((waterColumn - _DepthFadeShallow)
+                    / max(_DepthFadeDeep - _DepthFadeShallow, 0.001)) * frontGate;
+                // 얕은 물의 청록은 밝은 모래가 물을 비춰 나는 색이다. 난바다에서 가까이 읽히는 것은 바닥이 아니라 물에 잠긴
+                // 물체이므로 깊은 물색을 쓴다. 청록을 쓰면 상어 몸이 밝은 유리 조각처럼 보인다.
+                depthT = max(depthT, smoothstep(0.45, 0.90, IN.waveMask) * frontGate);
+                half3 deepBody = lerp(_AbyssColor.rgb, _DeepColor.rgb, 0.4);
+                // 비바람이 치면 바닥의 모래가 일어 물가가 흐려지고, 얕은 물의 청록이 가라앉는다. 바닥이 꺼지는 자리의
+                // 곧은 경계도 함께 묻힌다. 맑고 잔잔한 날은 0이다.
+                float churn = max(saturate(_MG_RainIntensity), seaRough) * frontGate;
+                half3 waterColor = lerp(lerp(_ShallowColor.rgb, deepBody, 0.45 * churn), deepBody, depthT) * grain * _BaseColor.rgb;
+                // 비가 오면 물 색의 채도를 낮춰 잿빛 하늘 아래에서 바다만 남보라로 뜨지 않게 한다.
+                half rainGray = 0.72 * saturate(_MG_RainIntensity);
+                waterColor = lerp(waterColor, dot(waterColor, half3(0.2126, 0.7152, 0.0722)) * half3(0.90, 1.03, 1.05), rainGray);
+                half3 body = waterColor * (ambient + mainLight.color * ndotl);
+
+                // 파도 마루 투과광: 해를 마주 볼 때 서 있는 얇은 물이 청록으로 비친다. 잔잔한 날은 0이다.
+                half crestBackLit = saturate(dot(-viewDir, mainLight.direction));
+                body += _CrestColor.rgb * mainLight.color * (crestBackLit * crestBackLit * crestBackLit
+                    * saturate(waveSteep * 7.0) * seaRough * _CrestGlow * frontGate);
+
+                // 햇빛 길. 물결 기울기를 베크만 분포로 보면 해가 낮을수록 반사가 해 아래로 길게 늘어난다
+                // (블린-퐁의 거듭제곱은 그 늘어남이 약하다). 가까이서는 노멀이 물결을 직접 그리므로 분포를
+                // 좁게, 멀리서는 밉이 뭉갠 물결만큼 넓게 잡는다. s/(1+s/5)는 블룸이 터지지 않게 하는 상한 5다.
+                float3 halfDir = normalize(mainLight.direction + viewDir);
+                float ndh = max(dot(normalWS, halfDir), 0.05);
+                float ndh2 = ndh * ndh;
+                float slopeVar = lerp(0.0016 + 0.006 * (1.0 - _Smoothness), 0.040, sqrt(farT)) + 0.015 * seaRough;
+                float lobe = exp(-(1.0 - ndh2) / (ndh2 * slopeVar)) / (slopeVar * ndh2 * ndh2);
+                float sunFresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(viewDir, halfDir)), 5.0);
+                float spec = 0.15 * _SpecularStrength * lobe * sunFresnel / (4.0 * max(nDotV, 0.25));
+                spec *= lerp(1.0, 0.45 + 1.5 * crestSeed, farT * _WaterNormalOn); // 먼 길도 잘게 부서진다
+                half3 glint = mainLight.color * ((1.0 + _MG_MoonGlint) * spec / (1.0 + spec / 5.0)) * step(0.001, ndotl);
+
+                half3 foamColor = _FoamColor.rgb * (0.80 + 0.30 * fx.b) * (ambient + mainLight.color * (0.25 + 0.75 * ndotl));
+
+                half3 color;
+                half alpha;
+                if (isFrontFace)
+                {
+                    // 바닥에서 올라온 빛은 물을 지나며 붉은빛부터 사라지고(비어-람베르트), 물 자체의 색이 쌓인다.
+                    // 불투명 텍스처는 이미 안개를 먹었으므로 물 색에만 안개를 건다(이중 안개 방지).
                     half3 behind = SampleSceneColor(refractUV);
+                    float path = min(waterColumn, 80.0);
+                    // 깊이 그림은 물체의 가장자리에서 계단이 진다. 가까운 물에서는 둘레 네 곳의 비침을 평균해 부드럽게 잇는다.
+                    {
+                        float2 texel = 1.25 / _ScaledScreenParams.xy;
+                        float4 around = float4(MGSceneEyeDepth(refractUV + texel * float2(1.0, 0.4)), MGSceneEyeDepth(refractUV + texel * float2(-0.4, 1.0)),
+                            MGSceneEyeDepth(refractUV + texel * float2(-1.0, -0.4)), MGSceneEyeDepth(refractUV + texel * float2(0.4, -1.0)));
+                        float4 clearness = exp(-0.2 * clamp(around - surfaceEyeDepth, 0.0, 80.0));
+                        float soft = -5.0 * log(max((exp(-0.2 * path) + dot(clearness, float4(1, 1, 1, 1))) * 0.2, 1e-7));
+                        path = lerp(soft, path, saturate(viewDist / 15.0 - 2.0)); // 30~45m에서 끝난다
+                    }
+                    half3 transmit = exp(-path * _Absorption.rgb);
+                    transmit = lerp(transmit, dot(transmit, half3(0.2126, 0.7152, 0.0722)).xxx, rainGray);
+                    float opacity = 1.0 - exp(-path * _Turbidity * (1.0 + 1.6 * churn));
+                    color = lerp(behind * transmit, MixFog(body, IN.fogFactor), opacity);
 
-                    // 하드웨어 블렌딩이 하던 일을 그대로 손으로 한다:
-                    //   블렌딩  → color·alpha + 배경·(1-alpha)
-                    //   수동합성 → lerp(배경, color, alpha)   ← 같은 식이다
-                    color = lerp(behind, color, alpha);
-                    alpha = (half)1.0;
+                    // 하늘 반사. Forward+에서는 오브젝트별 프로브(unity_SpecCube0)가 보장되지 않아
+                    // URP가 매 카메라에 넣는 전역 환경 큐브맵을 읽는다. 아래로 꺾인 반사는 위로 접는다.
+                    float edgeFade = saturate(verticalDepth / 0.08); // 물가 선에서 반사가 칼같이 끊기지 않게
+                    if (_SkyReflection > 0.001)
+                    {
+                        float3 r = reflect(-viewDir, softNormalWS);
+                        r.y = abs(r.y) + sigma * 0.6; // 거친 수면은 평균적으로 조금 더 높은 하늘을 비춘다
+                        r = normalize(r);
+                        half mip = PerceptualRoughnessToMipmapLevel(lerp(0.04, 0.30, max(seaRough, farT * 0.6)));
+                        half4 enc = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap,
+                            sampler_GlossyEnvironmentCubeMap, r, mip);
+                        half3 sky = DecodeHDREnvironment(enc, _GlossyEnvironmentCubeMap_HDR);
+                        color = lerp(color, MixFog(sky, IN.fogFactor), saturate(fresnel * _SkyReflection) * edgeFade);
+                    }
+
+                    // 분홍 하늘이 남색 물에 섞이면 바다 전체가 자줏빛이 된다. 초록이 붉은빛과 푸른빛보다 모자란 만큼만
+                    // 붉은빛을 덜고 초록을 채워 청록이 도는 노을 바다로 돌린다. 금빛 반사와 낮, 밤 바다는 그대로다.
+                    half magenta = max(min(color.r, color.b * 1.15) - color.g, 0.0) * ComputeFogIntensity(IN.fogFactor);
+                    color += half3(-0.45, 0.62, 0.0) * magenta;
+
+                    color += glint * (edgeFade * ComputeFogIntensity(IN.fogFactor));
+                    color = lerp(color, MixFog(foamColor, IN.fogFactor), foam * 0.92);
+                    alpha = 1.0; // 배경까지 직접 합성했으므로 하드웨어 블렌딩은 통과만 한다.
                 }
                 else
                 {
-                    // ---- [실사감 D4] 스넬의 창 (뒷면 = 수중에서 올려다보기) ----
-                    // 물속에서 위를 보면 바깥 세상은 지름 약 97도의 **원 안으로만** 보인다.
-                    // 그 바깥은 전반사라 수면이 거울이 되어 어두운 물속을 되비친다. 이 원의
-                    // 테두리가 "진짜 물속에 있다"는 가장 강한 신호이고, 조사에서 Sea of Thieves가
-                    // 수중 연출로 콕 집어 언급한 것도 이것이다.
-                    //
-                    // 물의 임계각은 48.75도(cos = 0.660). viewDir은 수면에서 카메라로 향하므로
-                    // abs(viewDir.y)가 곧 수직축과 이루는 각의 코사인이다.
-                    //
-                    // 완전히 덮지 않고 75%만 섞는 이유: 창 밖을 새까맣게 만들면 물속에서 위쪽
-                    // 방향 감각이 사라져 길을 잃는다. 테두리가 읽히는 정도면 충분하다.
-                    half cosTheta = saturate(abs(viewDir.y));
-                    half snell = smoothstep((half)0.60, (half)0.70, cosTheta);
+                    // 스넬의 창(수중에서 올려다보기): 바깥은 지름 약 97도의 원 안으로만 보이고 그 밖은
+                    // 전반사다. viewDir.y의 절댓값이 수직축과 이루는 각의 코사인이다(임계 0.660).
+                    // 노멀로 경계를 흔들어 원이 일렁이게 한다. 전반사 구간은 물 밖이 전혀 비치지 않아야
+                    // 하므로 완전히 덮고, 색은 수중 안개에 맞춰 검은 천장이 되지 않게 한다.
+                    half cosTheta = saturate(abs(viewDir.y) + dot(normalWS.xz, viewDir.xz) * 0.35);
+                    half snell = smoothstep(0.60, 0.70, cosTheta);
+                    half grazing = pow(1.0 - nDotV, _FresnelPower);
 
-                    color = lerp(lerp(color, _AbyssColor.rgb, (half)0.75), color, snell);
-                    alpha = lerp((half)0.92, alpha, snell);
+                    color = lerp(body, _DeepColor.rgb * grain * (ambient + mainLight.color * ndotl), grazing) + glint * 0.35;
+                    color = MixFog(color, IN.fogFactor);
+                    // 창 안쪽은 물결만큼 일그러진 물 밖 풍경이다. 불투명 텍스처를 밀어 읽어 윤곽을 흐트러뜨린다.
+                    half3 above = lerp(SampleSceneColor(refractUV), color, lerp(MG_ALPHA_DOWN, MG_ALPHA_GRAZE, grazing));
+                    // 눈앞의 수면은 물빛에 녹인다. 근평면에 잘린 자리(MGWaterBackdrop의 물빛)와 이어져 보인다.
+                    half sink = 0.75 + 0.25 * saturate(1.2 - viewDist * 0.8);
+                    color = lerp(lerp(color, unity_FogColor.rgb, sink), above, snell);
+                    alpha = 1.0;
                 }
 
-                return half4(color, alpha);
+                return half4(color, alpha * _BaseColor.a);
             }
             ENDHLSL
         }
         // ShadowCaster/DepthOnly 패스는 넣지 않는다 - 바다 렌더러는 shadowCastingMode.Off이고
-        // (CreateOcean 주석 참고), Transparent + ZWrite Off라 뎁스 프리패스에 낄 이유도 없다.
+        // (CreateOcean 주석 참고), Transparent 큐라 뎁스 프리패스에 낄 이유도 없다.
         // (씬 깊이를 "읽는" 쪽이므로 스스로 깊이를 남기면 오히려 물 기둥 계산이 0으로 무너진다.)
     }
 

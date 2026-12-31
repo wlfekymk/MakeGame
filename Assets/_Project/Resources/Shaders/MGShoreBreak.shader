@@ -41,9 +41,9 @@
 // 바뀌면(다른 작업으로 파고를 올리는 중이다) 리본 마루도 **자동으로 같은 비율로** 따라 오른다.
 // 현재 OceanWaves 표(잔잔 성분합 0.500m, stormAmplitudeScale 2.9 → 폭풍 1.450m) 기준:
 //   잔잔  ΣA 0.500 → 0.32m (거의 평평 - 물결이 스치는 정도)
-//   폭풍  ΣA 1.450 → 2.61m (확실히 솟아 벽을 이룬다)
-// _CrestMaxHeight는 그 비례를 막는 값이 아니라 폭주 방지 난간이다(기본 4.0m). 지금 진폭에서 폭풍이
-// 2.61m이므로 진폭이 **여기서 50% 더 올라도** 난간에 닿지 않는다 - 진행 중인 파고 상향 작업을
+//   폭풍  ΣA 1.450 → 1.30m (수심 1m 남짓한 물가에서 설 수 있는 높이. 2.6m였을 때는 얕은 물에 벽이 섰다)
+// _CrestMaxHeight(1.3m)는 물가 수심이 허락하는 높이다. 부서지는 파도는 수심의 0.8배쯤을 넘지 못한다.
+// 잔잔한 날의 높이는 예전과 같다. 난간 아래에서는 진폭 표를
 // 그대로 따라간다. (이 값을 잡을 때 진폭 표가 0.212 → 0.500으로 올라간 상태였다. 상수를 박지 않고
 //  전역에서 유도하기 때문에 그 변경에 코드 한 줄도 고칠 필요가 없었다는 것이 이 설계의 요점이다.)
 //
@@ -55,9 +55,9 @@
 // ※ Properties에 넣으면 머티리얼 값이 이겨서 전역 설정이 무시되고, CBUFFER(UnityPerMaterial)에
 //   넣으면 SRP Batcher 레이아웃과 충돌한다. 넷 다 절대 넣지 않는다.
 //
-// ── 거품 텍스처 계약 (Textures/shore_foam, MGShoreline과 공유) ─────────────────
+// ── 거품 텍스처 계약 (Textures/shore_lace, MGShoreline과 공유) ─────────────────
 //   R = 거품 마스크 / G = 디졸브 노이즈 / B = 미세 디테일 / A = 큰 덩어리 마스크.
-// 파일이 없으면 _FoamMap 기본값 "black"이라 디졸브 항이 0이 된다. 그때는 _FoamBase(0.45)만 남아
+// 파일이 없으면 _FoamMap 기본값 "black"이라 레이스 항이 0이 된다. 그때는 _FoamBase만 남아
 // **디테일 없는 흰 마루**로 조용히 폴백한다(경고도 분기도 없다 - 우아한 열화).
 //
 // ── 렌더 상태 ──────────────────────────────────────────────────────────────────
@@ -74,12 +74,12 @@ Shader "MG/ShoreBreak"
     Properties
     {
         _FoamMap("거품(R 마스크 / G 디졸브 / B 디테일 / A 덩어리). 없으면 black = 단색 폴백", 2D) = "black" {}
-        _FoamColor("거품색", Color) = (0.96, 0.98, 0.99, 1)
+        _FoamColor("거품색", Color) = (0.86, 0.89, 0.90, 1)
         _CrestColor("마루 앞면 물색(반투명 청록)", Color) = (0.26, 0.62, 0.62, 1)
 
-        _CrestGain("마루 높이 배율 - 파도 진폭 합(ΣA)에 곱한다", Range(0.5, 6.0)) = 1.8
-        _CalmScale("잔잔할 때(거칠기 0) 높이 계수. 작을수록 잔잔한 날 평평하다", Range(0.0, 1.0)) = 0.35
-        _CrestMaxHeight("마루 높이 상한(m) - 폭주 방지 난간", Range(0.5, 6.0)) = 4.0
+        _CrestGain("마루 높이 배율 - 파도 진폭 합(ΣA)에 곱한다", Range(0.5, 6.0)) = 1.0
+        _CalmScale("잔잔할 때(거칠기 0) 높이 계수. 작을수록 잔잔한 날 평평하다", Range(0.0, 1.0)) = 0.63
+        _CrestMaxHeight("마루 높이 상한(m) - 폭주 방지 난간", Range(0.5, 6.0)) = 1.3
 
         _CrestFrontWidth("마루 앞면 폭(m). 작을수록 벽처럼 가파르다", Range(0.3, 4.0)) = 1.4
         _CrestBackWidth("마루 뒷면 폭(m). 클수록 뒤로 길게 끌린다", Range(0.5, 8.0)) = 3.6
@@ -90,9 +90,9 @@ Shader "MG/ShoreBreak"
 
         _FoamLipStart("꼭대기 거품이 시작되는 마루 프로파일 값", Range(0.2, 1.0)) = 0.62
         _WakeLength("마루가 지나간 뒤 흰 물이 남는 길이(m)", Range(0.2, 8.0)) = 3.0
-        _FoamBase("텍스처 없이도 남는 흰 정도(단색 폴백의 근거)", Range(0.0, 1.0)) = 0.45
+        _FoamBase("레이스 구멍 사이의 뿌연 바탕(텍스처가 없을 때의 폴백이기도 하다)", Range(0.0, 1.0)) = 0.14
         _FoamTiling("거품 텍스처 타일링(1/m). 0.22 = 한 타일 4.5m - MGShoreline과 같은 값", Float) = 0.22
-        _FoamDissolveSoft("디졸브 경계 부드러움", Range(0.01, 0.60)) = 0.20
+        _FoamDissolveSoft("거품 가장자리가 풀리는 폭(두께 순위 단위)", Range(0.01, 0.60)) = 0.38
 
         _CrestAlpha("물 몸통 알파(뒤가 비치는 정도)", Range(0.0, 1.0)) = 0.55
         _FoamOpacity("거품 알파", Range(0.0, 1.0)) = 0.92
@@ -123,6 +123,9 @@ Shader "MG/ShoreBreak"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            // 절벽과 나무 그늘에 든 거품이 혼자 하얗게 빛나지 않게 그림자를 받는다.
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
 
             // include 경로는 MGShoreline/MGOcean에서 그대로 복사한 것이다(URP 17).
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -158,6 +161,7 @@ Shader "MG/ShoreBreak"
             // ---- C#이 Shader.SetGlobal*로 밀어주는 전역(Properties/CBUFFER 밖 - 헤더 규약) ----
             float _MG_ShoreTime;    // ShorelineWaves.cs
             float4 _MG_ShoreParams; // ShorelineWaves.cs : (주기 s, 전선 속도 m/s, 도달 잔잔 m, 도달 거침 m)
+            float _MG_RainIntensity; // RainWetness.cs : 지금 내리는 비의 세기 0~1
             float4 _MG_SeaState;    // OceanWaves.cs(읽기 전용) : x = 거칠기 0~1, y = 해수면 y(m)
             float4 _MG_WaveAmp;     // OceanWaves.cs(읽기 전용) : 성분별 진폭 A_i(m)
 
@@ -223,7 +227,7 @@ Shader "MG/ShoreBreak"
                 float2 uv         : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 float3 normalWS   : TEXCOORD2;
-                float4 wave       : TEXCOORD3; // (profile, env, lag m, s m)
+                float3 wave       : TEXCOORD3; // (물가에서 바다 쪽 거리 s m, 밀리기 전 월드 xz)
                 float  fogFactor  : TEXCOORD4;
             };
 
@@ -272,7 +276,7 @@ Shader "MG/ShoreBreak"
                 OUT.positionCS = TransformWorldToHClip(positionWS);
                 OUT.uv = IN.uv;
                 OUT.normalWS = normalize(float3(-IN.seaward.x * slope, 1.0, -IN.seaward.y * slope));
-                OUT.wave = float4(profile, env, lag, s);
+                OUT.wave = float3(s, basePos);
                 OUT.fogFactor = ComputeFogFactor(OUT.positionCS.z);
                 return OUT;
             }
@@ -280,11 +284,20 @@ Shader "MG/ShoreBreak"
             half4 frag(Varyings IN) : SV_Target
             {
                 half sea = saturate(_MG_SeaState.x);
-                float profile = IN.wave.x;
-                float env = IN.wave.y;
-                float lag = IN.wave.z;
-                float s = IN.wave.w;
+                float s = IN.wave.x;
+                float2 basePos = IN.wave.yz;
                 float v = saturate(IN.uv.y);
+
+                // 마루까지의 거리는 픽셀에서 다시 구한다. lag은 마루 바로 앞에서 한 주기(13.5m)를 건너뛰므로
+                // 정점에서 구해 보간하면 그 한 칸에 거품 무늬 몇 장이 눌려 들어가 긴 흰 줄로 찢어졌다.
+                float period = max(_MG_ShoreParams.x, 0.5);
+                float celerity = max(_MG_ShoreParams.y, 0.2);
+                float lag;
+                float tau = MGBreakTau(s, basePos, period, celerity);
+                float profile = MGBreakProfile(tau, period, celerity, lag);
+                float env = MGBreakEnv(v);
+                float lead = period * celerity - lag;
+                float fromCrest = lag < lead ? lag : -lead; // 마루가 0, 지나간 쪽이 +
 
                 // ---- 물 몸통: 솟아 있는 곳에만 있다(마루가 없는 시간에는 리본이 통째로 투명) ----
                 float body = saturate(profile * env);
@@ -297,38 +310,61 @@ Shader "MG/ShoreBreak"
                 //     MGShoreline의 스와시 거품으로 끊김 없이 이어진다.
                 half breakZone = 1.0 - smoothstep(0.10, 0.55, v);
                 half wake = saturate(1.0 - lag / max(_WakeLength, 0.1)) * breakZone;
-                half foamAmt = saturate(max(lip, wake) * lerp(0.70, 1.15, sea));
+                half strength = lerp(0.70, 1.15, sea);
                 // 바깥 가장자리에서는 거품도 사라진다(리본 경계가 직선으로 읽히지 않게).
-                foamAmt *= 1.0 - smoothstep(0.85, 1.0, v);
+                half outer = 1.0 - smoothstep(0.85, 1.0, v);
+                half lipAmt = saturate(lip * strength) * outer;
+                // 흰 물은 물가 쪽이 촘촘하고 바다 쪽으로 갈수록 성긴 실로 풀린다.
+                half wakeAmt = saturate(wake * strength) * outer * lerp(1.0, 0.45, smoothstep(0.05, 0.50, v));
 
-                // 디졸브(노이즈 임계). MGShoreline의 스와시 거품과 같은 방식·같은 채널 계약이라
-                // 물가를 사이에 두고 두 거품의 재질감이 같다. UV는 리본 로컬 미터(u, s)라
-                // 마루를 따라 흰 줄무늬가 늘어난다.
-                // (닫힌 해안선 고리에서는 u가 둘레 끝에서 0으로 돌아가므로 무늬가 이어지지 않는
-                //  이음매가 **한 칸 폭**으로 생긴다. 정점 좌표는 정확히 붙어 있어 기하학적 틈은
-                //  없고, 노이즈 무늬가 한 줄 어긋날 뿐이라 움직이는 흰 물 위에서는 읽히지 않는다.)
-                float2 foamUV = float2(IN.uv.x, s) * _FoamTiling + float2(lag * -0.03, lag * 0.02);
-                half4 fx = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, foamUV);
-                half clump = lerp(0.55, 1.0, fx.a);
-                half shape = fx.r * clump;
-                half threshold = 1.0 - saturate(foamAmt);
-                half dissolve = smoothstep(threshold, threshold + _FoamDissolveSoft, fx.g);
-                // 텍스처가 없으면(black) shape·dissolve가 0이라 앞항만 남는다 = 단색 흰 마루 폴백.
-                half foam = saturate(max(foamAmt * _FoamBase, shape * dissolve));
+                // 레이스 무늬(shore_lace). R은 거품 두께의 순위라 양이 줄면 막에 구멍이 커지고 실만 남아 끊어진다.
+                // 부서진 흰 물은 물 위에 떠 있으므로 월드에 붙이고, 꼭대기 거품은 마루와 함께 달린다.
+                half4 fx = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, basePos * _FoamTiling);
+                half4 fxLip = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, float2(IN.uv.x * 0.62 + basePos.x * 0.21, fromCrest * 0.8) * (_FoamTiling * 1.7) + 0.31);
+                // 마루를 따라 거품이 많은 곳과 끊긴 곳을 만든다(되풀이되는 무늬를 가린다).
+                lipAmt *= lerp(0.55, 1.1, SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap, basePos * 0.063).a);
+                half wakeFoam = smoothstep(1.0 - wakeAmt, 1.0 - wakeAmt + _FoamDissolveSoft, fx.r);
+                half lipFoam = smoothstep(1.0 - lipAmt, 1.0 - lipAmt + _FoamDissolveSoft, fxLip.r);
+                // 물가 끝(v = 0)은 해안선을 이은 곧은 변이라, 뿌연 바탕은 넓게, 무늬는 좁게 녹여 판의 모서리를 감춘다.
+                half inner = v + (fx.a - 0.5) * 0.10;
+                half foam = saturate(max(max(lipAmt, wakeAmt) * _FoamBase * smoothstep(0.02, 0.24, inner),
+                    (1.0 - (1.0 - wakeFoam) * (1.0 - lipFoam)) * smoothstep(0.0, 0.08, inner)));
 
                 half3 foamCol = _FoamColor.rgb * (0.85 + 0.30 * fx.b);
-                half3 albedo = lerp(_CrestColor.rgb, foamCol, foam);
+                // 비바람이 치면 바다와 같은 식으로 청록을 빼고 어둡게 한다. 그대로 두면 번개나 달빛에 이 띠만 형광처럼 뜬다.
+                half rain = saturate(_MG_RainIntensity);
+                half3 crestCol = lerp(_CrestColor.rgb, dot(_CrestColor.rgb, half3(0.2126, 0.7152, 0.0722)) * half3(0.90, 1.03, 1.05), 0.72 * rain)
+                    * lerp(1.0, 0.40, max(rain, sea));
+                half3 albedo = lerp(crestCol, foamCol, foam);
 
                 // ---- 라이팅: 물이라 램버트를 그대로 쓰면 앞면이 새까매진다. 반램버트(wrap) + SH. ----
-                Light mainLight = GetMainLight();
+                Light mainLight = GetMainLight(TransformWorldToShadowCoord(IN.positionWS));
+                mainLight.color *= lerp(0.25, 1.0, mainLight.shadowAttenuation);
+                #if defined(_LIGHT_COOKIES)
+                    mainLight.color *= SampleMainLightCookie(IN.positionWS);
+                #endif
                 float3 normalWS = normalize(IN.normalWS);
+                // 물벽 표면의 잔결: 거품 텍스처의 미세 디테일로 노멀을 살짝 흔들어 비닐처럼 매끈한 면을 깬다.
+                normalWS = normalize(normalWS + float3(fx.b - 0.31, 0.0, fx.g - 0.5) * 0.22);
                 half wrap = saturate(dot(normalWS, mainLight.direction) * 0.5 + 0.5);
                 half3 color = albedo * (SampleSH(normalWS) + mainLight.color * wrap);
 
                 // 앞면 투과광: 얇은 물벽이 햇빛을 통과시켜 위쪽 가장자리가 밝게 뜬다.
                 // 거품이 덮은 곳에서는 꺼서(1-foam) 흰 거품이 더 하얘지지 않게 한다.
                 half through = saturate(profile * profile) * env * (1.0 - foam);
-                color += _CrestColor.rgb * mainLight.color * (through * 0.45);
+                color += crestCol * mainLight.color * (through * 0.45);
+
+                // 물벽의 하늘 반사와 햇빛 반짝임(바다 수면과 이어져 보이게 같은 프레넬을 쓴다).
+                float3 viewDir = normalize(GetCameraPositionWS() - IN.positionWS);
+                float nDotV = saturate(abs(dot(normalWS, viewDir)));
+                half fres = (0.02 + 0.98 * pow(1.0 - nDotV, 5.0)) * (1.0 - foam);
+                float3 r = reflect(-viewDir, normalWS);
+                r.y = abs(r.y);
+                half4 enc = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, sampler_GlossyEnvironmentCubeMap,
+                    r, PerceptualRoughnessToMipmapLevel(0.12));
+                color = lerp(color, DecodeHDREnvironment(enc, _GlossyEnvironmentCubeMap_HDR), fres * 0.7);
+                float3 halfDir = normalize(mainLight.direction + viewDir);
+                color += mainLight.color * (pow(saturate(dot(normalWS, halfDir)), 220.0) * 0.8 * (1.0 - foam));
 
                 half alpha = saturate(body * _CrestAlpha + foam * _FoamOpacity);
                 color = MixFog(color, IN.fogFactor);

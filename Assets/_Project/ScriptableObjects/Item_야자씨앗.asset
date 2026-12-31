@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 야자씨앗
   description: "코코넛을 쪼개 골라낸 씨눈. 밭에 심으면 야자 묘목이 자라 사흘 뒤 코코넛을 맺는다."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 643d71c62902e0ed88b1e9b976beb43c, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

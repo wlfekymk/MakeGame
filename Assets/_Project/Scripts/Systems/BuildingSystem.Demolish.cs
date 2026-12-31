@@ -188,10 +188,10 @@ namespace MakeGame.Systems
             }
             else
             {
-                // [건축 4티어] 1티어 설치비 + 지금 티어까지의 승급비 전부(상자와 완전히 같은 원칙).
+                // [건축 4티어] 지은 재료의 설치비 + 시작 티어에서 지금 티어까지의 승급비 전부(상자와 완전히 같은 원칙).
                 int tier = BuildPieceCatalog.ClampPieceTier(piece.tier);
-                AccumulateCost(chestCostBuffer, BuildPieceCatalog.GetCost(piece.type));
-                for (int t = 1; t < tier; t++)
+                AccumulateCost(chestCostBuffer, BuildPieceCatalog.GetCost(piece.type, piece.style));
+                for (int t = BuildPieceCatalog.GetStartTier(piece.style); t < tier; t++)
                     AccumulateCost(chestCostBuffer, BuildPieceCatalog.GetPieceUpgradeCost(piece.type, t));
             }
 

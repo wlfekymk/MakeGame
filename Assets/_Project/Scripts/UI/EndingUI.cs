@@ -94,6 +94,23 @@ namespace MakeGame.UI
         /// <summary>[엔드게임 보스] 정복 엔딩 전용 그라데이션(심해 → 노을). 비행기 것과 색이 달라 따로 캐시한다.</summary>
         private Sprite trophyGradientSprite;
 
+        /// <summary>[섬에 남는 결말] 정착 엔딩 전용 그라데이션(수평선의 노을빛 → 낮 하늘).</summary>
+        private Sprite stayGradientSprite;
+
+        /// <summary>글자 뒤에 보이는 게임 속 섬과 바다. 열지 못했거나 도중에 닫히면 null이고 색 배경을 쓴다.</summary>
+        private EndingScene endingScene;
+        private EndingKind sceneKind;
+        private bool sceneShown = false;
+        private Image textBackdrop;
+
+        /// <summary>암전을 걷어 섬과 바다를 드러내는 시간.</summary>
+        private const float SceneRevealDuration = 1.5f;
+
+        // 글자 판의 진하기. 실제 하늘은 색 배경보다 밝을 수 있어 장면 앞에서는 조금 더 어둡게 받친다.
+        // 0.84면 뒤가 밝기 0.7(선형)이어도 본문 대비가 4.5:1을 넘는다.
+        private static readonly Color BackdropOverColor = new Color(0f, 0f, 0f, 0.76f);
+        private static readonly Color BackdropOverScene = new Color(0f, 0f, 0f, 0.84f);
+
         /// <summary>연출이 진행 중인지(=아직 마지막 페이즈에 도달하지 않았는지).</summary>
         private bool presenting = false;
 
@@ -130,7 +147,7 @@ namespace MakeGame.UI
         // ── 개발 전용 미리보기 상태 ────────────────────────────────────────────────────────────
         // 엔딩 조건은 배 15일(실시간 74~150분)이라 실기로 도달할 수가 없어서, 디렉터가 화면만 띄워
         // 확인할 수 있는 경로가 필요하다. **게임 상태는 절대 바꾸지 않는다** - EndingChecker의
-        // showEndingUI/achievedEnding/endingTriggered를 건드리지 않고, MarkEndingPresentationFinished도
+        // showEndingUI/achievedEnding/seenEndings를 건드리지 않고, MarkEndingPresentationFinished도
         // 부르지 않는다. 이 UI가 자기 패널만 열고 닫는다.
         // 유일하게 건드리는 전역 상태는 Time.timeScale이고(진짜 엔딩과 같은 조건 - timeScale 0에서
         // unscaledDeltaTime 연출이 실제로 도는지 확인하는 것이 이 미리보기의 핵심 목적이다),
@@ -273,6 +290,14 @@ namespace MakeGame.UI
                 Vector2.zero, Vector2.zero, Color.black);
             backgroundImage = tintRt.GetComponent<Image>();
 
+            // 글자 뒤 어두운 판. 노을색·하늘색 위에서는 밝은 글자의 대비가 1.5:1밖에 안 돼 묻힌다.
+            // 0.76이면 가장 밝은 배경에서도 본문이 4.5:1을 넘는다(선형 색 공간 기준).
+            // 배경 컨테이너에 넣어 배경과 함께 떠오르게 하고, 제목부터 버튼까지 한 판으로 받친다.
+            textBackdrop = UIBuilder.CreatePanel(background, "TextBackdrop",
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(-280f, -270f), new Vector2(280f, 290f), BackdropOverColor)
+                .GetComponent<Image>();
+
             // 페이즈 2 - 제목. 문구는 ApplyEndingMessage가 채운다(엔딩별로 다르다).
             titleLabel = UIBuilder.CreateText(root, "Title", "", 48, TitleGold, TextAnchor.MiddleCenter);
             PositionCentered(titleLabel.rectTransform, yOffset: 230f, width: 0f, height: 70f);
@@ -355,6 +380,8 @@ namespace MakeGame.UI
         /// </summary>
         private void Update()
         {
+            RevealScene();
+
             // 개발용 미리보기 중에는 EndingChecker와 완전히 분리된 상태 기계로 돈다. 통지도 보내지
             // 않고(FlushPendingPresentationFinished를 타지 않는다) 상태 전환도 감시하지 않는다.
             if (previewMode)
@@ -419,10 +446,12 @@ namespace MakeGame.UI
             // [엔드게임 보스] 세 번째 엔딩(정복)은 배/비행기 어느 쪽도 아니다. 판정은 문구가 아니라
             // EndingChecker.AchievedEnding 하나뿐이다 - 문구가 바뀌어도 조용히 뒤집히지 않는다.
             bool isTrophy = endingChecker.AchievedEnding == EndingKind.Trophy;
+            bool isStay = endingChecker.AchievedEnding == EndingKind.Stay;
 
             ApplyEndingMessage(endingChecker.EndingMessage, isAircraft);
-            ApplyEndingBackground(isAircraft, isTrophy);
-            RefreshStats(isAircraft);
+            ApplyEndingBackground(isAircraft, isTrophy, isStay);
+            sceneKind = endingChecker.AchievedEnding;
+            RefreshStats(isAircraft, isStay);
 
             ResetPresentationState();
             SetOpen(true);
@@ -453,12 +482,14 @@ namespace MakeGame.UI
 
             presenting = false;
             markPresentationFinishedFrame = -1; // 화면이 닫힌 뒤에 뒤늦게 통지가 날아가지 않게 한다.
+            CloseScene();
             SetOpen(false);
         }
 
         /// <summary>모든 요소를 "아직 아무것도 보이지 않는" 시작 상태로 되돌린다.</summary>
         private void ResetPresentationState()
         {
+            CloseScene();
             SetGroupAlpha(blackoutGroup, 0f);
             SetGroupAlpha(backgroundGroup, 0f);
             SetGroupAlpha(titleGroup, 0f);
@@ -485,6 +516,11 @@ namespace MakeGame.UI
             yield return FadeGroup(blackoutGroup, 0f, 1f, BlackoutDuration);
 
             // 페이즈 2 - 배경 크로스페이드 + 제목(1.0s → 2.5s)
+            // 화면이 완전히 검을 때 게임 속 섬과 바다로 카메라를 옮긴다. 암전은 RevealScene이 걷는다.
+            OpenScene();
+            while (endingScene != null && !endingScene.IsReady)
+                yield return null;
+
             // 소리도 여기서 시작한다. EndingChecker.TriggerEnding은 더 이상 PlayStageComplete를 부르지
             // 않고(엔딩 확정 순간은 아직 암전이라 소리만 먼저 나면 어긋난다) 이 지점으로 위임했다.
             PlayEndingFanfareOnce();
@@ -575,7 +611,11 @@ namespace MakeGame.UI
                 sequenceRoutine = null;
             }
 
-            SetGroupAlpha(blackoutGroup, 1f);
+            if (!sceneShown)
+            {
+                SetGroupAlpha(blackoutGroup, 1f);
+                OpenScene();
+            }
             SetGroupAlpha(backgroundGroup, 1f);
             SetGroupAlpha(titleGroup, 1f);
             SetGroupAlpha(closingGroup, 1f);
@@ -595,6 +635,53 @@ namespace MakeGame.UI
             // 이어서 "화면 닫기"로 읽으면 한 번의 입력이 건너뛰기와 닫기를 동시에 해버린다.
             // 미리보기에서는 통지 자체가 없으므로 예약도 하지 않는다.
             markPresentationFinishedFrame = previewMode ? -1 : Time.frameCount + 1;
+        }
+
+        /// <summary>색 배경 대신 게임 속 섬과 바다를 준비한다. 준비하지 못하면 색 배경을 그대로 쓴다.</summary>
+        private void OpenScene()
+        {
+            endingScene = EndingScene.Open(sceneKind);
+            sceneShown = endingScene != null;
+            ShowColorBackground(!sceneShown);
+        }
+
+        /// <summary>장면이 갖춰지면 암전을 걷는다. 장면이 도중에 사라졌으면 색 배경으로 돌아간다.</summary>
+        private void RevealScene()
+        {
+            if (!sceneShown)
+                return;
+
+            if (endingScene == null)
+            {
+                sceneShown = false;
+                ShowColorBackground(true);
+                SetGroupAlpha(blackoutGroup, 1f);
+                return;
+            }
+
+            if (endingScene.IsReady)
+                SetGroupAlpha(blackoutGroup, Mathf.MoveTowards(
+                    blackoutGroup.alpha, 0f, Time.unscaledDeltaTime / SceneRevealDuration));
+        }
+
+        /// <summary>카메라와 멈춰 둔 것을 게임으로 돌려놓는다. 열려 있지 않으면 아무 일도 하지 않는다.</summary>
+        private void CloseScene()
+        {
+            if (endingScene != null)
+                endingScene.Close();
+            endingScene = null;
+            sceneShown = false;
+            ShowColorBackground(true);
+        }
+
+        private void ShowColorBackground(bool show)
+        {
+            if (backgroundArt != null)
+                backgroundArt.enabled = show;
+            if (backgroundImage != null)
+                backgroundImage.enabled = show;
+            if (textBackdrop != null)
+                textBackdrop.color = show ? BackdropOverColor : BackdropOverScene;
         }
 
         /// <summary>계속하기 버튼이 실제로 눌릴 수 있게 만든다(연출이 끝났거나 건너뛴 뒤).</summary>
@@ -726,7 +813,11 @@ namespace MakeGame.UI
         /// 세로 그라데이션을 쓴다 - 두 기존 엔딩의 색을 위아래로 겹친 것이라 팔레트를 넓히지 않으면서
         /// "바다 밑에서 올라와 떠났다"가 색으로 읽힌다. 판정은 isAircraft보다 **먼저** 본다.
         /// </param>
-        private void ApplyEndingBackground(bool isAircraft, bool isTrophy = false)
+        /// <param name="isStay">
+        /// [섬에 남는 결말] 정착. 노을빛 수평선에서 낮 하늘로 올라가는 아침 색이다. 기존 두 엔딩의 색만
+        /// 다시 써서 팔레트를 넓히지 않는다.
+        /// </param>
+        private void ApplyEndingBackground(bool isAircraft, bool isTrophy = false, bool isStay = false)
         {
             if (backgroundImage == null)
                 return;
@@ -739,6 +830,15 @@ namespace MakeGame.UI
                     trophyGradientSprite = CreateVerticalGradientSprite(DeepOcean, DuskDawn);
 
                 backgroundImage.sprite = trophyGradientSprite;
+                backgroundImage.type = Image.Type.Simple;
+                backgroundImage.color = new Color(1f, 1f, 1f, alpha);
+            }
+            else if (isStay)
+            {
+                if (stayGradientSprite == null)
+                    stayGradientSprite = CreateVerticalGradientSprite(DuskDawn, DaySkyTint);
+
+                backgroundImage.sprite = stayGradientSprite;
                 backgroundImage.type = Image.Type.Simple;
                 backgroundImage.color = new Color(1f, 1f, 1f, alpha);
             }
@@ -783,14 +883,18 @@ namespace MakeGame.UI
         /// 배(귀환)는 6줄 전부를 공개한다. 빈칸으로 두지 않는 이유도 문서 그대로다 - 빈칸은 버그로
         /// 보이지만, 흐린 대시는 "여기 뭔가 있는데 네가 채우지 못했다"로 읽힌다.
         /// </summary>
-        private void RefreshStats(bool isAircraft)
+        /// <param name="isStay">섬에 남는 결말이면 4번째 줄을 뗏목 대신 직접 지은 건축물 수로 바꾼다.</param>
+        private void RefreshStats(bool isAircraft, bool isStay = false)
         {
             SetStatRow(0, "생존 일수", GetSurvivedDaysText(), true);
             SetStatRow(1, "방문한 섬", GetVisitedIslandsText(), true);
             SetStatRow(2, "제작한 물건", GetCraftedKindText(), true);
 
             // 4~6번: 배 엔딩에서만 공개한다.
-            SetStatRow(3, "뗏목 건조 진행", isAircraft ? UnknownValue : GetRaftProgressText(), !isAircraft);
+            if (isStay)
+                SetStatRow(3, "지은 건축물", GetBuiltPieceText(), true);
+            else
+                SetStatRow(3, "뗏목 건조 진행", isAircraft ? UnknownValue : GetRaftProgressText(), !isAircraft);
             SetStatRow(4, "채집 스킬 레벨", isAircraft ? UnknownValue : GetHarvestingLevelText(), !isAircraft);
             // [B8 디렉터] 집계가 들어왔다. SurvivalStats.CrisisCount는 "원인별 에피소드 수"다 -
             // 같은 곰에게 연속으로 맞으면 1회, 곰에 맞다가 중독되면 2회(systems 판정 근거는
@@ -880,13 +984,23 @@ namespace MakeGame.UI
         {
             // 인스펙터 핀이 있으면 존중하고, 아니면 가장 완성된 뗏목을 본다. 필드에 되쓰지 않는다 -
             // 엔딩 판정(EndingChecker.Raft)은 핀을 존중하는데 통계 줄만 Best를 보여 주면 둘이 어긋난다.
-            RaftStructure raft = raftStructure != null ? raftStructure : RaftStructure.Active;
+            // 출항한 뗏목이 있으면 Raft가 그것을 돌려주므로 Start에서 잡아 둔 참조보다 먼저 본다.
+            RaftStructure raft = endingChecker != null ? endingChecker.Raft : null;
+            if (raft == null)
+                raft = raftStructure != null ? raftStructure : RaftStructure.Active;
 
             if (raft == null)
                 return UnknownValue;
 
             int percent = Mathf.RoundToInt(Mathf.Clamp01(raft.GetOverallProgress()) * 100f);
             return $"{percent}% ({raft.BaseTileCount}/{RaftStructure.MaxBaseTiles}칸)";
+        }
+
+        /// <summary>자유 건축으로 지은 부품(바닥·벽·지붕 등)의 현재 개수.</summary>
+        private static string GetBuiltPieceText()
+        {
+            var building = BuildingSystem.Instance;
+            return building != null ? $"{building.PieceCount}개" : UnknownValue;
         }
 
         /// <summary>채집 스킬 레벨.</summary>
@@ -939,7 +1053,8 @@ namespace MakeGame.UI
         /// 호출부(DebugHud)도 F3 패널이 열려 있을 때만 키를 받으므로 실수로 눌릴 여지가 없다.
         /// </summary>
         /// <param name="aircraft">true면 경비행기(탈출) 화면, false면 배(귀환) 화면.</param>
-        public void DebugPreviewEnding(bool aircraft)
+        /// <param name="stay">true면 섬에 남는 결말(정착) 화면. aircraft보다 먼저 본다.</param>
+        public void DebugPreviewEnding(bool aircraft, bool stay = false)
         {
             if (!Debug.isDebugBuild)
                 return;
@@ -963,9 +1078,11 @@ namespace MakeGame.UI
                 cachedGameOverUI.ClosePreview();
 
             // 문구는 EndingChecker가 아니라 요청받은 종류에서만 결정한다(useCheckerText: false).
-            ApplyEndingMessage(null, aircraft, useCheckerText: false);
-            ApplyEndingBackground(aircraft);
-            RefreshStats(aircraft);
+            aircraft &= !stay;
+            ApplyEndingMessage(stay ? EndingChecker.StayEndingPreviewText : null, aircraft, useCheckerText: false);
+            ApplyEndingBackground(aircraft, isStay: stay);
+            sceneKind = stay ? EndingKind.Stay : aircraft ? EndingKind.Aircraft : EndingKind.Boat;
+            RefreshStats(aircraft, stay);
 
             ResetPresentationState();
             SetOpen(true);
@@ -1006,6 +1123,7 @@ namespace MakeGame.UI
             previewMode = false;
             presenting = false;
             markPresentationFinishedFrame = -1;
+            CloseScene();
             SetOpen(false);
 
             // 미리보기 도중에 진짜 엔딩/사망이 성립했다면 그쪽이 이미 timeScale 0을 걸어둔 상태다.

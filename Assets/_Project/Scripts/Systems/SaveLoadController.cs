@@ -104,17 +104,62 @@ namespace MakeGame.Systems
             return File.Exists(SlotFilePath(slot)) || File.Exists(SlotBackupPath(slot));
         }
 
+        /// <summary>이전 지형의 저장을 불러오려 할 때 플레이어에게 보여 줄 문구.</summary>
+        public const string OldTerrainMessage = "이전 지형의 저장이라 이어할 수 없음";
+
+        /// <summary>
+        /// 그 슬롯의 저장을 지금 이어할 수 있는지. 읽을 수 있고 지형 판 번호가 같아야 참이다.
+        /// 파일을 읽으므로 매 프레임 부르지 않는다(타이틀·설정 화면을 그릴 때만 쓴다).
+        /// </summary>
+        public static bool SlotCanLoad(int slot)
+        {
+            SaveData data = ReadSlot(slot, out _);
+            return data != null && IsCurrentTerrain(data);
+        }
+
+        /// <summary>지금 지형에서 만든 저장인지 확인한다(판 번호가 없는 옛 저장은 0이라 거짓이다).</summary>
+        private static bool IsCurrentTerrain(SaveData data)
+        {
+            return data.terrainVersion == SaveData.CurrentTerrainVersion;
+        }
+
+        /// <summary>
+        /// 슬롯의 저장을 읽는다. 본 파일이 없거나 깨졌으면 직전 저장본(.bak)을 쓴다 - 저장이 쓰다 만 채로
+        /// 중단돼도 한 판이 통째로 날아가지 않게 하는 마지막 방어선이다(WriteSaveFileSafely 참고).
+        /// </summary>
+        private static SaveData ReadSlot(int slot, out bool fromBackup)
+        {
+            SaveData data = ReadSaveData(SlotFilePath(slot));
+            fromBackup = data == null;
+            return data ?? ReadSaveData(SlotBackupPath(slot));
+        }
+
         /// <summary>가장 최근 저장/불러오기 결과 메시지 (디버그 HUD 등에서 표시할 수 있도록 보관).</summary>
         public string lastStatusMessage = "";
 
         /// <summary>매 프레임 저장/불러오기 단축키 입력을 감시한다.</summary>
         private void Update()
         {
-            if (Input.GetKeyDown(saveKey))
+            bool savePressed = Input.GetKeyDown(saveKey);
+            bool loadPressed = Input.GetKeyDown(loadKey);
+            if ((!savePressed && !loadPressed) || IsTitleOpen())
+                return;
+
+            if (savePressed)
                 Save();
 
-            if (Input.GetKeyDown(loadKey))
+            if (loadPressed)
                 Load();
+        }
+
+        /// <summary>
+        /// 타이틀 화면이나 새 게임 연출이 떠 있는지. 이때 저장하면 아직 시작하지 않은 새 월드가 현재
+        /// 슬롯의 진행을 덮어쓰므로 단축키를 막는다. 키를 누른 순간에만 부르므로 참조를 들고 있지 않는다.
+        /// </summary>
+        private static bool IsTitleOpen()
+        {
+            var menu = FindAnyObjectByType<MakeGame.UI.MainMenuController>();
+            return menu != null && menu.isMenuOpen;
         }
 
         /// <summary>
@@ -152,6 +197,8 @@ namespace MakeGame.Systems
                 saveKeyVersion = SaveData.CurrentSaveKeyVersion,
                 // [뗏목 v1] 이 파일이 해안 뗏목 시스템으로 기록됐음을 표시(옛 배 진행 필드는 없다).
                 saveContentVersion = SaveData.CurrentSaveContentVersion,
+                // 지형이 바뀐 뒤 이 저장을 걸러 내기 위한 번호(SaveData.terrainVersion 주석).
+                terrainVersion = SaveData.CurrentTerrainVersion,
             };
 
             // 발견한 섬 목록을 함께 저장한다. RegenerateWorld는 섬을 처음부터 다시 만들기 때문에
@@ -189,6 +236,8 @@ namespace MakeGame.Systems
                 data.oxygen = survivalStats.oxygen;
                 data.isPoisoned = survivalStats.isPoisoned;
                 data.isBleeding = survivalStats.isBleeding;
+                data.poisonSecondsRemaining = survivalStats.PoisonSecondsRemaining;
+                data.bleedingSecondsRemaining = survivalStats.BleedingSecondsRemaining;
                 data.hasBrokenBone = survivalStats.hasBrokenBone;
             }
 
@@ -291,6 +340,17 @@ namespace MakeGame.Systems
             SaveHazardsAndCreatures(data);
             SaveBossProgress(data);
 
+            // [목표 안내] 완료 기록. 없으면 손도끼가 닳은 뒤 불러왔을 때 첫 목표로 되돌아간다.
+            if (QuestSystem.Instance != null)
+                QuestSystem.Instance.WriteCompletedTo(data.completedQuestIds);
+
+            // [엔딩] 본 엔딩. 없으면 불러올 때마다 조건이 차 있는 엔딩이 다시 나온다.
+            if (EndingChecker.Active != null)
+                data.seenEndings = EndingChecker.Active.SeenEndings;
+
+            if (PetSystem.Instance != null)
+                PetSystem.Instance.WriteTo(data.pets);
+
             string json = JsonUtility.ToJson(data, true);
             if (!WriteSaveFileSafely(json, slot))
             {
@@ -360,7 +420,7 @@ namespace MakeGame.Systems
         /// JsonUtility.FromJson은 잘린/망가진 JSON에 대해 null이 아니라 예외를 던지므로, 예전 코드의
         /// "null이면 실패" 검사만으로는 걸러지지 않고 F9를 누를 때마다 예외가 그대로 터져 나왔다.
         /// </summary>
-        private SaveData ReadSaveData(string path)
+        private static SaveData ReadSaveData(string path)
         {
             if (string.IsNullOrEmpty(path) || !File.Exists(path))
                 return null;
@@ -385,16 +445,9 @@ namespace MakeGame.Systems
             slot = GameSettings.ClampSlot(slot);
             string savePath = SlotFilePath(slot);
 
-            SaveData data = ReadSaveData(savePath);
-
-            // 본 파일이 없거나 깨졌으면 직전 저장본(.bak)으로 되살려 본다. 저장이 쓰다 만 채로 중단돼도
-            // 한 판이 통째로 날아가지 않게 하는 마지막 방어선이다(WriteSaveFileSafely 참고).
-            if (data == null)
-            {
-                data = ReadSaveData(SlotBackupPath(slot));
-                if (data != null)
-                    Debug.LogWarning("[SaveLoadController] 본 저장 파일을 읽지 못해 직전 백업(.bak)으로 불러옵니다.");
-            }
+            SaveData data = ReadSlot(slot, out bool fromBackup);
+            if (data != null && fromBackup)
+                Debug.LogWarning("[SaveLoadController] 본 저장 파일을 읽지 못해 직전 백업(.bak)으로 불러옵니다.");
 
             if (data == null)
             {
@@ -402,6 +455,17 @@ namespace MakeGame.Systems
                     ? $"슬롯 {slot}의 저장 파일을 읽는 데 실패했습니다."
                     : $"슬롯 {slot}에 저장 파일이 없습니다.";
                 Debug.LogWarning($"[SaveLoadController] {lastStatusMessage}");
+                return;
+            }
+
+            // 지형이 다르면 여기서 멈춘다. 이 아래는 현재 게임을 바꾸기 시작하므로 반드시 그 앞이어야 한다.
+            // 파일은 건드리지 않는다 - 그 슬롯에 직접 저장(F5)할 때만 새 저장으로 바뀐다.
+            if (!IsCurrentTerrain(data))
+            {
+                lastStatusMessage = $"슬롯 {slot}: {OldTerrainMessage}";
+                Debug.LogWarning($"[SaveLoadController] {lastStatusMessage}" +
+                    $" (저장 {data.terrainVersion}, 현재 {SaveData.CurrentTerrainVersion})");
+                MakeGame.UI.SaveNoticeUI.Show(lastStatusMessage);
                 return;
             }
 
@@ -476,8 +540,8 @@ namespace MakeGame.Systems
                 survivalStats.thirst = data.thirst;
                 survivalStats.sunstroke = data.sunstroke;
                 survivalStats.oxygen = data.oxygen;
-                survivalStats.isPoisoned = data.isPoisoned;
-                survivalStats.isBleeding = data.isBleeding;
+                survivalStats.RestoreStatusEffects(data.isPoisoned, data.poisonSecondsRemaining,
+                    data.isBleeding, data.bleedingSecondsRemaining);
                 survivalStats.hasBrokenBone = data.hasBrokenBone;
             }
 
@@ -616,6 +680,14 @@ namespace MakeGame.Systems
             RestoreResourceNodes(data);
             RestoreHazardsAndCreatures(data);
 
+            // [목표 안내] 구조물·섬·인벤토리를 모두 되돌린 뒤에 완료 기록을 넣는다(판정은 다음 프레임).
+            if (QuestSystem.Instance != null)
+                QuestSystem.Instance.RestoreCompleted(data.completedQuestIds);
+            if (EndingChecker.Active != null)
+                EndingChecker.Active.RestoreSeenEndings(data.seenEndings, data.hasCompletedFirstEnding);
+            if (PetSystem.Instance != null)
+                PetSystem.Instance.Restore(data.pets);
+
             lastStatusMessage = $"슬롯 {slot} 불러오기 완료 ({System.DateTime.Now:HH:mm:ss})";
             AudioManager.Instance?.PlaySaveOrLoadFeedback(); // 불러오기 완료 확인음
             Debug.Log($"[SaveLoadController] 게임을 불러왔습니다(슬롯 {slot}).");
@@ -658,6 +730,12 @@ namespace MakeGame.Systems
                 return true;
             }
 
+            if (!IsCurrentTerrain(data))
+            {
+                summary = string.IsNullOrEmpty(savedAt) ? OldTerrainMessage : $"{OldTerrainMessage} · {savedAt}";
+                return true;
+            }
+
             var clock = survivalClock != null ? survivalClock : FindAnyObjectByType<SurvivalClock>();
             int islandCount = data.discoveredIslandIds != null ? data.discoveredIslandIds.Count : 0;
 
@@ -690,6 +768,8 @@ namespace MakeGame.Systems
         /// </summary>
         private void TeleportPlayer(Vector3 position, float rotationY)
         {
+            CragField.BuildAround(position);
+
             var controller = player.GetComponent<CharacterController>();
             bool wasEnabled = controller != null && controller.enabled;
             if (wasEnabled)
@@ -1299,6 +1379,8 @@ namespace MakeGame.Systems
                     cropKind = (int)plot.CropKind,
                     growthSeconds = plot.GrowthSeconds,
                     wateredSecondsRemaining = plot.WateredSecondsRemaining,
+                    fertilized = plot.IsFertilized,
+                    harvestsTaken = plot.HarvestsTaken,
                 });
             }
         }
@@ -1333,7 +1415,7 @@ namespace MakeGame.Systems
                 go.SetActive(true);
 
                 plot.ApplySavedState(entry.hasCrop, entry.cropKind, entry.growthSeconds,
-                    entry.wateredSecondsRemaining);
+                    entry.wateredSecondsRemaining, entry.fertilized, entry.harvestsTaken);
             }
         }
 
@@ -1640,6 +1722,8 @@ namespace MakeGame.Systems
                 data.bossDefeated.Add(BossCreature.IsDefeated(kind));
                 data.bossTrophyCollected.Add(BossCreature.HasTrophy(kind));
             }
+
+            DeepWreckSpawner.WriteTo(data.deepWreckLoot);
         }
 
         /// <summary>
@@ -1649,6 +1733,7 @@ namespace MakeGame.Systems
         private static void RestoreBossProgress(SaveData data)
         {
             BossCreature.ApplySavedProgress(data.bossDefeated, data.bossTrophyCollected);
+            DeepWreckSpawner.RestoreFrom(data.deepWreckLoot);
         }
     }
 }

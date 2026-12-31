@@ -91,14 +91,14 @@ namespace MakeGame.Systems
 
         [Header("섬 규모별 산포 반경")]
         // 버그 수정 (#1003/#1006): 예전에는 scatterRadius가 섬 규모와 무관하게 값 하나(80f)뿐이었다.
-        // WorldMapManager.GetSizeScale의 지형 반지름(50/90/140/200)과 전혀 맞지 않아서, 소형 섬은
+        // WorldMapManager.GetSizeScale의 지형 반지름(80/110/150/200)과 전혀 맞지 않아서, 소형 섬은
         // 지형 밖(바다)까지 자원이 튀어나가고 특대 섬은 중심 근처에만 자원이 몰려 대부분의 면적이 텅
         // 비어 보이는 문제가 있었다. 각 섬 지형 반지름의 80%(해안에 자원이 물에 잠기지 않도록 여백 확보)
         // 에 맞춰 규모별 반경을 따로 뒀다.
         // [B5 디렉터 수정] 위 주석은 "규모별로 따로 뒀다"고 적혀 있었지만 실제로는 네 값이 전부 같았다.
         // 즉 주석이 고쳤다고 주장하는 버그가 그대로 살아 있었다(qa-reviewer 지적). 소형 섬(지형 반지름 50)에
         // 반경 80로 흩뿌리면 배치물이 바다로 나가고, 특대 섬(200)은 중심 근처에만 몰린다.
-        // IslandSizeMetrics.GetTerrainRadius(50/90/140/200)의 80%로 실제로 분리했다.
+        // IslandSizeMetrics.GetTerrainRadius(80/110/150/200)의 50~80%로 실제로 분리했다.
         // 씬의 낡은 `scatterRadius` 단일 키는 코드에 대응 필드가 없는 죽은 키라 함께 제거했다.
         public float smallScatterRadius = 40f;
         public float mediumScatterRadius = 72f;
@@ -139,7 +139,9 @@ namespace MakeGame.Systems
         // 기존 종들의 재추첨 경로(rng draw)를 건드릴 일은 없다 - SpawnQuarryOreNodes(맨 끝)에서만 쓰인다.
         // 석재는 돌조각과 같은 부류(석재·광물 = 수중 허용)라 표에 넣지 않는다.
         private static readonly string[] LandRequiredItemNames =
-            { "나뭇가지", "대나무", "야자잎", "코코넛", "천조각", "비상식량", "대리석" };
+            { "나뭇가지", "대나무", "야자잎", "코코넛", "천조각", "비상식량", "대리석",
+              BananaItemName, "딸기", "산딸기", "블루베리", "천둥석", "불씨버섯",
+              SweetPotatoItemName };
 
         /// <summary>이 아이템이 물속 배치가 부자연스러운 "육상 필수" 자원인가.</summary>
         private static bool IsLandRequiredItem(string itemName)
@@ -152,11 +154,11 @@ namespace MakeGame.Systems
             return false;
         }
 
-        /// <summary>육상 필수 자원이 물에 빠졌을 때 같은 반경으로 다시 뽑는 최대 횟수(PickBearWanderTarget의 6회 상한 선례).</summary>
-        private const int LandRedrawAttempts = 6;
+        /// <summary>육상 필수 자원이 물에 빠졌을 때 같은 반경으로 다시 뽑는 최대 횟수. 절벽과 만이 많은 섬에서도 거의 늘 자리를 찾는 횟수다.</summary>
+        private const int LandRedrawAttempts = 30;
 
         /// <summary>재추첨까지 실패했을 때, 마지막 오프셋을 섬 중심 방향으로 절반씩 줄여 추가로 시도하는 횟수(rng 미소비).</summary>
-        private const int LandShrinkAttempts = 2;
+        private const int LandShrinkAttempts = 5;
 
         /// <summary>착륙 원에 확정 배치할 자원 3종. resourceEntries에서 이름으로 찾아 그 항목의 설정(도구 요구 등)을 그대로 재사용한다.</summary>
         private static readonly string[] LandingCircleItemNames = { "코코넛", "나뭇가지", "돌조각" };
@@ -197,6 +199,9 @@ namespace MakeGame.Systems
         /// </summary>
         private static readonly float[] LandingCircleAngleOffsets = { 0f, 90f, -90f };
 
+        /// <summary>해변 시작에서 위 각도를 줄이는 비율. 90도가 20도가 되어 셋 다 한 화면에 들어온다.</summary>
+        private const float ShoreSideScale = 20f / 90f;
+
         /// <summary>
         /// 지정한 섬 인스턴스 위에 규모에 맞는 개수만큼 자원 노드를 생성한다.
         /// 각 노드는 섬 위치를 중심으로 scatterRadius 반경 안에 무작위 배치된다.
@@ -224,6 +229,8 @@ namespace MakeGame.Systems
 
             float multiplier = GetMultiplier(island.size);
             float radius = GetScatterRadius(island.size);
+            driftSpots.Clear();
+            nodeSpots.Clear();
             // 해수면. BearAI(InitBearAI)와 같은 방식으로 WorldMapManager에서 읽고, 못 찾으면 기본값 0.
             float seaLevel = SpawnLandPlacement.ResolveSeaLevel();
 
@@ -245,7 +252,7 @@ namespace MakeGame.Systems
                     // 순번)는 예전과 완전히 같다 - 세이브 대조는 안전하다. 단, 재추첨은 같은 rng
                     // 스트림에서 draw를 추가 소비하므로 **같은 worldSeed의 배치가 이전 버전과 달라진다**
                     // (버전 교체 시 1회성 변화 - 세이브가 깨지는 것이 아니라 월드 모습만 바뀐다).
-                    Vector3 position = PickScatterPosition(island, radius, rng, landRequired, seaLevel);
+                    Vector3 position = PickScatterPosition(island, radius, rng, landRequired, seaLevel, entry.yieldItem.itemName);
                     spawned.Add(SpawnSingleNode(entry, position, parent, rng, island.islandId, spawnOrder, perTypeCounts));
                     spawnOrder++;
                 }
@@ -272,6 +279,9 @@ namespace MakeGame.Systems
             // 대나무 증량)가 끝난 뒤**에 호출한다 - 신규 종이 소비하는 rng draw가 전부 기존 draw 뒤에
             // 와야 기존 종들의 추첨 순서·횟수가 1회도 안 바뀐다(같은 worldSeed = 같은 월드 배치).
             SpawnQuarryOreNodes(island, parent, rng, spawned, ref spawnOrder, perTypeCounts);
+
+            // 열매 식물(IslandResourceSpawner.Fruits.cs). 같은 이유로 맨 끝에 놓는다.
+            SpawnFruitNodes(island, parent, rng, spawned, ref spawnOrder, perTypeCounts);
 
             return spawned;
         }
@@ -330,7 +340,7 @@ namespace MakeGame.Systems
             bool landRequired = IsLandRequiredItem(entry.yieldItem.itemName);
             for (int i = 0; i < extraCount; i++)
             {
-                Vector3 position = PickScatterPosition(island, radius, rng, landRequired, seaLevel);
+                Vector3 position = PickScatterPosition(island, radius, rng, landRequired, seaLevel, entry.yieldItem.itemName);
                 spawned.Add(SpawnSingleNode(entry, position, parent, rng, island.islandId, spawnOrder, perTypeCounts));
                 spawnOrder++;
             }
@@ -355,9 +365,32 @@ namespace MakeGame.Systems
         private const string StoneOreItemName = "석재";
         private const string MarbleOreItemName = "대리석";
 
+        /// <summary>화약의 가상 재료. 천둥석은 중형 섬부터, 불씨버섯은 모든 섬에 난다.</summary>
+        private const string ThunderStoneItemName = "천둥석";
+        private const string EmberMushroomItemName = "불씨버섯";
+
         /// <summary>원석 채집 요구 도구. 금속조각(씬 엔트리: requiresTool=1, requiredTool=손도끼)과 같은 급.
         /// 레지스트리에서 못 찾으면 도구 없이 채집 가능으로 완화된다(진행 잠금이 노드 부재보다 나쁘다).</summary>
         private const string OreRequiredToolName = "손도끼";
+
+        /// <summary>
+        /// 자원 종류별 재생 시간(초). 상위 건축 재료만 느리게 다시 차고, 나머지는 ResourceNode의 기본값(60초)을 쓴다.
+        /// 전부 60초일 때는 대리석 집이 나무 집보다 빨리 모였다. 저장되는 값이 아니라 스폰할 때마다 다시 정해진다.
+        /// 엔진부품은 엔딩과 모터 재료라 여기서 건드리지 않는다.
+        /// </summary>
+        private static float GetRespawnSeconds(string itemName, float defaultSeconds)
+        {
+            switch (itemName)
+            {
+                case "금속조각": return 180f;
+                case "부싯돌": return 90f; // 대리석 재료(개당 2). 대리석이 강철보다 빨라지지 않게 한다
+                case StoneOreItemName: return 180f;
+                case MarbleOreItemName: return 300f;
+                case ThunderStoneItemName: return 240f;
+                case EmberMushroomItemName: return 150f;
+                default: return defaultSeconds;
+            }
+        }
 
         /// <summary>석재 원석의 섬 규모별 스폰 개수 범위(결정적 rng로 그 안에서 확정).
         /// 소량 유지가 규격이다 - 돌조각(3 × 배율)처럼 배율을 곱하지 않는다.</summary>
@@ -404,6 +437,13 @@ namespace MakeGame.Systems
             GetMarbleOreCountRange(island.size, out int marbleMin, out int marbleMax);
             SpawnOreSpecies(island, parent, rng, spawned, ref spawnOrder, perTypeCounts,
                 registry, MarbleOreItemName, tool, marbleMin, marbleMax, yieldOneToTwo: false);
+
+            // 화약 재료 두 종. 추첨이 전부 뒤에 오므로 위 자원들의 자리는 바뀌지 않는다.
+            int rank = (int)island.size;
+            SpawnOreSpecies(island, parent, rng, spawned, ref spawnOrder, perTypeCounts,
+                registry, ThunderStoneItemName, tool, rank, rank == 0 ? 0 : rank + 1, yieldOneToTwo: false);
+            SpawnOreSpecies(island, parent, rng, spawned, ref spawnOrder, perTypeCounts,
+                registry, EmberMushroomItemName, null, rank + 1, rank + 2, yieldOneToTwo: false);
         }
 
         /// <summary>
@@ -447,7 +487,7 @@ namespace MakeGame.Systems
             {
                 // 수확량은 노드마다 결정적으로 확정한다(석재 1~2, 대리석은 draw 없이 1 고정).
                 int yieldPerHarvest = yieldOneToTwo ? rng.NextInt(1, 3) : 1;
-                Vector3 position = PickScatterPosition(island, radius, rng, landRequired, seaLevel);
+                Vector3 position = PickScatterPosition(island, radius, rng, landRequired, seaLevel, entry.yieldItem.itemName);
                 ResourceNode node = SpawnSingleNode(entry, position, parent, rng, island.islandId, spawnOrder, perTypeCounts);
                 node.yieldPerHarvest = yieldPerHarvest;
                 spawned.Add(node);
@@ -478,18 +518,24 @@ namespace MakeGame.Systems
         ///     더 시도한다(마스크 섬이라도 중심부는 육지일 확률이 가장 높다). 이 단계는 rng를 소비하지 않는다.
         ///  3) 최종 실패 시 마지막(가장 안쪽) 후보를 그대로 반환한다 - 노드를 없애면 생성 개수가 줄어
         ///     stableKey(v2)의 perTypeIndex 순번이 세이브와 어긋나므로, 위치가 어색하더라도 개수는 지킨다.
-        /// 수중 허용 자원(landRequired=false)은 예전과 정확히 같은 draw 수(NextInsideUnitCircle 1회 = 2 draw)로
-        /// 한 번에 확정된다.
+        /// 걸어서 닿지 못하는 절벽 위나 가파른 비탈에 떨어졌을 때도 똑같이 다시 뽑는다. 수중 허용
+        /// 자원(landRequired=false)은 물속이면 그대로 두고, 뭍이면 같은 조건을 따진다.
         /// 지형 레이캐스트가 아예 실패한 경우(hitTerrain=false - 지형 미생성 등)는 물/뭍을 판정할 수 없으므로
         /// 기존 동작(입력 위치 유지)을 그대로 따르고 재추첨하지 않는다 - SnapToGround가 실패 시 입력을
         /// 그대로 돌려주는 것을 "y가 안 변했다"로 오판하지 않도록 센티넬 판정(SnapToGroundWithHit)을 쓴다.
         /// </summary>
         private Vector3 PickScatterPosition(IslandInstance island, float radius, System.Random rng,
-            bool landRequired, float seaLevel)
+            bool landRequired, float seaLevel, string itemName)
         {
+            // 키 큰 대나무와 바나나 나무가 비행기가 미끄러지는 길에 서 있으면 동체가 뚫고 지나간다. 시작 섬에서만 해당한다.
+            bool tall = island.isStartingIsland && (itemName == BambooItemName || itemName == BananaItemName);
             Vector2 offset = rng.NextInsideUnitCircle() * radius;
+            if (IsDriftItem(itemName)
+                && SpawnLandPlacement.TryPlaceOnUpperBeach(island, offset, radius, seaLevel, driftSpots, nodeSpots, out Vector3 drifted))
+                return drifted;
+
             Vector3 snapped = SnapOffsetToGround(island, offset, out bool hitTerrain);
-            if (!landRequired || SpawnLandPlacement.IsAboveWater(snapped, hitTerrain, seaLevel))
+            if (SpawnLandPlacement.IsGoodSpot(snapped, hitTerrain, seaLevel, landRequired) && SpawnLandPlacement.IsClearForNode(island, snapped, tall, nodeSpots))
                 return snapped;
 
             // (1) 같은 반경 재추첨 - 시도마다 NextInsideUnitCircle 1회(2 draw)만 추가 소비한다.
@@ -497,7 +543,7 @@ namespace MakeGame.Systems
             {
                 offset = rng.NextInsideUnitCircle() * radius;
                 snapped = SnapOffsetToGround(island, offset, out hitTerrain);
-                if (SpawnLandPlacement.IsAboveWater(snapped, hitTerrain, seaLevel))
+                if (SpawnLandPlacement.IsGoodSpot(snapped, hitTerrain, seaLevel, landRequired) && SpawnLandPlacement.IsClearForNode(island, snapped, tall, nodeSpots))
                     return snapped;
             }
 
@@ -506,13 +552,25 @@ namespace MakeGame.Systems
             {
                 offset *= 0.5f;
                 snapped = SnapOffsetToGround(island, offset, out hitTerrain);
-                if (SpawnLandPlacement.IsAboveWater(snapped, hitTerrain, seaLevel))
+                if (SpawnLandPlacement.IsGoodSpot(snapped, hitTerrain, seaLevel, landRequired) && SpawnLandPlacement.IsClearForNode(island, snapped, tall, nodeSpots))
                     return snapped;
             }
 
             // (3) 최종 실패 - 가장 안쪽 후보에 그대로 둔다(개수 불변이 위치보다 우선).
             return snapped;
         }
+
+        /// <summary>파도에 밀려온 물건인가. 산포 원이 아니라 실제 해변에 놓는다(gameplay/TERRAIN.md 0절).</summary>
+        private static bool IsDriftItem(string itemName)
+        {
+            return itemName == "금속조각" || itemName == "부력통" || itemName == "연료" || itemName == "천조각";
+        }
+
+        /// <summary>이 섬에 이미 놓은 떠밀려 온 물건의 자리(섬 중심 기준). 서로 겹치지 않게 한다.</summary>
+        private readonly List<Vector2> driftSpots = new List<Vector2>();
+
+        /// <summary>이 섬에 이미 놓은 모든 자원의 자리(월드 좌표). 작은 자원이 다른 자원 속에 들어가지 않게 한다.</summary>
+        private readonly List<Vector3> nodeSpots = new List<Vector3>();
 
         /// <summary>섬 중심 + XZ 오프셋을 지형 위로 스냅한다(센티넬 실패 판정 포함).</summary>
         private static Vector3 SnapOffsetToGround(IslandInstance island, Vector2 offset, out bool hitTerrain)
@@ -543,6 +601,7 @@ namespace MakeGame.Systems
         {
             float radius = Mathf.Clamp(landingCircleRadius, 3f, LandingCircleMaxRadius);
             float baseAngle = GetLandingCircleBaseAngle();
+            bool onShore = StartSpot.TryGet(out Vector3 start);
 
             for (int i = 0; i < LandingCircleItemNames.Length; i++)
             {
@@ -553,8 +612,20 @@ namespace MakeGame.Systems
                 // 지터는 ±12도로 그대로 둔다 - 격자처럼 보이지 않을 만큼은 흔들되, 정면에 둔 노드가
                 // 시야(60도 FOV) 밖으로 나갈 만큼은 흔들지 않는 폭이다.
                 float offset = i < LandingCircleAngleOffsets.Length ? LandingCircleAngleOffsets[i] : 0f;
-                float angle = (baseAngle + offset + rng.NextFloat(-12f, 12f)) * Mathf.Deg2Rad;
-                float distance = radius * rng.NextFloat(0.62f, 1f); // 너무 발밑에 붙지 않게 최소 62%는 띄운다.
+                float jitter = rng.NextFloat(-12f, 12f);
+                float spread = rng.NextFloat(0.62f, 1f); // 너무 발밑에 붙지 않게 최소 62%는 띄운다.
+                if (onShore)
+                {
+                    // 새 게임은 잔해 옆 해변에서 깨어난다. 왼쪽 90도는 바다라, 셋 다 첫 화면 안(코코넛 정면, 나뭇가지
+                    // 왼쪽 앞, 돌조각 오른쪽 앞)에 둔다. 난수를 쓰는 횟수와 순서는 아래 원래 경로와 같다.
+                    Vector3 onSand = StartSpot.AheadOnLand(start, ShoreSideScale * -offset + jitter / 3f,
+                        Mathf.Lerp(5.6f, 8f, Mathf.InverseLerp(0.62f, 1f, spread)));
+                    spawned.Add(SpawnSingleNode(entry, onSand, parent, rng, island.islandId, spawnOrder, perTypeCounts));
+                    spawnOrder++;
+                    continue;
+                }
+                float angle = (baseAngle + offset + jitter) * Mathf.Deg2Rad;
+                float distance = radius * spread;
                 Vector3 position = island.mapPosition + new Vector3(Mathf.Cos(angle) * distance, 0f, Mathf.Sin(angle) * distance);
                 // [육상 필수 재배치] 착륙 원은 물빠짐 재추첨을 태우지 않는다(확인 결과 불필요):
                 // 배치 반경이 섬 중심에서 최대 12m인데, 시작 섬은 소형(지형 반지름 50)이고 중심이
@@ -665,6 +736,7 @@ namespace MakeGame.Systems
             go.transform.rotation = rotation;
             go.transform.position = position + Vector3.up * GetHalfHeight(primitive, scale, rotation); // 프리미티브 종류별 반높이만큼 띄워 지형 위에 놓이게 한다
             go.name = $"Resource_{itemName}";
+            nodeSpots.Add(position);
 
             // 아이템 종류(무기/음식/음료/설치형/이동수단/일반 재료)에 맞는 색을 입혀 카테고리 단위로 구분한다.
             Color color = GetWorldSurfaceColor(itemName, UIBuilder.GetItemCategoryColor(yieldItem));
@@ -692,9 +764,12 @@ namespace MakeGame.Systems
 
             AddResourceDetailParts(go, itemName, scale, color, textureName, rng);
 
-            var node = go.AddComponent<ResourceNode>();
+            // 열매 식물은 숨길 열매를 알려 주려고 위에서 노드를 먼저 붙였다.
+            if (!go.TryGetComponent(out ResourceNode node))
+                node = go.AddComponent<ResourceNode>();
             node.yieldItem = yieldItem;
             node.remainingHarvestCount = node.maxHarvestCount;
+            node.respawnSeconds = GetRespawnSeconds(itemName, node.respawnSeconds);
             node.requiresTool = entry.requiresTool;
             node.requiredTool = entry.requiredTool;
             node.bonusTool = entry.bonusTool;
@@ -774,6 +849,64 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
+        /// 물가 생물의 자리를 이 섬의 실제 해안선에서 찾는다(ShorePlacement). 난수를 쓰지 않는다.
+        /// offset은 예전 산포식으로 뽑은 값이다. 방향은 그대로 쓰고, 산포 반경의 80~100%였던 거리는
+        /// 물가에서 흩는 정도(0~1)로 바꿔 쓴다. 해안선을 못 찾으면 false이고 예전 자리를 쓰면 된다.
+        /// </summary>
+        internal static bool TryPlaceAtShore(IslandInstance island, Vector2 offset, float scatterRadius,
+            float seaLevel, bool inWater, out Vector3 position)
+        {
+            Vector3 center = island.mapPosition;
+            float maxRadius = IslandSizeMetrics.GetTerrainRadius(island.size);
+            float spread = scatterRadius > 0f ? (offset.magnitude / scatterRadius - 0.8f) / 0.2f : 0f;
+            Vector2 direction = offset.sqrMagnitude > 0.000001f ? offset : Vector2.right;
+            ShorePlacement.GroundSampler ground = CreateGroundSampler(center);
+
+            bool found = inWater
+                ? ShorePlacement.TryFindWater(ground, direction, maxRadius, seaLevel, spread, out position)
+                : ShorePlacement.TryFindBeach(ground, direction, maxRadius, seaLevel, spread, out position);
+            position = new Vector3(center.x + position.x, position.y, center.z + position.z);
+            return found;
+        }
+
+        /// <summary>
+        /// 떠밀려 온 자원의 자리를 이 섬의 해변 위쪽(물가에서 5~12m, 해수면 위 0.8~2.0m)에서 찾는다.
+        /// 난수를 쓰지 않는다. offset은 산포식으로 뽑은 값이고, 방향은 그대로, 거리는 뭍 쪽으로 들어가는
+        /// 정도로 바꿔 쓴다. taken은 이 섬에 이미 놓은 자리이고 찾으면 여기에 더한다.
+        /// </summary>
+        internal static bool TryPlaceOnUpperBeach(IslandInstance island, Vector2 offset, float scatterRadius,
+            float seaLevel, List<Vector2> taken, List<Vector3> nodes, out Vector3 position)
+        {
+            Vector3 center = island.mapPosition;
+            // 원판에 고르게 뽑은 점은 거리의 제곱이 고르게 퍼진다.
+            float spread = scatterRadius > 0f ? offset.sqrMagnitude / (scatterRadius * scatterRadius) : 0f;
+            Vector2 direction = offset.sqrMagnitude > 0.000001f ? offset : Vector2.right;
+
+            bool found = ShorePlacement.TryFindUpperBeach(CreateGroundSampler(center), direction,
+                IslandSizeMetrics.GetTerrainRadius(island.size), seaLevel, spread, taken,
+                (x, z, y) =>
+                {
+                    var spot = new Vector3(center.x + x, y, center.z + z);
+                    return IslandTerrainForms.IsWalkable(spot) && IsClearForNode(island, spot, false, nodes);
+                }, out position);
+            if (found)
+                taken.Add(new Vector2(position.x, position.z));
+            position = new Vector3(center.x + position.x, position.y, center.z + position.z);
+            return found;
+        }
+
+        /// <summary>섬 중심에서 떨어진 거리로 지면 높이를 재는 함수를 만든다.</summary>
+        private static ShorePlacement.GroundSampler CreateGroundSampler(Vector3 center)
+        {
+            return (float x, float z, out float y) =>
+            {
+                Vector3 snapped = SnapToGroundWithHit(center + new Vector3(x, 0f, z), out bool hit);
+                y = snapped.y;
+                return hit;
+            };
+        }
+
+        /// <summary>
         /// 스냅 결과가 "물 밖"인가. 지형을 못 맞힌 경우(hitTerrain=false)는 판정 자체가 불가능하므로
         /// true를 돌려 기존 동작(그 자리 유지)을 따르게 한다 - 지형이 아직 없는 상황에서 재추첨을
         /// 반복해 봐야 전부 실패라 rng만 낭비하고, 배치 높이는 어차피 SnapToGround 실패 경로와 같다.
@@ -783,6 +916,74 @@ namespace MakeGame.Systems
             if (!hitTerrain)
                 return true;
             return snapped.y >= seaLevel + LandMinHeightAboveSea;
+        }
+
+        // 동체와 끌린 고랑(반폭 6.5m)을 덮는 폭, 자원을 겨눌 틈으로 바위에서 띄우는 거리, 위에서 내려 보는 높이(m).
+        private const float WreckHalfWidth = 7f;
+        private const float RockGap = 0.7f;
+        private const float NodeGap = 1.2f; // 자원끼리 띄우는 거리. 덤불이나 줄기가 옆의 작은 자원을 가리지 않는다
+        private const float RockProbeHeight = 30f;
+
+        private static readonly RaycastHit[] rockHits = new RaycastHit[32];
+        private static readonly Collider[] rockOverlaps = new Collider[32];
+
+        /// <summary>
+        /// 자원이 다른 물건 속에 묻히지 않는 자리인가. 시작 섬에서는 여객기 동체와 고랑을, 모든 섬에서는 이미 놓인
+        /// 풍경 바위의 속과 바로 옆을 피한다. 자원은 땅에만 맞춰 놓이므로 따로 보지 않으면 바위 속에 들어간다.
+        /// nodes는 이 섬에 이미 놓은 자원의 자리이고, tall은 키가 커서 비행기가 지나는 길 전체를 피해야 하는 자원이다. 난수를 쓰지 않는다.
+        /// 나무는 보지 않는다. 자원과 겹친 나무는 ForestCanopy.ClearBlocked가 나중에 치운다.
+        /// </summary>
+        internal static bool IsClearForNode(IslandInstance island, Vector3 spot, bool tall, List<Vector3> nodes)
+        {
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                float dx = nodes[i].x - spot.x, dz = nodes[i].z - spot.z;
+                if (dx * dx + dz * dz < NodeGap * NodeGap)
+                    return false;
+            }
+
+            if (island.isStartingIsland
+                && StartSpot.IsCrashPath(spot.x, spot.z, tall ? StartSpot.PathHalfWidth : WreckHalfWidth))
+                return false;
+
+            // 겹침 검사는 속이 빈(볼록하지 않은) 암층의 안쪽을 모르므로, 위에서 내린 레이로 덮였는지도 본다.
+            int count = Physics.OverlapSphereNonAlloc(spot + Vector3.up * 0.5f, RockGap, rockOverlaps, ~0,
+                QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                if (IsSceneryRock(rockOverlaps[i]))
+                    return false;
+            }
+            count = Physics.RaycastNonAlloc(spot + Vector3.up * RockProbeHeight, Vector3.down, rockHits,
+                RockProbeHeight, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                if (IsSceneryRock(rockHits[i].collider))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>섬을 꾸밀 때 놓은 충돌하는 바위인가(IslandMeshGenerator.Vegetation과 CragField가 붙이는 이름).</summary>
+        private static bool IsSceneryRock(Collider other)
+        {
+            string name = other.name;
+            return name.StartsWith("Deco_", System.StringComparison.Ordinal)
+                || name.StartsWith("CliffB_", System.StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// 자원이나 동물을 놓아도 되는 자리인가. 물속은 뭍이 필요 없는 것만, 뭍은 걸어서 닿는 완만한 곳만 된다.
+        /// 섬 안인데 지형을 못 맞혔으면 동굴 천장 구멍이나 입구 위라 쓰지 않는다. 섬이 아닌 곳이면 판단하지 않고 받아들인다.
+        /// 물속도 가파른 비탈과 큰 바위 밑은 자원이 벽에 묻히므로 쓰지 않는다.
+        /// </summary>
+        internal static bool IsGoodSpot(Vector3 snapped, bool hitTerrain, float seaLevel, bool landRequired)
+        {
+            if (!hitTerrain)
+                return IslandTerrainForms.At(snapped) == null;
+            if (!IsAboveWater(snapped, true, seaLevel))
+                return !landRequired && IslandTerrainForms.IsGentle(snapped);
+            return IslandTerrainForms.IsWalkable(snapped);
         }
     }
 }

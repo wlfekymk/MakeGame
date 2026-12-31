@@ -85,13 +85,13 @@ namespace MakeGame.Systems
 
         [Header("섬 규모별 산포 반경")]
         // 버그 수정 (#1006): 예전에는 scatterRadius가 섬 규모와 무관한 값 하나(90f)뿐이었다.
-        // WorldMapManager.GetSizeScale의 지형 반지름(50/90/140/200)과 어긋나 있어서, 소형 섬에서는
+        // WorldMapManager.GetSizeScale의 지형 반지름(80/110/150/200)과 어긋나 있어서, 소형 섬에서는
         // 사냥감이 바다 쪽에 배치될 수 있었고 특대 섬에서는 중심 근처로만 몰렸다. IslandResourceSpawner/
         // HazardSpawner와 동일하게 각 섬 지형 반지름의 80%에 맞춰 규모별 반경을 따로 뒀다.
         // [B5 디렉터 수정] 위 주석은 "규모별로 따로 뒀다"고 적혀 있었지만 실제로는 네 값이 전부 같았다.
         // 즉 주석이 고쳤다고 주장하는 버그가 그대로 살아 있었다(qa-reviewer 지적). 소형 섬(지형 반지름 50)에
         // 반경 90로 흩뿌리면 배치물이 바다로 나가고, 특대 섬(200)은 중심 근처에만 몰린다.
-        // IslandSizeMetrics.GetTerrainRadius(50/90/140/200)의 80%로 실제로 분리했다.
+        // IslandSizeMetrics.GetTerrainRadius(80/110/150/200)의 50~80%로 실제로 분리했다.
         // 씬의 낡은 `scatterRadius` 단일 키는 코드에 대응 필드가 없는 죽은 키라 함께 제거했다.
         public float smallScatterRadius = 40f;
         public float mediumScatterRadius = 72f;
@@ -111,6 +111,7 @@ namespace MakeGame.Systems
             if (island == null)
                 return spawned;
 
+            preyArchetype = island.GetArchetype(worldSeed);
             System.Random rng = SeededRandomExtensions.CreateForIsland(worldSeed, island.islandId);
             int spawnOrder = 0;
 
@@ -149,15 +150,73 @@ namespace MakeGame.Systems
                 }
             }
 
+            SpawnHerdMates(island, parent, worldSeed, multiplier, spawnOrder, perTypeCounts, spawned);
             return spawned;
         }
+
+        /// <summary>전용 난수 대역. 위의 배치와 섞이지 않아 기존 개체의 자리와 저장 키가 그대로다.</summary>
+        private const int HerdSalt = 7500000;
+
+        /// <summary>
+        /// 육상 사냥감이 혼자 있지 않게 마리마다 같은 종류의 짝을 하나씩 가까이 둔다. 마릿수가 두 배가 되는 만큼
+        /// SpawnSingleCreature가 재등장 시간을 두 배로 늘리므로, 오래 사냥할 때 얻는 고기의 양은 그대로다.
+        /// 저장 키의 순번은 기존 개체 뒤에 이어 붙인다.
+        /// </summary>
+        private void SpawnHerdMates(IslandInstance island, Transform parent, int worldSeed, float multiplier, int spawnOrder,
+            Dictionary<string, int> perTypeCounts, List<HuntableCreature> spawned)
+        {
+            System.Random rng = SeededRandomExtensions.CreateForSalt(worldSeed, HerdSalt + island.islandId);
+            float seaLevel = SpawnLandPlacement.ResolveSeaLevel();
+            int leaderIndex = 0;
+            foreach (var entry in creatureEntries)
+            {
+                if (entry.yieldItem == null)
+                    continue;
+                int count = Mathf.RoundToInt(entry.baseCount * multiplier);
+                int first = leaderIndex;
+                leaderIndex += count;
+                if (!IsLandCreature(entry))
+                    continue;
+
+                string typeName = GetStableTypeName(entry);
+                for (int i = 0; i < count; i++)
+                {
+                    Vector3 leader = spawned[first + i].transform.position;
+                    Vector3 spot = leader;
+                    for (int attempt = 0; attempt < 10; attempt++)
+                    {
+                        float angle = rng.NextFloat(0f, Mathf.PI * 2f);
+                        float distance = rng.NextFloat(3f, 7f);
+                        var flat = new Vector3(leader.x + Mathf.Cos(angle) * distance, 0f, leader.z + Mathf.Sin(angle) * distance);
+                        Vector3 snapped = SpawnLandPlacement.SnapToGroundWithHit(flat, out bool hit);
+                        if (!hit || !SpawnLandPlacement.IsGoodSpot(snapped, true, seaLevel, true))
+                            continue;
+                        spot = snapped;
+                        break;
+                    }
+                    if (spot == leader)
+                        spot = SpawnLandPlacement.SnapToGroundWithHit(new Vector3(leader.x, 0f, leader.z), out _);
+
+                    int perTypeIndex = perTypeCounts[typeName];
+                    perTypeCounts[typeName] = perTypeIndex + 1;
+                    spawned.Add(SpawnSingleCreature(entry, spot, parent, rng, island.islandId, spawnOrder, typeName, perTypeIndex, i));
+                    spawnOrder++;
+                }
+            }
+        }
+
+        /// <summary>육상 사냥감의 재등장 시간에 곱하는 값. 마릿수를 두 배로 늘린 만큼 늦춘다.</summary>
+        private const float HerdRespawnFactor = 2f;
+
+        /// <summary>지금 배치 중인 섬의 유형. 육상 사냥감을 어떤 짐승으로 만들지 정할 때만 쓴다.</summary>
+        private IslandArchetype preyArchetype;
 
         /// <summary>
         /// 사냥감/물고기/게 개체 하나를 실제로 생성한다. 시각화용 캡슐(육상 동물) 또는 구체(물고기·게)
         /// 프리미티브에 HuntableCreature 컴포넌트를 붙인다.
         /// </summary>
         private HuntableCreature SpawnSingleCreature(CreatureEntry entry, Vector3 position, Transform parent, System.Random rng, int islandIndex, int spawnOrder,
-            string stableTypeName, int perTypeIndex)
+            string stableTypeName, int perTypeIndex, int herdIndex = -1)
         {
             // [B30] 종류는 셋이다: 게(isCrab) / 물고기(게가 아니면서 preferShoreline) / 육상 사냥감(그 외).
             // 게도 물고기와 같은 Sphere 프리미티브를 쓴다 - 몸통 메시는 BuildCrabBody가 갈아 끼우고
@@ -226,16 +285,26 @@ namespace MakeGame.Systems
             // [B30] 게는 같은 자리에서 같은 방식으로 BuildCrabBody를 부른다(프리미티브를 만들고
             // localScale/position/rotation을 정한 **직후** 1회). 두 함수 모두 콜라이더를 건드리지 않으므로
             // 사냥 조준 판정 범위는 프리미티브 그대로다.
+            //
+            // 육상 사냥감은 섬 유형에 맞는 실제 짐승(사슴·멧돼지·들염소)이 된다. 종류는 섬 번호와 순번으로만
+            // 정하므로 난수 소비·마릿수·세이브 키·수확량·성공률은 그대로다. 모델이 없으면 예전 외형으로 돌아간다.
+            // 짝은 앞서 만든 개체와 같은 종류로 한다(herdIndex = 그 개체의 순번).
+            int modelIndex = herdIndex >= 0 ? herdIndex : perTypeIndex;
+            string preyName = null;
             if (isCrab)
                 CreatureVisualBuilder.BuildCrabBody(go, bodyColor, false);
+            else if (!isFish && WildlifeAgent.TryDressPrey(go, WildlifeIsland.PreyFor(preyArchetype, islandIndex, modelIndex),
+                position, sizeJitter, islandIndex * 1009 + spawnOrder))
+                preyName = WildlifeAgent.DisplayName(WildlifeIsland.PreyFor(preyArchetype, islandIndex, modelIndex));
             else
                 CreatureVisualBuilder.BuildHuntableBody(go, bodyColor, isFish);
 
             var creature = go.AddComponent<HuntableCreature>();
             creature.yieldItem = entry.yieldItem;
+            creature.displayName = preyName;
             creature.requiredTool = entry.requiredTool;
             creature.successChance = entry.successChance;
-            creature.respawnSeconds = entry.respawnSeconds;
+            creature.respawnSeconds = entry.respawnSeconds * (IsLandCreature(entry) ? HerdRespawnFactor : 1f);
             // [B9] 야간 사냥 보너스 전달. 난수를 소비하지 않는 순수 대입이라 rng 시퀀스와 spawnOrder에
             // 아무 영향이 없다(세이브 재현성 유지).
             creature.nightSuccessBonus = entry.nightSuccessBonus;
@@ -281,11 +350,11 @@ namespace MakeGame.Systems
             return !entry.isCrab && !entry.preferShoreline;
         }
 
-        /// <summary>육상 생물이 물에 빠졌을 때 같은 반경으로 다시 뽑는 최대 횟수(PickBearWanderTarget의 6회 상한 선례).</summary>
-        private const int LandRedrawAttempts = 6;
+        /// <summary>육상 생물이 물에 빠졌을 때 같은 반경으로 다시 뽑는 최대 횟수.</summary>
+        private const int LandRedrawAttempts = 30;
 
         /// <summary>재추첨까지 실패했을 때, 마지막 오프셋을 섬 중심 방향으로 절반씩 줄여 추가로 시도하는 횟수(rng 미소비).</summary>
-        private const int LandShrinkAttempts = 2;
+        private const int LandShrinkAttempts = 5;
 
         /// <summary>
         /// 개체 하나의 배치 위치를 뽑는다. IslandResourceSpawner.PickScatterPosition과 같은 규칙이되,
@@ -296,7 +365,8 @@ namespace MakeGame.Systems
         ///  · 그래도 실패하면 마지막 오프셋을 섬 중심 방향으로 절반씩 줄이며 LandShrinkAttempts회 더
         ///    시도(rng 미소비), 최종 실패 시 마지막 후보에 그대로 둔다(개체 수 불변이 위치보다 우선 -
         ///    stableKey 순번 보호).
-        ///  · 게·물고기(뭍 생물이 아님)와 지형 미히트(판정 불가) 경우는 첫 표집을 그대로 쓴다(기존 동작).
+        ///  · 게·물고기는 뽑은 방향의 실제 해안선에 놓는다(ShorePlacement). 해안선을 못 찾거나 지형을
+        ///    못 맞힌 경우만 첫 표집을 그대로 쓴다.
         /// </summary>
         private Vector3 PickCreaturePosition(IslandInstance island, CreatureEntry entry, float radius,
             System.Random rng, float seaLevel)
@@ -304,9 +374,15 @@ namespace MakeGame.Systems
             bool landRequired = IsLandCreature(entry);
 
             Vector2 offset = SampleCreatureOffset(entry, radius, rng);
+
+            // 물고기는 해변 앞 물속, 게는 해변에 놓는다. 난수는 위에서 뽑은 만큼만 쓴다.
+            if (!landRequired && SpawnLandPlacement.TryPlaceAtShore(
+                    island, offset, radius, seaLevel, !entry.isCrab, out Vector3 shorePosition))
+                return shorePosition;
+
             Vector3 snapped = SpawnLandPlacement.SnapToGroundWithHit(
                 island.mapPosition + new Vector3(offset.x, 0f, offset.y), out bool hitTerrain);
-            if (!landRequired || SpawnLandPlacement.IsAboveWater(snapped, hitTerrain, seaLevel))
+            if (!landRequired || SpawnLandPlacement.IsGoodSpot(snapped, hitTerrain, seaLevel, landRequired))
                 return snapped;
 
             for (int attempt = 0; attempt < LandRedrawAttempts; attempt++)
@@ -314,7 +390,7 @@ namespace MakeGame.Systems
                 offset = SampleCreatureOffset(entry, radius, rng);
                 snapped = SpawnLandPlacement.SnapToGroundWithHit(
                     island.mapPosition + new Vector3(offset.x, 0f, offset.y), out hitTerrain);
-                if (SpawnLandPlacement.IsAboveWater(snapped, hitTerrain, seaLevel))
+                if (SpawnLandPlacement.IsGoodSpot(snapped, hitTerrain, seaLevel, landRequired))
                     return snapped;
             }
 
@@ -323,7 +399,7 @@ namespace MakeGame.Systems
                 offset *= 0.5f;
                 snapped = SpawnLandPlacement.SnapToGroundWithHit(
                     island.mapPosition + new Vector3(offset.x, 0f, offset.y), out hitTerrain);
-                if (SpawnLandPlacement.IsAboveWater(snapped, hitTerrain, seaLevel))
+                if (SpawnLandPlacement.IsGoodSpot(snapped, hitTerrain, seaLevel, landRequired))
                     return snapped;
             }
 

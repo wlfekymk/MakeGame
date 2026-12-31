@@ -191,6 +191,9 @@ namespace MakeGame.Systems
         /// <summary>지금의 진행 단계(읽기 전용).</summary>
         public FishingPhase Phase => phase;
 
+        /// <summary>찌의 위치(읽기 전용). 낚싯대에서 찌까지 줄을 그리는 HeldToolView가 쓴다. 없으면 null.</summary>
+        public Transform BobberTransform => bobber != null ? bobber.transform : null;
+
         /// <summary>
         /// 실제로 낚시에 쓰이는 키. 주인은 PlayerController(직렬화 필드 fishingKey)이고 여기서는 읽기만
         /// 한다 - 화면 문구가 키를 하드코딩하지 않게 하는 통로다(InteractionPromptUI.GetCraftToggleKey와
@@ -696,7 +699,8 @@ namespace MakeGame.Systems
         /// **줄이 나가 있는 동안에는 false를 돌려준다** - 진행 상태는 이 시스템 자신의 패널이 이미
         /// 보여주고 있어, 조준 프롬프트까지 같은 말을 하면 화면에 같은 안내가 두 벌이 된다.
         /// 낚싯대가 없거나 수면을 겨누지 않은 경우에도 false다(뭍에서 하늘을 볼 때마다 회색 프롬프트가
-        /// 뜨는 것을 막는다). 겨누기는 했는데 그 자리가 물이 아닐 때만 blocked = true로 사유를 보여준다.
+        /// 뜨는 것을 막는다). 땅을 겨눈 경우도 같다: 낚싯대를 가진 내내 화면 가운데를 가리므로 띄우지 않고,
+        /// 사유는 낚시 키를 실제로 눌렀을 때만 알려준다.
         /// </summary>
         /// <param name="keyLabel">"[Z]"처럼 이미 대괄호까지 붙인 키 표기. 프롬프트 쪽 표기 규칙을 그대로 따른다.</param>
         public bool TryDescribeCastPrompt(string keyLabel, out string headline, out string detail, out bool blocked)
@@ -708,17 +712,8 @@ namespace MakeGame.Systems
             if (IsLineOut || FindRod() == null)
                 return false;
 
-            if (!TryGetAimedWaterPoint(out Vector3 unusedPoint, out CastFailure failure))
-            {
-                // 방향 자체가 물이 아닌 경우(하늘/발밑/잠수)는 안내할 것이 없다.
-                if (failure != CastFailure.NotWaterThere)
-                    return false;
-
-                headline = $"{keyLabel} 낚시";
-                detail = GetFailureText(failure);
-                blocked = true;
-                return true;
-            }
+            if (!TryGetAimedWaterPoint(out Vector3 unusedPoint, out CastFailure unusedFailure))
+                return false;
 
             int baitCount = baitData != null && inventory != null ? inventory.GetItemCount(baitData) : 0;
             bool willUseBait = baitCount > 0;
@@ -796,7 +791,8 @@ namespace MakeGame.Systems
                 anchorMin: new Vector2(0.5f, 0.5f), anchorMax: new Vector2(0.5f, 0.5f),
                 offsetMin: new Vector2(-260f, 76f), offsetMax: new Vector2(260f, 148f),
                 color: new Color(0f, 0f, 0f, 0.55f),
-                addTopBorder: true);
+                addTopBorder: false);
+            MakeGame.UI.UIBuilder.ApplyDriftwoodPanel(panel.GetComponent<Image>(), slim: true);
 
             panelRoot = panel.gameObject;
 

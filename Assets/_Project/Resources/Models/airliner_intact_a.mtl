@@ -1,0 +1,15 @@
+newmtl intact_hull
+Kd 0.8 0.8 0.8
+
+newmtl intact_metal
+Kd 0.8 0.8 0.8
+
+newmtl intact_dark
+Kd 0.8 0.8 0.8
+
+newmtl intact_stripe
+Kd 0.8 0.8 0.8
+
+newmtl intact_window
+Kd 0.8 0.8 0.8
+

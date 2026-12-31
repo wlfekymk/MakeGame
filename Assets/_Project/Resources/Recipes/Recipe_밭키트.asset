@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Recipe_밭키트
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
   recipeName: "밭 키트"
-  description: "나뭇가지로 테를 짜고 야자잎을 깔아 흙을 채운 밭 설치 키트를 만든다. 설치한 뒤 씨앗을 들고 상호작용하면 작물을 심을 수 있다."
+  description: "나뭇가지로 테를 짜고 야자잎을 깔아 흙을 채운 밭 설치 키트를 만든다. 고구마, 옥수수, 토마토, 딸기 같은 먹을거리를 길러 거둘 수 있다."
   requiredMaterials:
   - item: {fileID: 11400000, guid: 519258073502428085c5b0ec1011eb9d, type: 2}
     quantity: 6

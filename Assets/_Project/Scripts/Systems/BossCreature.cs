@@ -52,7 +52,7 @@ namespace MakeGame.Systems
     /// 멀면 모델 컨테이너를 통째로 SetActive(false)하고 AI도 건너뛴다(MarineLifeSpawner 200~300m 관례).
     /// 월드 전체에 보스는 3마리뿐이다.
     /// </summary>
-    public class BossCreature : MonoBehaviour
+    public partial class BossCreature : MonoBehaviour
     {
         /// <summary>보스 종류 수(BossKind의 값 개수). 세이브 배열 길이와 같다.</summary>
         public const int KindCount = 3;
@@ -81,9 +81,9 @@ namespace MakeGame.Systems
         /// </summary>
         private static readonly Vector3[] BodyPivots =
         {
-            new Vector3(0.0004f, 1.4123f, 0.5630f),
-            new Vector3(0f, 0.5361f, 0f),
-            new Vector3(0.0806f, 2.3193f, -1.3759f),
+            new Vector3(0f, 1.6185f, 0.5032f),
+            new Vector3(0f, 0.6857f, 0.0111f),
+            new Vector3(0f, 2.4152f, -1.8538f),
         };
 
         /// <summary>
@@ -121,8 +121,8 @@ namespace MakeGame.Systems
         /// <summary>추격 속도(m/s). 플레이어 수영 3.0(오리발 4.2)보다 빠르다 - 헤엄쳐서는 못 따돌린다.</summary>
         private static readonly float[] ChaseSpeeds = { 5.2f, 4.6f, 3.8f };
 
-        /// <summary>3페이즈 돌진 속도(m/s). 짧게만 유지된다(<see cref="ChargeSeconds"/>).</summary>
-        private static readonly float[] ChargeSpeeds = { 8f, 7f, 6.5f };
+        /// <summary>2페이즈부터 쓰는 돌진 속도(m/s). 짧게만 유지된다(<see cref="ChargeSeconds"/>).</summary>
+        private static readonly float[] ChargeSpeeds = { 14f, 12f, 11f };
 
         /// <summary>플레이어를 처음 알아채는 거리(m).</summary>
         private static readonly float[] DetectRadii = { 45f, 30f, 40f };
@@ -159,16 +159,25 @@ namespace MakeGame.Systems
 
         /// <summary>돌진을 시작할 수 있는 최소/최대 거리(m). 너무 붙었거나 너무 멀면 시작하지 않는다.</summary>
         private const float ChargeMinRange = 8f;
-        private const float ChargeMaxRange = 32f;
+        private const float ChargeMaxRange = 20f;
 
         /// <summary>맞은 프레임에 거는 경직 시간(초). 이 동안 AI가 멈춘다(HazardSource의 곰 경직 0.4와 같은 규모).</summary>
         private const float StaggerSeconds = 0.35f;
 
+        /// <summary>
+        /// 경직이 시작된 때부터 다음 경직이 걸릴 수 있을 때까지의 시간(초). 이 대기가 없으면 연타로
+        /// 보스를 계속 세워 둘 수 있다(HazardSource.HitStaggerCooldownMultiplier와 같은 3배 규칙).
+        /// </summary>
+        private const float StaggerCooldownSeconds = StaggerSeconds * 3f;
+
         /// <summary>플레이어가 이보다 멀면 모델을 끄고 AI도 돌리지 않는다(m).</summary>
         private const float CullDistance = 300f;
 
-        /// <summary>플레이어의 발 높이가 해수면보다 이만큼(m) 위면 "물 밖"으로 본다 - 추격을 포기한다.</summary>
-        private const float OutOfWaterMargin = 0.2f;
+        /// <summary>
+        /// 플레이어의 발이 수면에서 이만큼(m)보다 얕으면 추격하지 않는다. 수면에 떠 있는 사람의 발은 1.2m쯤
+        /// 잠겨 있으므로(SwimMotion.FloatDepth), 예전처럼 잠수한 사람만 쫓으려면 그보다 깊어야 한다.
+        /// </summary>
+        private const float OutOfWaterMargin = 1.6f;
 
         /// <summary>몸통 위쪽이 수면 아래로 유지해야 할 여유(m). 보스는 수면 위로 뛰어오르지 않는다.</summary>
         private const float SurfaceClearance = 0.8f;
@@ -374,12 +383,16 @@ namespace MakeGame.Systems
             modelRoot.transform.localPosition = Vector3.zero;
             boss.modelRoot = modelRoot;
 
-            Material bodyMaterial = ResourceVisualLibrary.GetMaterial(BodyColors[kind], "noise");
-            Material finMaterial = ResourceVisualLibrary.GetMaterial(
-                ResourceVisualLibrary.Shade(BodyColors[kind], 1.35f), "noise");
+            // 피부 질감과 헤엄·턱·촉수 움직임은 BossVisual이 맡는다. 셰이더를 못 읽을 때만 단색 재질로 넘어간다.
+            if (!BossVisual.TryBuild(modelRoot, kind, bodyMeshes[kind], finMeshes[kind], BodyPivots[kind], out boss.visual))
+            {
+                Material bodyMaterial = ResourceVisualLibrary.GetMaterial(BodyColors[kind], "noise");
+                Material finMaterial = ResourceVisualLibrary.GetMaterial(
+                    ResourceVisualLibrary.Shade(BodyColors[kind], 1.35f), "noise");
 
-            CreatePart(modelRoot.transform, "Body_" + (BossKind)kind, bodyMeshes[kind], finMeshes[kind],
-                bodyMaterial, finMaterial, -BodyPivots[kind]);
+                CreatePart(modelRoot.transform, "Body_" + (BossKind)kind, bodyMeshes[kind], finMeshes[kind],
+                    bodyMaterial, finMaterial, -BodyPivots[kind]);
+            }
 
             // 전투 배선. 이 컴포넌트가 체력을 읽고, 플레이어의 두 공격 경로는 이것을 때린다.
             var hazard = go.AddComponent<HazardSource>();
@@ -394,6 +407,8 @@ namespace MakeGame.Systems
             hazard.respawnSeconds = 1e9f;           // 보스는 재등장하지 않는다
             hazard.islandIndex = -1;
             hazard.spawnOrder = -1;                 // 위험 요소 세이브에서 구조적으로 제외
+            hazard.ManagesOwnDeath = true;
+            hazard.ContactSuspended = true;          // 공격이 닿는 순간에만 다친다. 스치는 것만으로는 다치지 않는다
             boss.hazard = hazard;
             boss.lastHealth = MaxHealths[kind];
 
@@ -455,15 +470,15 @@ namespace MakeGame.Systems
 
         private float seaLevel;
         private GameObject modelRoot;
+        private BossVisual visual;   // 겉모습 전용(단색 폴백이면 null)
         private HazardSource hazard;
 
         private float lastHealth;
         private int phase = 1;
         private float staggerTimer;
+        private float staggerCooldownTimer;
         private float orbitAngle;
-        private float chargeTimer;
         private float chargeCooldownTimer;
-        private Vector3 chargeDirection;
         private bool chasing;
         private bool modelVisible = true;
         private bool defeatHandled;
@@ -514,9 +529,18 @@ namespace MakeGame.Systems
             UpdatePhase();
 
             // 맞은 프레임을 체력 감소로 알아낸다(HazardSource의 피격 진입점은 private이다).
+            // 경직은 대기 시간이 지났을 때만 새로 걸린다. lastHealth는 대기 중에도 매번 갱신한다 -
+            // 그러지 않으면 대기가 끝나는 순간 이미 지나간 타격의 경직이 뒤늦게 걸린다.
+            if (staggerCooldownTimer > 0f)
+                staggerCooldownTimer -= dt;
+
             if (hazard.currentHealth < lastHealth)
             {
-                staggerTimer = StaggerSeconds;
+                if (staggerCooldownTimer <= 0f && act != Act.Bite && act != Act.Charge)    // 덮치는 중에는 멈추지 않는다
+                {
+                    staggerTimer = StaggerSeconds;
+                    staggerCooldownTimer = StaggerCooldownSeconds;
+                }
                 lastHealth = hazard.currentHealth;
             }
 
@@ -527,6 +551,8 @@ namespace MakeGame.Systems
             }
 
             UpdateAI(dt, viewer, Mathf.Sqrt(distanceSq));
+            if (visual != null)
+                visual.SetThreat(chasing, Mathf.Sqrt(distanceSq));
         }
 
         /// <summary>
@@ -541,7 +567,11 @@ namespace MakeGame.Systems
                 return;
 
             phase = next;
-            hazard.contactDamageCooldown = BaseAttackCooldowns[kind] * PhaseCooldownScale[phase - 1];
+            if (chasing && phase > 1)
+            {
+                CombatSounds.PlayAt(CombatSound.BossRoar, transform.position);
+                MakeGame.UI.CombatHudUI.ShowNotice(DisplayNames[kind] + "이(가) 사나워졌다");
+            }
             Debug.Log("[BossCreature] " + DisplayNames[kind] + " " + phase + "페이즈 진입 (체력 "
                 + Mathf.RoundToInt(hazard.currentHealth) + "/" + Mathf.RoundToInt(hazard.maxHealth) + ")");
         }
@@ -555,7 +585,7 @@ namespace MakeGame.Systems
         /// </summary>
         private void UpdateAI(float dt, Vector3 playerPosition, float playerDistance)
         {
-            bool playerInWater = playerPosition.y < seaLevel - OutOfWaterMargin;
+            bool playerInWater = playerPosition.y < OceanWaves.VisualSurfaceY(playerPosition, seaLevel) - OutOfWaterMargin;
             float homeDistance = HorizontalDistance(transform.position, home);
 
             if (chasing)
@@ -564,7 +594,7 @@ namespace MakeGame.Systems
                 if (!playerInWater || playerDistance > LoseRadii[kind] || homeDistance > LeashRadii[kind])
                 {
                     chasing = false;
-                    chargeTimer = 0f;
+                    StopAttack();
                 }
             }
             else if (playerInWater && playerDistance <= DetectRadii[kind] && homeDistance <= LeashRadii[kind])
@@ -573,25 +603,15 @@ namespace MakeGame.Systems
                 chargeCooldownTimer = ChargeCooldownSeconds * 0.5f;   // 붙자마자 돌진하지는 않는다
             }
 
-            float speed;
-            Vector3 target;
-
             if (chasing)
             {
-                UpdateCharge(dt, playerPosition, playerDistance);
-                if (chargeTimer > 0f)
-                {
-                    // 돌진 중에는 조준을 갱신하지 않는다 - 그래서 옆으로 피할 수 있다(회피 X의 존재 이유).
-                    target = transform.position + chargeDirection * 10f;
-                    speed = ChargeSpeeds[kind];
-                }
-                else
-                {
-                    target = playerPosition + Vector3.up * 0.8f;   // 발이 아니라 몸통을 노린다
-                    speed = ChaseSpeeds[kind] * PhaseSpeedScale[phase - 1];
-                }
+                UpdateChase(dt, playerPosition + Vector3.up * 0.8f, playerDistance);   // 발이 아니라 몸통을 노린다
+                return;
             }
-            else if (homeDistance > PatrolRadii[kind] * 1.5f)
+
+            float speed;
+            Vector3 target;
+            if (homeDistance > PatrolRadii[kind] * 1.5f)
             {
                 target = home;                       // 후퇴: 자리로 돌아간다
                 speed = ChaseSpeeds[kind] * 0.6f;
@@ -610,37 +630,6 @@ namespace MakeGame.Systems
             }
 
             Steer(dt, target, speed);
-        }
-
-        /// <summary>
-        /// 3페이즈 전용 돌진. 쿨다운이 지났고 사거리대에 있으면 그 순간의 방향을 **고정**해 짧게 가속한다.
-        /// 방향을 고정하는 것이 핵심이다 - 유도 돌진이면 회피(X)로 피할 방법이 없다.
-        /// </summary>
-        private void UpdateCharge(float dt, Vector3 playerPosition, float playerDistance)
-        {
-            if (chargeTimer > 0f)
-            {
-                chargeTimer -= dt;
-                if (chargeTimer <= 0f)
-                    chargeCooldownTimer = ChargeCooldownSeconds;
-                return;
-            }
-
-            if (chargeCooldownTimer > 0f)
-            {
-                chargeCooldownTimer -= dt;
-                return;
-            }
-
-            if (phase < 3 || playerDistance < ChargeMinRange || playerDistance > ChargeMaxRange)
-                return;
-
-            Vector3 direction = playerPosition + Vector3.up * 0.8f - transform.position;
-            if (direction.sqrMagnitude < 0.0001f)
-                return;
-
-            chargeDirection = direction.normalized;
-            chargeTimer = ChargeSeconds;
         }
 
         /// <summary>
@@ -681,10 +670,13 @@ namespace MakeGame.Systems
             if (defeatHandled)
                 return;
 
-            defeatHandled = true;
+            // 처치 기록은 바로 남긴다. 가라앉는 동안 저장하고 나가도 불러올 때 트로피가 놓인다.
             defeatedFlags[kind] = true;
+            if (!UpdateSinking())
+                return;
 
-            Vector3 dropPosition = transform.position;
+            defeatHandled = true;
+            Vector3 dropPosition = sinkFrom;
             EffectBuilder.PlayHitBurst(dropPosition);
             Debug.Log("[BossCreature] " + DisplayNames[kind] + " 처치 - 전리품 '" + TrophyNames[kind] + "'을(를) 남겼다.");
 

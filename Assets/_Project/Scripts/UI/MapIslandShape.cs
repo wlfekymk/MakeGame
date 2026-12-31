@@ -10,7 +10,7 @@ namespace MakeGame.UI
     /// 그런데 섬마다 64샘플 방사형 윤곽(`MaldivesLayout.Entry.mask`)이 이미 있고 지형이 그 값으로
     /// 만들어진다. 그 배열을 그대로 폴리곤으로 채우면 **지도의 섬 모양과 실제 섬 모양이 일치**한다.
     ///
-    /// 계약(`WorldMapManager.GetMaldivesRadialMask` 주석과 동일하게 지켜야 한다):
+    /// 계약(`WorldMapManager.GetIslandCoastMask` 주석과 동일하게 지켜야 한다):
     /// · 0번 샘플 = **+X축**, 이후 **반시계** 등간격
     /// · 하한 `MaskFloor`로 클램프 — 지형 쪽(IslandMeshGenerator.MaskAt)이 쓰는 값과 같아야
     ///   지도와 실제 섬의 실루엣이 어긋나지 않는다
@@ -53,7 +53,20 @@ namespace MakeGame.UI
             if (count < 3 || radiusPixels <= 0.01f)
                 return;
 
-            Color32 c = color;
+            // 잉크 해안선: 조금 큰 같은 모양을 먼저 깔고 그 위에 땅을 얹는다.
+            Color ink = UITheme.ChartInk;
+            ink.a = color.a;
+            AddFan(vh, count, radiusPixels + CoastLinePixels, ink);
+            AddFan(vh, count, radiusPixels, color);
+        }
+
+        /// <summary>해안선 굵기(px).</summary>
+        private const float CoastLinePixels = 1.6f;
+
+        /// <summary>윤곽을 따라 부채꼴 한 겹을 채운다.</summary>
+        private void AddFan(VertexHelper vh, int count, float fanRadius, Color32 c)
+        {
+            int first = vh.currentVertCount;
 
             // 중심 정점 하나 + 둘레 정점 n개로 삼각형 부채꼴을 만든다.
             var center = UIVertex.simpleVert;
@@ -64,7 +77,7 @@ namespace MakeGame.UI
             float step = Mathf.PI * 2f / count;
             for (int i = 0; i < count; i++)
             {
-                float r = Mathf.Max(mask[i], MaskFloor) * radiusPixels;
+                float r = Mathf.Max(mask[i], MaskFloor) * fanRadius;
                 float a = step * i;   // 0번 = +X, 반시계
                 var v = UIVertex.simpleVert;
                 v.color = c;
@@ -73,7 +86,7 @@ namespace MakeGame.UI
             }
 
             for (int i = 0; i < count; i++)
-                vh.AddTriangle(0, 1 + i, 1 + (i + 1) % count);
+                vh.AddTriangle(first, first + 1 + i, first + 1 + (i + 1) % count);
         }
     }
 }

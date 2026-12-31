@@ -39,11 +39,15 @@ namespace MakeGame.Systems
         [Tooltip("주간 · 수심 0m 기준의 수중 안개 색(맑은 청록). 실제 색은 현재 조명 강도와 수심에 비례해 어두워지고, 깊어질수록 deepFogColor 쪽으로 간다.")]
         public Color underwaterFogColor = new Color(0.10f, 0.34f, 0.40f);
 
+        // 난바다에는 빛을 되비추는 밝은 모래가 없어 물속도 청록보다 파랗다. 위에서 본 짙은 바다색과도 이어진다.
+        [Tooltip("난바다의 주간 · 수심 0m 수중 안개 색. 섬 물가의 underwaterFogColor에서 이 색으로 옮겨 간다.")]
+        public Color openSeaFogColor = new Color(0.06f, 0.31f, 0.46f);
+
         // [탁도 v2] 얕은 곳과 깊은 곳의 **색까지** 갈랐다. 예전에는 색이 하나뿐이라 깊이 감쇠가
         // "같은 색을 어둡게" 하는 것밖에 못 했는데, 실제 바다는 깊어질수록 청록의 녹색 성분이
         // 먼저 죽고 짙은 남청만 남는다. 색이 함께 변해야 "더 깊이 들어왔다"가 밝기와 무관하게 읽힌다.
         [Tooltip("최대 수심에서 수렴하는 수중 안개 색(짙은 남청). 얕은 곳의 underwaterFogColor에서 이 색으로 보간된다.")]
-        public Color deepFogColor = new Color(0.02f, 0.09f, 0.15f);
+        public Color deepFogColor = new Color(0.025f, 0.12f, 0.19f);
 
         // [탁도 v2] 0.055 → 0.034. ExponentialSquared 0.034 기준 잔여 시야:
         //   10m 89% · 20m 63% · 30m 35% · 45m 9.6%  →  "얕은 열대 바다는 30m 앞까지 맑게 보인다".
@@ -79,19 +83,24 @@ namespace MakeGame.Systems
         // [탁도 v2] 1.6 → 2.8. 최대 수심에서 밀도 0.0952 → 잔여 시야 10m 40% · 15m 13% · 20m 2.7%.
         // 얕은 곳 30m / 깊은 곳 12m로 시야거리 자체가 깊이에 따라 크게 줄어든다.
         [Tooltip("최대 수심에서 안개 밀도에 곱할 배율(깊을수록 시야가 좁아진다).")]
-        public float depthDensityMultiplier = 2.8f;
+        public float depthDensityMultiplier = 1.9f; // 2.8은 16m 앞의 난파선도 안개색에 묻혔다(잔여 시야 10% → 34%)
 
         // [탁도 v2] 0.4 → 0.45. 밀도 쪽을 크게 올렸으므로 밝기까지 세게 낮추면 "깊은 곳은
         // 그냥 검은 화면"이 된다(밤 잠수가 이미 어둡다는 피드백). 어두워지는 연출은 색 보간
         // (deepFogColor)과 밀도가 담당하고, 밝기는 물체 식별이 가능한 선에서 멈춘다.
         [Tooltip("최대 수심에서 밝기(안개색/환경광)에 곱할 배율(깊을수록 어두워진다).")]
-        public float depthBrightnessMultiplier = 0.45f;
+        public float depthBrightnessMultiplier = 0.6f; // 배경이 배보다 밝아야 윤곽이 읽힌다
 
         /// <summary>
         /// 이번 프레임 메인 카메라가 해수면 아래에 있는지. 다음 웨이브의 해저 연출/수중 사운드
         /// 작업이 읽는 공개 계약이다. 카메라나 WorldMapManager를 못 찾으면 항상 false.
         /// </summary>
         public static bool IsUnderwater { get; private set; }
+
+        /// <summary>카메라 자리에서 수면 바로 아래의 물속 안개색. 눈이 수면 1m 위까지 다가오면 매 프레임 새로 구한다.</summary>
+        public static Color SurfaceWaterColor { get; private set; } = new Color(0.06f, 0.31f, 0.46f);
+
+        private const float SurfaceColorReach = 1f;
 
         private Camera targetCamera;
         private WorldMapManager worldMap;
@@ -106,6 +115,9 @@ namespace MakeGame.Systems
         /// 다음 수중 진입에서 새로 만든다(파괴된 UnityEngine.Object == null 규칙).
         /// </summary>
         private ParticleSystem diveBubbles;
+
+        // 입은 시야 아래에 있다. 가운데에서 피어오르면 앞을 가리므로 오른쪽으로 비켜 둔다.
+        private static readonly Vector3 BubbleOffset = new Vector3(0.20f, -0.34f, 0.50f);
 
         /// <summary>
         /// 직전 프레임의 수중 여부(사운드 전환 감지용). AudioManager 호출은 상태가 바뀐 그 프레임에만
@@ -191,7 +203,9 @@ namespace MakeGame.Systems
                 return;
             }
 
-            float depth = worldMap.seaLevel - targetCamera.transform.position.y;
+            // [파도 v6] 수면이 실제로 오르내리므로 평균 해수면이 아니라 카메라 위치의 보이는 수면과 비교한다.
+            Vector3 cameraPosition = targetCamera.transform.position;
+            float depth = OceanWaves.VisualSurfaceY(cameraPosition, worldMap.seaLevel) - cameraPosition.y;
             IsUnderwater = depth > 0f;
 
             // 기포는 안개와 달리 "물 밖에서 아무것도 안 하기"가 불가능하다(방출을 멈추는 것
@@ -203,7 +217,7 @@ namespace MakeGame.Systems
 
             // 물 밖: 아무것도 하지 않는다. DayNightCycle이 이번 프레임 Update에서 이미 안개/환경광을
             // 기록했고 다음 프레임에도 계속 기록하므로, 복원은 자연히 그쪽 몫이다(클래스 주석 참고).
-            if (!IsUnderwater)
+            if (depth < -SurfaceColorReach)
                 return;
 
             // 조명/시간대 참조도 같은 저빈도 재시도 규칙을 따른다(수중에서만 필요하므로 여기서 재시도).
@@ -218,6 +232,12 @@ namespace MakeGame.Systems
             float lightFactor = 1f;
             if (sunLight != null && dayNight != null && dayNight.dayIntensity > 0f)
                 lightFactor = Mathf.Clamp01(sunLight.intensity / dayNight.dayIntensity);
+
+            Color shallowColor = Color.Lerp(underwaterFogColor, openSeaFogColor,
+                OceanWaves.VisualWaveMask(cameraPosition.x, cameraPosition.z));
+            SurfaceWaterColor = ScaleRgb(shallowColor, lightFactor);
+            if (!IsUnderwater)
+                return;
 
             // 깊이 감쇠: 수심 0m → maxAttenuationDepth(28m)에서 밀도 2.8배 · 밝기 0.45배 ·
             // 색은 underwaterFogColor → deepFogColor.
@@ -237,7 +257,7 @@ namespace MakeGame.Systems
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = ScaleRgb(
-                Color.Lerp(underwaterFogColor, deepFogColor, depth01), brightness);
+                Color.Lerp(shallowColor, deepFogColor, depth01), brightness);
             RenderSettings.fogDensity = density;
 
             // 수중 환경광. DayNightCycle과 같은 Trilight 모드로 3색 전부 덮는다(필드 주석 참고).
@@ -263,7 +283,7 @@ namespace MakeGame.Systems
                 if (diveBubbles == null)
                 {
                     diveBubbles = EffectBuilder.CreateDiveBubbles(targetCamera.transform);
-                    diveBubbles.transform.localPosition = new Vector3(0f, -0.3f, 0.6f);
+                    diveBubbles.transform.localPosition = BubbleOffset;
                 }
 
                 if (!diveBubbles.isEmitting)

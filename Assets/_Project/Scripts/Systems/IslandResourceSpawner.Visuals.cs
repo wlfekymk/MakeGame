@@ -33,6 +33,9 @@ namespace MakeGame.Systems
         {
             rotation = Quaternion.identity;
 
+            if (TryGetFruitShape(itemName, out primitive, out scale))
+                return;
+
             switch (itemName)
             {
                 case "나뭇가지": // 굵은 가지 하나(옹이·테이퍼는 ApplyRootMesh) + 흩어진 잔가지 2~4개(AddResourceDetailParts)
@@ -114,6 +117,14 @@ namespace MakeGame.Systems
                     primitive = PrimitiveType.Sphere;
                     scale = new Vector3(0.52f, 0.40f, 0.52f);
                     break;
+                case "천둥석": // 짙은 돌덩이. 빛나는 결정은 ResourceNode가 붙인다
+                    primitive = PrimitiveType.Sphere;
+                    scale = new Vector3(0.50f, 0.34f, 0.50f);
+                    break;
+                case "불씨버섯": // 버섯 자루. 빛나는 갓은 ResourceNode가 붙인다
+                    primitive = PrimitiveType.Cylinder;
+                    scale = new Vector3(0.12f, 0.13f, 0.12f);
+                    break;
                 case "생수": // 표류한 생수병 (목/뚜껑은 AddResourceDetailParts에서 추가)
                     // [B28 버그 수정] 씬 resourceEntries 13번째 항목이 생수인데(baseCount 1, 중형 섬 이상)
                     // 여기에 case가 없어서 default로 떨어졌다 - 중형 이상 섬마다 **1×1.5×1m짜리 파란 큐브**가
@@ -184,6 +195,7 @@ namespace MakeGame.Systems
                 // 실물 바위 모델이 로드되면 AddResourceDetailParts가 루트 렌더러를 끄고 모델로 갈아 끼운다.
                 case StoneOreItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
                 case MarbleOreItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
+                case ThunderStoneItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
             }
 
             if (mesh == null)
@@ -237,6 +249,8 @@ namespace MakeGame.Systems
         /// </summary>
         private void AddResourceDetailParts(GameObject go, string itemName, Vector3 parentScale, Color color, string textureName, System.Random rng)
         {
+            AddFruitPlant(go, itemName, parentScale);
+
             switch (itemName)
             {
                 case "나뭇가지":
@@ -288,12 +302,13 @@ namespace MakeGame.Systems
                         //    바뀌었고(TryGetBambooModel 주석), 그래서 **노드의 월드 위치**를 넘긴다.
                         //    go.transform.position은 SpawnSingleNode가 이 호출 전에 이미 확정한 값이라
                         //    (접지 보정 포함) 여기서 새로 계산하거나 rng를 더 뽑지 않는다. fit은 0.82~1.28.
-                        float clumpHeight = parentScale.y * 2f;
-                        Mesh bambooCulms, bambooLeaves;
+                        // 3단계: 보이는 포기만 채집 판정(캡슐)보다 1.25배 키워 숲에서 눈에 띄게 한다. 판정은 그대로다.
+                        float clumpHeight = parentScale.y * 2.5f;
+                        Mesh bambooCulms, bambooLeaves, bambooFarCulms, bambooFarLeaves;
                         float bambooModelHeight;
                         bool useBambooModel = ResourceVisualLibrary.TryGetBambooModel(
                             clumpHeight, go.transform.position,
-                            out bambooCulms, out bambooLeaves, out bambooModelHeight);
+                            out bambooCulms, out bambooLeaves, out bambooFarCulms, out bambooFarLeaves, out bambooModelHeight);
 
                         int culmCount = rng.NextInt(2, 5); // 루트 줄기 + 2~4 = 한 포기에 3~5줄기
                         for (int i = 0; i < culmCount; i++)
@@ -352,30 +367,22 @@ namespace MakeGame.Systems
                                 rootRenderer.enabled = false;
 
                             float fit = clumpHeight / Mathf.Max(0.01f, bambooModelHeight);
+                            leafMaterial = FoliageAtlas.Get("bamboo", new Color(1.06f, 1.06f, 0.96f), 2.4f, 0.08f, 0.85f)
+                                ?? leafMaterial;
                             // 방위각은 0으로 둔다. 루트 오브젝트가 이미 무작위 Y 회전을 갖고 있어(SpawnSingleNode)
                             // 포기 전체가 그대로 돌아간다 - 여기서 rng를 더 뽑을 이유가 없다.
-                            var culmPart = AddMeshPart(go, "BambooModelCulms", new Vector3(0f, groundY, 0f),
-                                parentScale, bambooCulms,
-                                ResourceVisualLibrary.GetMaterial(color, textureName), 0f, fit);
-
-                            if (bambooLeaves != null)
+                            Material culmMaterial = ResourceVisualLibrary.GetMaterial(color, textureName);
+                            var offset = new Vector3(0f, groundY, 0f);
+                            Renderer[] near = AddBambooModel(go, "BambooModel", offset, parentScale, bambooCulms,
+                                bambooLeaves, culmMaterial, leafMaterial, fit);
+                            if (bambooFarCulms != null)
                             {
-                                AddMeshPart(go, "BambooModelLeaves", new Vector3(0f, groundY, 0f),
-                                    parentScale, bambooLeaves, leafMaterial, 0f, fit);
-                            }
-                            else if (bambooCulms.subMeshCount >= 2 && culmPart != null)
-                            {
-                                // 임포터가 `o` 2개를 한 메시의 서브메시로 합쳐 온 경우 - 렌더러 하나에
-                                // 머티리얼 두 장을 주면 줄기/잎이 각각 칠해진다(메시를 새로 만들지 않는다).
-                                var culmRenderer = culmPart.GetComponent<MeshRenderer>();
-                                if (culmRenderer != null)
-                                {
-                                    culmRenderer.sharedMaterials = new[]
-                                    {
-                                        ResourceVisualLibrary.GetMaterial(color, textureName),
-                                        leafMaterial
-                                    };
-                                }
+                                Renderer[] far = AddBambooModel(go, "BambooModelFar", offset, parentScale, bambooFarCulms,
+                                    bambooFarLeaves, culmMaterial, leafMaterial, fit);
+                                // LODGroup의 크기는 가장 큰 축 배율이 곱해지므로 미리 나눈다.
+                                float axis = Mathf.Max(parentScale.x, Mathf.Max(parentScale.y, parentScale.z));
+                                IslandMeshGenerator.SetupTreeLods(go, near, far, Vector3.zero, clumpHeight,
+                                    clumpHeight / Mathf.Max(0.0001f, axis));
                             }
                         }
                         break;
@@ -572,6 +579,27 @@ namespace MakeGame.Systems
                 renderer.sharedMaterial = ResourceVisualLibrary.GetMaterial(color, textureName);
         }
 
+        /// <summary>대나무 한 포기(줄기와 잎)를 붙이고 렌더러를 돌려준다. 임포터가 `o` 두 개를 한 메시의
+        /// 서브메시로 합쳐 오면 렌더러 하나에 머티리얼 두 장을 준다.</summary>
+        private Renderer[] AddBambooModel(GameObject parent, string name, Vector3 offset, Vector3 parentScale,
+            Mesh culms, Mesh leaves, Material culmMaterial, Material leafMaterial, float fit)
+        {
+            var culmRenderer = AddMeshPart(parent, name + "Culms", offset, parentScale, culms, culmMaterial, 0f, fit)
+                .GetComponent<MeshRenderer>();
+            if (leaves != null)
+            {
+                return new Renderer[]
+                {
+                    culmRenderer,
+                    AddMeshPart(parent, name + "Leaves", offset, parentScale, leaves, leafMaterial, 0f, fit)
+                        .GetComponent<MeshRenderer>()
+                };
+            }
+            if (culms.subMeshCount >= 2)
+                culmRenderer.sharedMaterials = new[] { culmMaterial, leafMaterial };
+            return new Renderer[] { culmRenderer };
+        }
+
         /// <summary>
         /// **미터 단위로 만들어 둔 절차 메시**를 파츠 하나로 붙인다(대나무 줄기·잔가지·야자잎 전용).
         ///
@@ -679,8 +707,36 @@ namespace MakeGame.Systems
         /// <summary>[4티어] 대리석 원석의 월드 표면색 - 거의 흰색(0.88+ 규격). 매끈함은 "noise" 텍스처가 맡는다.</summary>
         private static readonly Color MarbleOreSurfaceColor = new Color(0.91f, 0.90f, 0.88f);
 
+        // 아래 네 색은 표면 텍스처(thatch, driftwood)가 곱해져 어두워지는 것을 감안해 보이는 색보다 밝게 적는다.
+
+        /// <summary>코코넛 껍질의 갈색. 분류색(음료 파랑)을 그대로 쓰면 파란 공으로 보인다.</summary>
+        private static readonly Color CoconutHuskColor = new Color(0.66f, 0.47f, 0.30f);
+
+        /// <summary>비상식량이 든 바랜 나무 상자. 분류색(음식 주황)은 물건의 색이 아니다.</summary>
+        private static readonly Color RationCrateColor = new Color(0.77f, 0.61f, 0.42f);
+
+        /// <summary>생수병. 맑은 플라스틱과 물이 비치는 옅은 하늘색이다.</summary>
+        private static readonly Color WaterBottleColor = new Color(0.62f, 0.80f, 0.90f);
+
+        /// <summary>햇볕과 바닷물에 바랜 천. 야자잎과 같은 올리브색이면 마른 잎처럼 보인다.</summary>
+        private static readonly Color FadedClothColor = new Color(0.86f, 0.82f, 0.72f);
+
+        /// <summary>채집물이 월드에서 보일 색. 분류색이 실제 물건의 색과 다른 종류만 바꾼다.</summary>
         private Color GetWorldSurfaceColor(string itemName, Color categoryColor)
         {
+            switch (itemName)
+            {
+                case "코코넛": return CoconutHuskColor;
+                case "비상식량": return RationCrateColor;
+                case "생수": return WaterBottleColor;
+                case "천조각": return FadedClothColor;
+                case ThunderStoneItemName: return new Color(0.30f, 0.32f, 0.40f);
+                case EmberMushroomItemName: return new Color(0.88f, 0.80f, 0.68f);
+            }
+
+            if (FruitPlants.TryGetValue(itemName, out FruitPlant fruit))
+                return fruit.color;
+
             if (itemName == "대나무")
                 return StructureVisualBuilder.BambooCulm;
 
@@ -707,6 +763,7 @@ namespace MakeGame.Systems
                 case "돌조각": return "rock";     // 거친 암석
                 case "부싯돌": return "rock";
                 case StoneOreItemName: return "rock";   // [4티어] 석재 원석 = 거친 암석 그대로(밝은 틴트로만 구분)
+                case ThunderStoneItemName: return "rock";
                 case MarbleOreItemName: return "noise"; // [4티어] 대리석 원석 = 매끈한 표면(거친 rock 결을 쓰지 않는다)
                 case "천조각": return "thatch";   // 엮인 섬유
                 case "코코넛": return "thatch";   // 코코넛 겉껍질의 섬유질

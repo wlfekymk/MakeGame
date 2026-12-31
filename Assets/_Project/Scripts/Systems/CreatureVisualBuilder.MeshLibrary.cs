@@ -1781,6 +1781,8 @@ namespace MakeGame.Systems
                 mesh.SetTriangles(triangles, 0);
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
+                // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+                mesh.RecalculateTangents();
                 return mesh;
             }
 

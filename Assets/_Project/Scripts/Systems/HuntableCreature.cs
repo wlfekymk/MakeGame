@@ -97,6 +97,12 @@ namespace MakeGame.Systems
         [Tooltip("결정론적 안정 세이브 키(StableSpawnKey.Compute 해시). 0은 '스포너가 아직 설정하지 않음'.")]
         public int stableKey = 0;
 
+        /// <summary>안내 문구에 쓸 짐승 이름("멧돼지"). 비어 있으면 수확물 이름을 쓴다.</summary>
+        [System.NonSerialized] public string displayName;
+
+        /// <summary>마지막 사냥 시도가 성공했는가. 놓친 짐승이 달아나는 모습을 보여 줄 때만 쓴다(WildlifeAgent).</summary>
+        public bool LastHuntSucceeded { get; private set; }
+
         private bool isCaught = false;
         private float respawnTimer = 0f;
         private bool headBuilt = false;
@@ -256,7 +262,7 @@ namespace MakeGame.Systems
             InventoryItem toolItem = null;
             if (requiredTool != null)
             {
-                toolItem = inventory.FindItem(requiredTool);
+                toolItem = CombatSystem.FindTool(inventory, requiredTool); // 정제 창도 인정한다
                 if (toolItem == null)
                     return false;
             }
@@ -269,6 +275,7 @@ namespace MakeGame.Systems
             isCaught = true;
             respawnTimer = 0f;
 
+            HeldToolView.NotifyUse(toolItem != null ? toolItem.data : null); // 보여 주기 전용
             if (toolItem != null)
                 inventory.UseItem(toolItem); // 시도 자체로 도구 내구도 소모 (성공 여부와 무관)
 
@@ -324,6 +331,7 @@ namespace MakeGame.Systems
             chance = Mathf.Clamp01(chance);
 
             bool success = Random.value < chance;
+            LastHuntSucceeded = success;
 
             // [전투 깊이 확장] 무엇을 때렸는지 화면 중앙에 짧게 표시한다(적중 표식).
             // 성공하면 강한 표식, 실패(놓침)해도 "맞긴 했다"는 약한 표식이 뜬다.

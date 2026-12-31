@@ -73,6 +73,15 @@ namespace MakeGame.Systems
             ("야자잎", Light),
             ("약초", Light),
             ("해조류", Light),
+            ("바나나", Light),
+            ("딸기", Light),
+            ("산딸기", Light),
+            ("블루베리", Light),
+            ("토마토", Light),
+            ("고구마모종", Light),
+            ("옥수수씨앗", Light),
+            ("토마토씨앗", Light),
+            ("딸기씨앗", Light),
             ("붕대", Light),
             ("미끼", Light),
             ("부싯돌", Light),
@@ -83,6 +92,10 @@ namespace MakeGame.Systems
             ("야자씨앗", Light),
             ("약초씨앗", Light),
             ("해조류씨앗", Light),
+            ("천둥석", Medium),
+            ("불씨버섯", Light),
+            ("화약", Light),
+            ("다이너마이트", Light),
         };
 
         /// <summary>아이템 하나의 무게(부력 단위). 이름이 표에 없으면 Default.</summary>

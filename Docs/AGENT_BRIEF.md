@@ -28,7 +28,7 @@
 `E` 상호작용/상자 열기 · `R` 조리(+게임오버 재시작) · `C` 섭취 · `G` 설치 · `F` 인벤 필터 ·
 `Tab` 인벤토리 · `V` 제작 · `J` 퀘스트 · `M` 지도(`+`/`-` 확대) · `B` 건축 · `Q` 조각 회전 ·
 `Space` 엔딩 계속 · `Esc` 설정 · `LeftCtrl` 잠수 · `Shift` 커서 해제/한 칸 전부 버리기/물통에 담기 ·
-`F3` 디버그 HUD · `F4` 재료 지급 · `F5` 저장 · `F6/F7/F8` 엔딩·게임오버 미리보기 · `F9` 불러오기.
+`F3` 디버그 HUD · `F4` 재료 지급 · `F5` 저장 · `F6/F7/F8` 엔딩·게임오버 미리보기(`Shift+F6` 정착) · `F9` 불러오기.
 `X` 회피 구르기 · `T`/마우스 우클릭 창 투척 · `Z` 낚시 · `F10` 전체 지도 · `F11` 치트 일괄 토글.
 
 **비용 규율 요지** (전문 → 1절): Bash는 답만 출력(`tail`/`wc -l`/`grep -c`) · 파일 통째 Read 금지
@@ -363,11 +363,13 @@ Read 1회 평균 8,951자 = 약 2,200토큰이 영구 잔류한다. 실제로 �
 ### 7.1 프로젝트 형태
 
 - Unity 6.5 (6000.5.6f1), URP, 단일 씬(`Assets/Scenes/SampleScene.unity`)
-- **3D 모델 에셋은 곰 2개뿐이다** — `Resources/Models/bear_adult.obj`(12,000삼각형) / `bear_cub.obj`(6,999).
+- **3D 모델 에셋은 곰 2개뿐이다** — `Resources/Models/bear_adult.obj`(12,000삼각형) / `bear_cub.obj`(약 9,000).
   나머지는 여전히 `GameObject.CreatePrimitive` / 내장 메시 조합으로 런타임 생성한다.
   로우폴리·스타일라이즈드가 유일하게 가능한 아트 방향이다.
-- 오디오는 `ProceduralAudioClipGenerator` 절차 생성이 기본이고, **외부 트랙이 하나 있다** —
-  `Resources/Audio/Music/BGM_StayHerePiano.mp3`(`BackgroundMusicPlayer.cs:23,95` 가 먼저 찾고 없으면 폴백).
+- 효과음은 `ProceduralAudioClipGenerator` 절차 생성이 기본이다. **배경음악은 `BackgroundMusicPlayer`**가 상황(타이틀·낮·
+  해질녘·밤·폭풍·위험)별 곡(`Resources/Audio/Music/BGM_*`)을 고르고, **자연 소리는 `IslandAmbience`**(파도·바람·새·밤벌레·동굴)가
+  맡는다. 만드는 스크립트는 `Tools/audio/`. 동굴을 만드는 코드는 들어갈 때 `IslandAmbience.CaveFactor = 1`, 나올 때 0을 넣는다.
+  BackgroundMusicPlayer 오브젝트에 AudioSource를 더 붙이지 말 것(오프닝이 GetComponent로 피아노 소스를 잡는다).
 - **텍스처는 있다**(`Resources/Textures/`). 작업본에서 확인된 것은 `bamboo / bark / bearfur / bearpad /
   bear_albedo / bear_normal / driftwood / frond / rock / thatch` 이고, 코드는 그 밖에
   `water`(`WorldMapManager.cs:412`) · `leaf`(`:933`) · `UI/title_background`(`MainMenuController.cs:119`)도
@@ -503,11 +505,11 @@ Trap 5 / Cannibal 6 / Dehydration 7 / Shark 8 / **GiantCrab 9**.
 상어 25/18 · 벌떼 12/10 · **새끼 곰 14/3**. 독사·전갈·함정은 전투 대상이 아니다(체력 없음).
 
 #### 곰 (v0.01.093 이후 추가 — 문서에 없던 시스템)
-- **실물 모델 2벌.** `Resources/Models/bear_adult.obj`(12,000삼각형) / `bear_cub.obj`(6,999).
+- **실물 모델 2벌.** `Resources/Models/bear_adult.obj`(12,000삼각형) / `bear_cub.obj`(약 9,000).
   좌표 계약 = **미터 · +Y 위 · +Z 정면 · 발바닥 y=0 · X/Z 중심 정렬**. 새 모델도 이 계약을 지켜라.
 - **규격이 두 벌이고 모델 유무로 갈린다**(`CreatureVisualBuilder.cs:112-138`). 한 세션에서 섞이지 않는다.
-  모델 곰 `(0.86, 1.22, 2.56)`/`0.61`(실측 0.981×1.219×2.562) · 절차 폴백 `(0.86, 1.80, 2.56)`/`0.90` ·
-  새끼 `(0.45, 0.65, 1.73)`/`0.325`(실측 0.452×0.644×1.734). **x(0.86)·z(2.56)는 바꾸지 마라** —
+  모델 곰 `(0.86, 1.22, 2.56)`/`0.61`(실측 0.88×1.32×2.41) · 절차 폴백 `(0.86, 1.80, 2.56)`/`0.90` ·
+  새끼 `(0.45, 0.65, 1.25)`/`0.325`(실측 0.45×0.73×1.20, 높이는 귀 끝까지). **x(0.86)·z(2.56)는 바꾸지 마라** —
   추격 AI 접촉 사거리가 이 부피 전제다. 규격/groundOffset은 **함께만** 의미가 있다(따로 바꾸면 발이 뜬다).
 - **성체 AI**(`HazardSource.cs:66-99`, 전부 코드 기본값): `bearDetectRadius 18` · `bearLoseRadius 27` ·
   `bearViewHalfAngle 65°` · `bearCloseSenseRadius 6` · `bearAttackRange 2.8` · `bearLeashRadius 42` ·
@@ -540,6 +542,9 @@ Trap 5 / Cannibal 6 / Dehydration 7 / Shark 8 / **GiantCrab 9**.
 전부 `nightSuccessBonus 0.2` / `nightYieldBonus 1`.
 
 #### 건축 (v0.01.093 이후 추가 — 문서에 없던 시스템)
+- **재료별 모양**: 부품은 `BuildPieceStyle`(세이브 `style`, 0=옛 모양)을 가진다. 목록·값·이름은 `BuildPieceCatalog`,
+  고르는 규칙은 `BuildingSystem.Style.cs`의 `StyleFor` 한 곳, 모델은 `Tools/blender/units/buildstyles.py`.
+  돌·강철·대리석을 바로 지으면 `GetStartTier`부터 시작하고, 값은 승급표에서 계산한다. 콜라이더는 재료와 무관하게 같다.
 `BuildingSystem`(씬에 없음 · 자기 부트스트랩) + `BuildPieceCatalog`(규격·재료) +
 `BuildPieceVisualBuilder`(형상). 토글 **B** · 회전 **Q**(+휠) · 사거리 8m · 부품 선택 숫자키 **1~7**.
 
@@ -552,12 +557,12 @@ Roof 5 / Chest 6.** 값이 세이브에 정수로 들어간다 — **추가는 �
 재료(`BuildPieceCatalog.cs:82-137`, 이름은 `ItemData.itemName` 과 **문자 그대로** 대조된다):
 | 부품 | 재료 |
 |---|---|
-| 바닥 | 나뭇가지 4 (**노끈 없음** — 첫 바닥은 제작대 없이 놓을 수 있어야 한다) |
-| 벽 | 나뭇가지 4 · 노끈 1 |
-| 문 | 나뭇가지 5 · 노끈 2 |
-| 창문 | 나뭇가지 4 · 대나무 2 · 노끈 1 |
-| 계단 | 나뭇가지 6 · 대나무 2 · 노끈 2 |
-| 지붕 | 나뭇가지 3 · 야자잎 3 · 노끈 1 |
+| 바닥 | 나뭇가지 3 (**노끈 없음** — 첫 바닥은 제작대 없이 놓을 수 있어야 한다) |
+| 벽 | 나뭇가지 3 |
+| 문 | 나뭇가지 4 · 노끈 1 |
+| 창문 | 나뭇가지 3 · 대나무 1 |
+| 계단 | 나뭇가지 4 · 대나무 2 |
+| 지붕 | 나뭇가지 3 · 야자잎 3 |
 | 보관 상자(소형) | 나뭇가지 8 · 노끈 3 · 야자잎 4 |
 철거 반환은 **재료의 절반(내림)** 이고, 인벤토리가 가득 차면 철거 자체를 취소한다(아이템 증발 금지).
 
@@ -611,8 +616,13 @@ Roof 5 / Chest 6.** 값이 세이브에 정수로 들어간다 — **추가는 �
   그대로다** — 연출만이다. 판정은 `BuildingSystem.IsInsideEnclosedStructure`(`:2925`) + `Shelter.IsInsideHome`.
 - **타이틀 화면**(`MainMenuController.cs`): `Resources/UI/MainMenu_Background` 를 aspect-fill로 깔고
   제목("무인도 탈출")·부제를 얹는다. 시작 시 `isMenuOpen 1`(씬).
+- **불시착 오프닝**(`OpeningSequence.cs`): 타이틀 뒤의 실시간 장면과 "새 게임" 뒤 추락 연출. 메뉴와는
+  `MainMenuController.NewGameIntro`·`LiveBackdrop`으로만 이어지고, 켜져 있으면 정지 그림은 숨는다.
+  타이틀부터 `timeScale`이 1이라, **시간에 따라 게임 상태를 바꾸는 컴포넌트를 새로 만들면 `Sweep()`에 더한다.**
 - **퀘스트 창 분리**: 판정은 `QuestSystem`(폴링 0.5초 · unscaled), 표시는 `QuestUI`(**J**). 묶음 순서는
   **생존 → 정착 → 항해**(항해가 맨 위에 오지 않는다 — 현재 방향). 정착·항해만 완료 래치가 있다.
+  HUD 목표는 **긴급 안내(갈증·허기·일사병) → 정착 → 항해** 순서로 고르고, 생존 묶음과 선택 목표(보스·경비행기)는
+  고르지 않는다. 완료 기록은 `SaveData.completedQuestIds`에 저장되며, 정착 목표의 id는 저장 파일에 적히므로 바꾸지 않는다.
 
 
 > 이 절에서 빠진 하위 절: **키 배정 → 4절(전수 표는 맨 앞 요약)** · **설치형 시설 → 5절** · **세이브 → 3절.**
@@ -623,12 +633,14 @@ Roof 5 / Chest 6.** 값이 세이브에 정수로 들어간다 — **추가는 �
 비상식량 12 · 생수 12 · 연료 1 + **경과 15일**(씬). 구 3단계 도면(`BoatConstructionSystem`)은 삭제됐다 —
 뗏목은 해안에 직접 짓는 자유 건조다(`EndingChecker.cs:409` 재배선 주석).
 비행기: 엔진부품 2 · 금속조각 6 · 연료 3 · 노끈 4 + **경과 8일**(씬 `aircraftRequiredElapsedDays 8`)
-동시 성립 시 **배 엔딩이 이긴다(확정, 의도)** — `GetEndingPriority()`(Boat 2 / Aircraft 1).
-두 검사의 코드 순서를 뒤바꿔도 결과가 안 뒤집힌다.
+**배 엔딩은 저절로 나오지 않는다(사용자 결정)** — 뗏목을 보고 `Shift+E`로 출항할 때만 시작한다
+(`EndingChecker.TryDepart`, 트로피 3개면 정복). 비행기 엔딩은 조건이 차면 저절로 나온다.
+정착(섬에 남기): 쉼터 Lv3 + 집·물 증류기 목표 완료 + **경과 20일**. 쉼터를 보고 `Shift+E`를 눌러야 시작한다
+(`EndingChecker.TryStay`). `EndingKind` 값은 `seenEndings`로 저장되므로 맨 끝에만 추가한다.
 
 
 #### 도구 내구도 (`ScriptableObjects/Item_*.asset`)
-칼 **-1(무한)** · 물통 -1 · 파이어스타터 -1 · 창 15 · 손도끼 20 · 라이터 5 · 나머지 전부 1
+칼 **-1(무한)** · 물통 -1 · 파이어스타터 -1 · 창 15 · 손도끼 20 · 정제 창 40 · 정제 손도끼 50 · 정제 칼 -1 · 라이터 5 · 나머지 전부 1
 `ItemData.IsUnlimited => maxUses < 0`
 
 
@@ -648,8 +660,8 @@ Roof 5 / Chest 6.** 값이 세이브에 정수로 들어간다 — **추가는 �
 
 
 #### 아이템 수 (레지스트리 전수 = 단일 소스)
-**현재 57종.** 근거: `Assets/_Project/Resources/ItemDataRegistry.asset` 의 `allItems` 항목 57개 =
-`Assets/_Project/ScriptableObjects/Item_*.asset` 파일 57개(두 수가 일치 = 미등록 누락 0).
+**현재 78종.** 근거: `Assets/_Project/Resources/ItemDataRegistry.asset` 의 `allItems` 항목 78개 =
+`Assets/_Project/ScriptableObjects/Item_*.asset` 파일 78개(두 수가 일치 = 미등록 누락 0).
 
 > ⚠️ 소스 주석에 낡은 아이템 수(31/32/51)가 남아 있었으나 **0.2.52에서 전부 57로 정정됐다.**
 > 그래도 **수를 셀 때는 주석이 아니라 레지스트리 에셋을 세라**(2절 "주석이 고쳤다고 주장하면
@@ -657,6 +669,8 @@ Roof 5 / Chest 6.** 값이 세이브에 정수로 들어간다 — **추가는 �
 
 
 #### 0.2.2x~0.2.50 신규 시스템 (한 줄씩)
+- **보스 겉모습**(`BossVisual.cs`, 셰이더 `MG/BossCreature`): 헤엄·턱·촉수 움직임은 화면용이고 판정은 `BossCreature` 그대로다.
+  모델은 `Tools/blender/units/boss.py`에서 만들고(삼각형 11,794 / 9,386 / 16,104), 다시 만들면 `BodyPivots`도 맞춘다.
 - **엔드게임 보스 3종 + 트로피 엔딩** — `BossKind` = 거대 상어 0 / 대왕 곰치 1 / 심해 괴수 2
   (`BossSpawner` 배치, 전부 수중). 보스는 **자체 체력계를 만들지 않고 `HazardSource`를 얹는다** —
   이 게임에서 때릴 수 있는 것은 `HazardSource`뿐이기 때문이다(E키 근접 · 투척 창 둘 다 그걸 본다).

@@ -23,8 +23,15 @@ namespace MakeGame.Player
         [Tooltip("중력 가속도")]
         public float gravity = -20f;
 
+        [Header("달리기")]
+        [Tooltip("이동 중에 누르고 있으면 달리는 키. 가만히 서서 누르면 예전처럼 커서가 풀린다(CursorLockController).")]
+        public KeyCode runKey = KeyCode.LeftShift;
+
+        [Tooltip("달릴 때 걷는 속도에 곱하는 값")]
+        public float runSpeedMultiplier = 1.55f;
+
         [Header("수영/잠수")]
-        [Tooltip("해수면 높이. 발 위치(transform.position)가 이보다 낮아지면 수영 모드로 전환된다.\n섬 지형은 항상 y=0 이상이므로 0으로 두면 섬 밖 바다에서만 수영 모드가 된다.")]
+        [Tooltip("해수면 높이. 가슴 높이까지 잠기면 헤엄치고, 그보다 얕으면 바닥을 걷는다(SwimMotion).")]
         public float waterLevel = 0f;
 
         [Tooltip("수영 중 수평 이동 속도(m/s)")]
@@ -40,9 +47,9 @@ namespace MakeGame.Player
             "끄면 예전처럼 평평한 waterLevel 상수만 쓴다(동작 100% 회귀).")]
         public bool followOceanWaves = true;
 
-        [Tooltip("파도를 얼마나 따라갈지(1 = 파고 그대로). 바다 평면 메시가 실제로 출렁이지는 못하므로" +
-            "(OceanWaves 주석의 나머지 근거 참고) 1로 두면 수면 그림과 판정이 크게 벌어질 수 있다.")]
-        public float oceanWaveFollowScale = 0.75f;
+        [Tooltip("파도를 얼마나 따라갈지(1 = 화면에 보이는 파도 그대로). 헤엄칠 때 눈이 수면 위 0.4m쯤이라" +
+            " 1보다 작으면 큰 파도에서 화면이 물에 잠겼다 나온다.")]
+        public float oceanWaveFollowScale = 1f;
 
         [Tooltip("잠수(더 깊이 내려가기) 키")]
         public KeyCode diveKey = KeyCode.LeftControl;
@@ -177,6 +184,65 @@ namespace MakeGame.Player
 
         private CharacterController controller;
         private Vector3 verticalVelocity;
+
+        private readonly RunStamina stamina = new RunStamina();
+
+        /// <summary>남은 달리기 기력(0~1). 화면 게이지가 읽는다.</summary>
+        public float Stamina01 => stamina.Ratio;
+
+        /// <summary>지금 달리는 중인가.</summary>
+        public bool IsSprinting { get; private set; }
+
+        /// <summary>기력이 바닥나 다시 찰 때까지 달리지 못하는 중인가.</summary>
+        public bool IsWinded => stamina.Winded;
+
+        /// <summary>
+        /// 달리기 키를 이동 중에 눌러 지금도 쥐고 있는가. 같은 Shift를 커서 풀기에도 쓰므로, 쥔 채로
+        /// 움직이거나 헤엄치면 그때부터 뗄 때까지 달리기로, 가만히 서 있는 동안은 커서 풀기로 본다.
+        /// </summary>
+        public bool IsRunKeyHeld
+        {
+            get
+            {
+                // 커서 쪽과 이동 쪽 중 어느 것이 먼저 물어도 같은 답이 나오도록 프레임마다 한 번만 정한다.
+                if (runKeyFrame == Time.frameCount)
+                    return runKeyHeld;
+                runKeyFrame = Time.frameCount;
+
+                bool moving = Input.GetAxisRaw("Horizontal") != 0f || Input.GetAxisRaw("Vertical") != 0f;
+                runKeyHeld = RunStamina.KeyMeansRun(
+                    runKeyHeld, isActiveAndEnabled && Input.GetKey(runKey), moving || IsSwimming);
+                return runKeyHeld;
+            }
+        }
+
+        private int runKeyFrame = -1;
+        private bool runKeyHeld;
+
+        // 뭍에서부터 쥐고 온 보조 잠수 키(달리기와 같은 Shift). 한 번 떼기 전에는 잠수로 치지 않는다.
+        private bool diveKeyCarriedIn;
+
+        /// <summary>지금 헤엄치는 중인가(떠 있거나 잠수 중). 바닥을 딛고 얕은 물을 걷는 동안은 false다.</summary>
+        public bool IsSwimming { get; private set; }
+
+        /// <summary>헤엄치면서 앞뒤좌우로 나아가는 중인가. 손 동작(HeldToolView)이 팔을 저을 때 본다.</summary>
+        public bool IsSwimStroking { get; private set; }
+
+        /// <summary>물속에 잠수해 있는 중인가. 수면에 떠 있는 동안은 false다.</summary>
+        public bool IsDiving { get; private set; }
+
+        private Vector3 swimVelocity;
+
+        // 헤엄치다 턱(갑판, 바위)에 올라서는 동작. 남은 시간이 0이면 오르는 중이 아니다.
+        private const float LedgeReach = 1.5f;        // 수면에서 이 높이까지 올라설 수 있다(m)
+        private const float LedgeClimbSpeed = 2.4f;
+        private const float LedgePushSeconds = 0.3f;  // 턱 높이에 이른 뒤 앞으로 밀고 들어가는 시간
+        private float ledgeTimer;
+        private float ledgeTopY;
+
+        private const float SwimNearPlane = 0.1f;
+        private Camera viewCamera;
+        private float normalNearPlane; // 헤엄치는 동안만 0보다 크다. 되돌릴 원래 값이다
         private float cameraPitch = 0f;
 
         /// <summary>
@@ -205,6 +271,37 @@ namespace MakeGame.Player
         private Vector3 dodgeDirection;
         private float throwCooldownTimer;
 
+        // 물속 대시. 헤엄치기 이동(HandleSwimMove) 안에서만 쓴다.
+        private const float SwimDashSeconds = 0.35f;
+        private const float SwimDashSpeed = 9f;
+        private const float SwimDashStamina = 0.15f;
+        private float swimDashTimer;
+        private Vector3 swimDashDirection;
+
+        // 맞았을 때 밀려나는 속도와 화면 기울기. 둘 다 스스로 잦아든다.
+        private Vector3 pushVelocity;
+        private Vector2 viewKick;          // x = 위아래, y = 옆 기울기(도)
+        private bool viewKicked;
+
+        /// <summary>구르거나 물속에서 대시하는 중이라 공격을 피하는가.</summary>
+        public bool IsEvading => dodgeActiveTimer > 0f || swimDashTimer > 0f;
+
+        /// <summary>센 공격에 기력을 쓴다. 지쳐 있으면 false다.</summary>
+        public bool TrySpendStamina(float amount) => stamina.TrySpend(amount);
+
+        /// <summary>맞아서 밀려난다. 배를 모는 동안에는 자리를 지킨다.</summary>
+        public void AddPush(Vector3 velocity)
+        {
+            if (!MovementSuspended)
+                pushVelocity = velocity;
+        }
+
+        /// <summary>화면을 잠깐 기울인다. 조준은 바뀌지 않고 곧 제자리로 돌아온다.</summary>
+        public void AddViewKick(float pitch, float roll)
+        {
+            viewKick = Vector2.ClampMagnitude(viewKick + new Vector2(pitch, roll), 5f);
+        }
+
         // ── [설정 - 난이도] 배율을 곱하기 전의 기준 감소 속도. 한 번만 기억하고 항상 여기에 곱한다
         //    (ApplyDifficultyToSurvival 주석 - 현재 값에 곱하면 배율이 누적된다).
         private bool difficultyBaseCaptured;
@@ -232,6 +329,11 @@ namespace MakeGame.Player
 
             // 인벤토리/스킬 참조가 전부 확정된 **뒤에** 붙인다(그 둘을 그대로 넘겨주기 때문이다).
             HookFishing();
+
+            var combat = GetComponent<PlayerCombat>();
+            if (combat == null)
+                combat = gameObject.AddComponent<PlayerCombat>();
+            combat.Configure(this, inventory, playerSkills, cameraTransform);
 
             // [설정] 난이도가 바뀌면 즉시 허기/갈증 감소 속도를 다시 계산한다. 설정 창이 닫혀 있는
             // 동안에는 아무도 발행하지 않으므로 비용이 0이다(GameSettings.Changed 주석).
@@ -437,6 +539,7 @@ namespace MakeGame.Player
         private void Update()
         {
             HandleLook();
+            UpdateViewKick();
             // 전투 입력은 반드시 HandleMove보다 **먼저** 돈다. 이 프레임에 시작된 구르기가
             // 같은 프레임의 이동에 바로 반영돼야 입력 지연(1프레임)이 생기지 않는다.
             HandleCombatInput();
@@ -510,8 +613,8 @@ namespace MakeGame.Player
         }
 
         /// <summary>
-        /// 회피 구르기를 시작한다. 무적 프레임은 **일부러 넣지 않는다**(감독 지시 - 판정이 복잡해진다).
-        /// 회피의 가치는 "짧은 시간에 3.6m를 벌어 곰의 앞발 사거리 2.8m 밖으로 나간다"는 거리 자체이고,
+        /// 회피 구르기를 시작한다. 구르는 동안에는 공격이 빗나가고(IsEvading), 그렇게 피하면 다음 공격이
+        /// 강해진다(PlayerCombat.TryEvade). 3.6m를 벌어 곰의 앞발 밖으로 나가는 거리도 회피의 몫이고,
         /// 대가는 (1) 직후 경직, (2) 쿨다운, (3) 허기/갈증 소모 세 가지다.
         ///
         /// 허기/갈증을 대가로 삼은 것은 이 프로젝트에 스태미나가 없기 때문이고, 선례는
@@ -524,11 +627,13 @@ namespace MakeGame.Player
             if (dodgeCooldownTimer > 0f || dodgeActiveTimer > 0f || dodgeRecoveryTimer > 0f)
                 return;
 
-            // **수영 중에는 구를 수 없다(판단).** 물속 이동(HandleSwimMove)은 중력도 접지도 쓰지 않는
-            // 완전히 다른 경로라, 대시 벡터를 얹으면 수면 위로 튀어 오르거나 지형을 통과한다.
-            // "약하게 허용"은 그 두 경로를 섞어야 해서 이번 범위에서는 넣지 않았다 - 토글로 남겨 두면
-            // 켰을 때 대가(허기/갈증·쿨다운)만 나가고 아무 일도 안 일어나는 죽은 스위치가 된다.
-            if (transform.position.y < CurrentWaterSurfaceY())
+            // 물속에서는 구르는 대신 짧게 대시한다. 수면에 떠 있을 때는 물 위로 튀어 오르므로 하지 않는다.
+            if (IsDiving)
+            {
+                TryStartSwimDash();
+                return;
+            }
+            if (IsSwimming || CurrentWaterSurfaceY() - transform.position.y > 0.5f)
                 return;
 
             // 공중 회피 금지 - 뛰어오른 김에 거리를 버는 것은 회피가 아니라 이단 점프가 된다.
@@ -558,6 +663,22 @@ namespace MakeGame.Player
                 survivalStats.hunger = Mathf.Max(0f, survivalStats.hunger - Mathf.Max(0f, dodgeHungerCost));
                 survivalStats.thirst = Mathf.Max(0f, survivalStats.thirst - Mathf.Max(0f, dodgeThirstCost));
             }
+        }
+
+        /// <summary>
+        /// 잠수 중의 회피. 헤엄치던 방향(가만히 있으면 보는 방향)으로 짧게 치고 나간다.
+        /// 구르기와 쿨다운을 함께 쓰고 기력을 조금 쓴다. 실제 이동은 HandleSwimMove가 한다.
+        /// </summary>
+        private void TryStartSwimDash()
+        {
+            if (cameraTransform == null || !stamina.TrySpend(SwimDashStamina))
+                return;
+            Vector3 direction = transform.right * Input.GetAxisRaw("Horizontal")
+                + cameraTransform.forward * Input.GetAxisRaw("Vertical");
+            swimDashDirection = direction.sqrMagnitude > 0.01f ? direction.normalized : cameraTransform.forward;
+            swimDashTimer = SwimDashSeconds;
+            dodgeCooldownTimer = dodgeCooldownSeconds;
+            MakeGame.Systems.CombatSounds.Play(MakeGame.Systems.CombatSound.WaterRush, 0.6f, 1.3f);
         }
 
         /// <summary>
@@ -629,6 +750,7 @@ namespace MakeGame.Player
 
             MakeGame.Systems.ThrownWeapon.Launch(data, spear.remainingUses, !broken,
                 origin, direction, speed, damage, waterY, inventory, playerSkills, transform);
+            MakeGame.Systems.HeldToolView.NotifyThrow(); // 손이 비었다가 다음 무기를 든다(보여 주기 전용)
 
             throwCooldownTimer = Mathf.Max(0.1f, throwCooldownSeconds);
         }
@@ -716,18 +838,30 @@ namespace MakeGame.Player
             }
         }
 
+        /// <summary>맞거나 때린 순간의 화면 기울기를 조준 각도 위에 얹고 서서히 되돌린다.</summary>
+        private void UpdateViewKick()
+        {
+            if (cameraTransform == null || Time.timeScale <= 0f)
+                return;
+            viewKick *= Mathf.Exp(-9f * Time.deltaTime);
+            bool kicked = viewKick.sqrMagnitude > 0.0025f;
+            if (!kicked && !viewKicked)
+                return;
+            viewKicked = kicked;
+            cameraTransform.localEulerAngles = kicked
+                ? new Vector3(cameraPitch + viewKick.x, 0f, viewKick.y)
+                : new Vector3(cameraPitch, 0f, 0f);
+        }
+
         /// <summary>
-        /// 지금 발밑의 수면 높이(m). 파도 연동이 켜져 있으면 평평한 waterLevel 대신 그 지점의 파고를 쓴다.
+        /// 지금 발밑의 수면 높이(m). 파도 연동이 켜져 있으면 화면에 그려지는 파도 높이를 쓴다.
         ///
-        /// **평균 해수면은 waterLevel 그대로 두고 파도 "편차"만 더한다**(SampleHeight가 아니라
-        /// SampleWaveOffset을 쓰는 이유). PlayerController.waterLevel은 씬 직렬화 값(0)이고
-        /// WorldMapManager.seaLevel과 별개의 필드이므로, 절대 높이를 통째로 갈아치우면 두 값이
-        /// 갈라진 구성에서 수영 판정 기준이 조용히 바뀐다. 편차만 얹으면 기존 기준선이 100% 보존된다.
+        /// 떠 있을 때 눈이 수면에서 0.4m밖에 떨어져 있지 않으므로, 판정용 파형이 아니라 **보이는 수면**
+        /// (OceanWaves.VisualSurfaceY, 섬 물가에서는 0으로 잦아든다)을 따라가야 화면이 물에 잠기지 않는다.
         ///
-        /// **적용 범위(경계)**: 이 값은 오직 HandleMove의 수영/보행 전환에만 쓴다.
-        ///  * 산소·잠수·에어포켓 판정(PushAirPocketState, SurvivalTickDriver.IsUnderwater)은 그대로
-        ///    평평한 waterLevel을 쓴다 - 요청 범위 밖이고, 그쪽은 머리 높이 기준이라 파도를 태우면
-        ///    수면 근처에서 산소가 깜빡인다.
+        /// **적용 범위(경계)**: 헤엄/걷기 전환과 떠 있는 높이에 쓴다. 산소 판정(SurvivalTickDriver)도 같은
+        /// 수면을 본다.
+        ///  * 에어포켓 판정(PushAirPocketState)은 평평한 waterLevel을 쓴다.
         ///  * 월드 생성 경로(IslandMeshGenerator.Vegetation의 VegetationSeaLevelY, SeabedFloraSpawner ·
         ///    UnderwaterCaveSpawner의 seaLevel, HazardSpawner의 육상 판정)의 **평면 해수면 가정은
         ///    한 글자도 건드리지 않았다.** 그쪽에 파도를 넣으면 같은 worldSeed에서 배치가 달라져
@@ -739,15 +873,25 @@ namespace MakeGame.Player
                 return waterLevel;
 
             return waterLevel
-                + MakeGame.Systems.OceanWaves.SampleWaveOffset(transform.position) * oceanWaveFollowScale;
+                + (MakeGame.Systems.OceanWaves.VisualSurfaceY(transform.position, waterLevel) - waterLevel)
+                * oceanWaveFollowScale;
         }
 
         /// <summary>
         /// WASD 입력으로 수평 이동을 처리하고, 중력/점프로 수직 이동을 처리한다.
-        /// 골절 상태이면 이동 속도가 느려진다. 해수면보다 낮은 위치(섬 밖 바다)에서는 수영 모드로 전환된다.
+        /// 골절 상태이면 이동 속도가 느려진다. 얕은 물에서는 바닥을 딛고 느리게 걷고, 가슴까지 잠기면 헤엄친다.
         /// </summary>
         private void HandleMove()
         {
+            // 몸체가 꺼져 있으면(순간 이동 중이거나 시험 도구가 끈 경우) Move가 오류만 낸다.
+            if (!controller.enabled)
+                return;
+
+            UpdateSprint();
+            bool diveAltHeld = Input.GetKey(diveKeyAlt);
+            if (!IsSwimming || !diveAltHeld)
+                diveKeyCarriedIn = diveAltHeld;
+
             // [뗏목 조종] 이동 권한을 넘긴 동안에는 WASD/점프를 아예 읽지 않는다. 같은 키가 배 조종에
             // 쓰이므로 여기서 소비하면 갑판 위를 걸어 나가면서 배도 돌아간다. 자세 유지는 전적으로
             // RaftStructure.CarryRider가 맡는다(그쪽이 뗏목 로컬 좌표를 보존해 Move를 부른다).
@@ -755,6 +899,7 @@ namespace MakeGame.Player
             {
                 // 중력 누적을 비워 둔다 - 조종을 그만두는 순간 그동안 쌓인 낙하 속도로 갑판을 뚫지 않게.
                 verticalVelocity = Vector3.zero;
+                StopSwimming();
                 return;
             }
 
@@ -775,14 +920,25 @@ namespace MakeGame.Player
             float h = Input.GetAxis("Horizontal");
             float v = Input.GetAxis("Vertical");
 
-            if (transform.position.y < CurrentWaterSurfaceY())
+            float submersion = CurrentWaterSurfaceY() - transform.position.y;
+            bool wasSwimming = IsSwimming;
+            IsSwimming = ledgeTimer > 0f
+                || SwimMotion.NextSwimming(IsSwimming, submersion, controller.isGrounded);
+            if (IsSwimming)
             {
                 // 물에 들어가는 순간 구르기는 끝난다. 수영 이동은 중력도 접지도 쓰지 않아
                 // 대시 벡터를 그대로 이어 붙이면 물 위로 튀어 오른다.
                 CancelDodge();
-                HandleSwimMove(h, v);
+                SetSwimNearPlane(true);
+                if (!wasSwimming)
+                    EnterWater();
+                HandleSwimMove(h, v, submersion);
                 return;
             }
+            StopSwimming();
+            speed *= SwimMotion.WadeSpeedFactor(submersion);
+            if (IsSprinting)
+                speed *= runSpeedMultiplier;
 
             // [회피] 구르는 동안에는 WASD를 읽지 않는다(방향은 시작 시점에 고정).
             if (dodgeActiveTimer > 0f)
@@ -804,36 +960,190 @@ namespace MakeGame.Player
                 verticalVelocity.y += gravity * Time.deltaTime;
             }
 
-            Vector3 finalMove = move + verticalVelocity;
+            Vector3 finalMove = move + verticalVelocity + ConsumePush();
             controller.Move(finalMove * Time.deltaTime);
         }
 
+        /// <summary>이번 프레임에 더할 밀려나는 속도. 부를 때마다 잦아든다.</summary>
+        private Vector3 ConsumePush()
+        {
+            Vector3 push = pushVelocity;
+            pushVelocity *= Mathf.Exp(-6f * Time.deltaTime);
+            return push;
+        }
+
         /// <summary>
-        /// 수면 아래(바다)에 있을 때의 이동을 처리한다. 중력 대신 부력이 작용해 가만히 있으면 서서히
-        /// 수면 쪽으로 떠오르고, 점프 키로 위로, diveKey로 더 깊이 잠수할 수 있다.
+        /// 이번 프레임에 달리는지 정하고 기력을 줄이거나 채운다. 앞으로 갈 때만 달린다.
+        /// 헤엄, 뗏목 조종, 구르기, 골절, 무릎보다 깊은 물에서는 달리지 못하고 그동안 기력이 찬다.
+        /// 점프와 헤엄에는 기력을 쓰지 않는다.
         /// </summary>
-        private void HandleSwimMove(float h, float v)
+        private void UpdateSprint()
+        {
+            bool canRun = !MovementSuspended && !IsSwimming
+                && dodgeActiveTimer <= 0f && dodgeRecoveryTimer <= 0f
+                && (survivalStats == null || !survivalStats.hasBrokenBone)
+                && CurrentWaterSurfaceY() - transform.position.y < 0.5f;
+            IsSprinting = stamina.Tick(IsRunKeyHeld && canRun && Input.GetAxis("Vertical") > 0.1f, Time.deltaTime);
+            MakeGame.UI.SurvivalHudUI.SetStamina(stamina.Ratio, stamina.Winded);
+        }
+
+        /// <summary>
+        /// 물에 막 들어왔을 때의 상태를 정한다. 걷던 속도는 이어 가고, 높은 데서 떨어졌으면 그 기세로 잠긴다.
+        /// </summary>
+        private void EnterWater()
+        {
+            Vector3 entry = controller.velocity;
+            float fall = Mathf.Min(0f, verticalVelocity.y);
+            IsDiving = fall < -SwimMotion.PlungeSpeed;
+            swimVelocity = Vector3.ClampMagnitude(new Vector3(entry.x, 0f, entry.z), swimSpeed)
+                + Vector3.up * (IsDiving ? fall * SwimMotion.PlungeKeep : 0f);
+        }
+
+        /// <summary>
+        /// 헤엄칠 때의 이동을 처리한다. 가만히 있으면 가슴까지 잠긴 채 수면에 떠서 파도를 따라 오르내린다.
+        /// diveKey를 누르거나 크게 내려다보며 앞으로 가면 잠수하고, 물속에서는 보는 방향으로 헤엄친다.
+        /// 점프 키로 떠오른다. 상태와 속도 계산은 SwimMotion이 한다.
+        /// </summary>
+        private void HandleSwimMove(float h, float v, float submersion)
         {
             // 오리발(소지 패시브) 보정. 캐시 갱신은 인벤토리 변경 이벤트에서만 일어난다(RefreshPassiveEquipment).
-            // 부력(buoyancy)은 "입력 없이 떠오르는" 수동적인 움직임이라 이동 속도 보정 대상에서 제외한다.
+            // 부력(buoyancy)은 수면 가까이에서 "입력 없이 떠오르는" 수동적인 움직임이라 이동 속도 보정 대상에서 제외한다.
             float finMultiplier = hasSwimFins && finSwimSpeedMultiplier > 0f ? finSwimSpeedMultiplier : 1f;
 
-            Vector3 horizontalMove = (transform.right * h + transform.forward * v).normalized * (swimSpeed * finMultiplier);
+            Vector3 direction = (transform.right * h + transform.forward * v).normalized;
+            float speed = swimSpeed * finMultiplier;
+            IsSwimStroking = direction != Vector3.zero;
 
             float verticalInput = 0f;
             if (Input.GetButton("Jump"))
                 verticalInput += 1f;
-            if (Input.GetKey(diveKey) || Input.GetKey(diveKeyAlt))
+            if (Input.GetKey(diveKey) || (Input.GetKey(diveKeyAlt) && !diveKeyCarriedIn))
                 verticalInput -= 1f;
 
-            // 입력이 없으면 부력으로 서서히 떠오르고, 입력이 있으면 그 방향으로 움직인다.
-            float verticalSpeed = verticalInput != 0f ? verticalInput * swimVerticalSpeed * finMultiplier : buoyancy;
+            IsDiving = SwimMotion.NextDiving(IsDiving, submersion, verticalInput, v, cameraPitch, swimVelocity.y);
+            if (IsDiving)
+            {
+                Vector3 look = cameraTransform != null ? cameraTransform.forward : transform.forward;
+                Vector3 stroke = SwimMotion.Stroke(Vector3.ClampMagnitude(transform.right * h + look * v, 1f),
+                    speed, verticalInput * swimVerticalSpeed * finMultiplier);
+                bool alongFloor = controller.isGrounded && stroke.y < 0f;
+                if (alongFloor)
+                    stroke = SwimMotion.AlongFloor(stroke);
+                if (swimDashTimer > 0f)
+                {
+                    swimDashTimer -= Time.deltaTime;
+                    swimVelocity = swimDashDirection * SwimDashSpeed;
+                }
+                swimVelocity = SwimMotion.DiveVelocity(swimVelocity, stroke, submersion, buoyancy, Time.deltaTime);
+                if (alongFloor)
+                    swimVelocity.y = -0.5f; // 살짝 눌러 두어야 다음 프레임에도 바닥에 닿은 것으로 나온다
+            }
+            else
+            {
+                swimDashTimer = 0f;
+                float bob = Mathf.Sin(Time.time * 2.1f) * 0.05f;
+                float rise = SwimMotion.VerticalSpeed(
+                    submersion, verticalInput, buoyancy, swimVerticalSpeed * finMultiplier, bob);
+                swimVelocity.y = 0f;
+                swimVelocity = SwimMotion.DiveVelocity(swimVelocity, direction * speed, submersion, 0f, Time.deltaTime);
+                swimVelocity.y = rise;
+            }
+            if (TickLedgeClimb(direction, verticalInput < 0f))
+                swimVelocity = direction * speed
+                    + Vector3.up * (transform.position.y < ledgeTopY ? LedgeClimbSpeed : 0f);
 
-            Vector3 finalMove = horizontalMove + Vector3.up * verticalSpeed;
-            controller.Move(finalMove * Time.deltaTime);
+            CollisionFlags hit = controller.Move((swimVelocity + ConsumePush()) * Time.deltaTime);
+            // 벽이나 바닥에 닿으면 막힌 쪽 속도를 버린다. 남겨 두면 돌아설 때 벽에 붙어 있는 느낌이 난다.
+            if (hit != CollisionFlags.None && Time.deltaTime > 0f)
+                swimVelocity = SwimMotion.AfterHit(swimVelocity, controller.velocity);
+            if ((hit & CollisionFlags.Sides) != 0 && ledgeTimer <= 0f && verticalInput >= 0f
+                && FindLedge(direction, submersion))
+                ledgeTimer = LedgePushSeconds;
 
             // 수영 중에는 중력 누적을 초기화해, 물 밖으로 나가는 순간 급격히 낙하하지 않게 한다.
             verticalVelocity = Vector3.zero;
+        }
+
+        /// <summary>헤엄 상태를 푼다. 걷기로 돌아가거나 뗏목 조종에 이동을 넘길 때 부른다.</summary>
+        private void StopSwimming()
+        {
+            IsSwimming = false;
+            IsSwimStroking = false;
+            IsDiving = false;
+            swimDashTimer = 0f;
+            ledgeTimer = 0f;
+            SetSwimNearPlane(false);
+        }
+
+        /// <summary>
+        /// 헤엄치는 동안 카메라의 가까운 면을 당긴다. 눈이 수면에 가까워, 원래 거리로는 내려다볼 때
+        /// 화면 아래쪽이 수면을 뚫어 물이 사라져 보인다. 헤엄을 마치면 원래 값으로 되돌린다.
+        /// </summary>
+        private void SetSwimNearPlane(bool swimming)
+        {
+            if (swimming == (normalNearPlane > 0f) || cameraTransform == null)
+                return;
+            if (viewCamera == null && !cameraTransform.TryGetComponent(out viewCamera))
+                return;
+
+            if (swimming)
+            {
+                normalNearPlane = viewCamera.nearClipPlane;
+                viewCamera.nearClipPlane = Mathf.Min(normalNearPlane, SwimNearPlane);
+            }
+            else
+            {
+                viewCamera.nearClipPlane = normalNearPlane;
+                normalNearPlane = 0f;
+            }
+        }
+
+        /// <summary>
+        /// 턱에 올라서는 중이면 남은 시간을 줄이고 true를 돌려준다. 턱 높이에 이르기 전에는 시간을 줄이지 않는다.
+        /// 키를 놓거나 잠수하거나, 턱이 사라지면(뗏목이 떠나면) 그만둔다.
+        /// </summary>
+        private bool TickLedgeClimb(Vector3 direction, bool diving)
+        {
+            if (ledgeTimer <= 0f)
+                return false;
+
+            if (direction == Vector3.zero || diving)
+            {
+                ledgeTimer = 0f;
+                return false;
+            }
+
+            if (transform.position.y >= ledgeTopY)
+                ledgeTimer -= Time.deltaTime;
+            else if (!FindLedge(direction, CurrentWaterSurfaceY() - transform.position.y))
+                ledgeTimer = 0f;
+            return ledgeTimer > 0f;
+        }
+
+        /// <summary>
+        /// 나아가는 쪽 바로 앞에 딛고 올라설 턱이 있는지 위에서 아래로 재고, 있으면 그 높이를 ledgeTopY에 적는다.
+        /// 수면 위 LedgeReach보다 높은 것, 계단처럼 그냥 넘을 수 있는 것, 살아 있는 짐승의 등은 턱이 아니다.
+        /// </summary>
+        private bool FindLedge(Vector3 direction, float submersion)
+        {
+            if (direction == Vector3.zero || !SwimMotion.CanClimbOut(submersion))
+                return false;
+
+            float feetY = transform.position.y;
+            float topY = Mathf.Max(feetY, feetY + submersion) + LedgeReach;
+            Vector3 origin = transform.position + direction * (controller.radius + 0.35f);
+            origin.y = topY;
+            float reach = topY - feetY - controller.stepOffset;
+            if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, reach,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return false;
+            if (hit.normal.y < 0.7f
+                || hit.collider.GetComponentInParent<MakeGame.Systems.HazardSource>() != null
+                || hit.collider.GetComponentInParent<MakeGame.Systems.HuntableCreature>() != null)
+                return false;
+
+            ledgeTopY = hit.point.y + 0.05f;
+            return true;
         }
     }
 }

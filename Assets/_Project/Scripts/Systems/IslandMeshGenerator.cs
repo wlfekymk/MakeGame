@@ -6,8 +6,7 @@ namespace MakeGame.Systems
 {
     /// <summary>
     /// 섬 지형용 절차적 메시를 생성하는 유틸리티.
-    /// 밋밋한 원기둥 플레이스홀더 대신, 중심이 살짝 높고 가장자리로 갈수록 완만하게 낮아지며
-    /// 약간의 굴곡(펄린 노이즈)이 있는, 실제로 걸어다닐 수 있는 낮은 언덕 모양의 지형을 만든다.
+    /// 높이는 IslandTerrainShape(봉우리, 능선, 절벽, 만), 정점 배치는 IslandGroundGrid가 정하고 여기서 메시로 묶는다.
     ///
     /// [B5 확장 - "민둥산" 해소] 지형 메시 생성에 더해, 그 위에 얹는 지면 구분(해안 모래 / 내륙 풀)과
     /// 초목(야자수·덤불·풀포기) 배치도 이 클래스가 담당한다. ArtDirection.md 0장이 "정점을 직접 찍는
@@ -16,79 +15,6 @@ namespace MakeGame.Systems
     /// </summary>
     public static partial class IslandMeshGenerator
     {
-        // ── [B22 물가 전이] 해안선을 원이 아니게 만드는 상수 ───────────────────────────
-        // 문제: 예전 높이식은 가장자리(t=1)에서 baseHeight도 노이즈도 정확히 0이라, 지형이
-        // **반지름 R의 완벽한 원 위에서 해수면(y=0)과 정확히 만났다.** 바다 평면도 y=0 불투명이라
-        // 모래와 바다가 자로 그은 원에서 딱 잘렸다("물가가 잘린다" 신고의 실체).
-        // 조치: 바깥 ShoreBandFraction 구간을 해수면 **아래로** 내리고, 그 구간에서만 살아나는
-        // 별도 펄린을 더한다. 그러면 눈에 보이는 물가는 메시의 바깥 테두리가 아니라
-        // **y=0 등고선**이 되고, 그 등고선은 노이즈 때문에 각도마다 들쭉날쭉해진다.
-        // 바깥 테두리(y<0)는 불투명한 바다 평면 아래에 잠겨 보이지 않는다.
-        //
-        // 중요: 메시의 **XZ 반경은 1mm도 바뀌지 않는다.** 정점 개수/인덱스/UV/삼각형 감는 방향도
-        // 그대로다. 즉 콜라이더 footprint·스포너 산포 반경(0.8R)·TerrainSampler 스냅은 전부 무영향이고,
-        // 바뀌는 것은 바깥 12% 구간의 y뿐이다(0.8R 지점은 shoreT=0이라 예전 값과 비트 단위로 동일).
-        /// <summary>해수면 아래로 내리기 시작하는 바깥 구간의 비율(t 기준). 0.12 = 바깥 12%.</summary>
-        private const float ShoreBandFraction = 0.12f;
-
-        /// <summary>메시 바깥 테두리(t=1)가 해수면 아래로 내려가는 깊이(m).</summary>
-        private const float ShoreSubmergeDepth = 1.8f;
-
-        /// <summary>물가 등고선을 흔드는 펄린의 주파수. 0.035 ≈ 격자 29m라 큰 섬에서도 만(灣)처럼 읽힌다.</summary>
-        private const float ShoreNoiseScale = 0.035f;
-
-        /// <summary>물가 등고선을 흔드는 진폭(m). 클수록 해안선이 더 들쭉날쭉해진다.</summary>
-        private const float ShoreNoiseAmplitude = 1.4f;
-
-        // ── [B46 섬별 시드] 노이즈 오프셋을 섬마다 갈라 놓는 장치 ────────────────────────
-        // 문제: 위 두 펄린은 **섬 로컬 좌표**에 고정 오프셋(+1000 / +517)을 더해 찍는다. 섬 오브젝트의
-        // 월드 위치는 메시에 전혀 들어가지 않으므로(정점은 원점 대칭으로 굽고 오브젝트만 옮긴다 -
-        // CreateProceduralIslandTerrain), **반지름·링·세그먼트가 같은 섬은 지형 메시가 비트 단위로 동일**했다.
-        // 씬의 섬 9개는 규모가 4종뿐이라 실제로 같은 모양이 여러 개 있었다.
-        //
-        // 조치: 오프셋만 섬마다 다르게 준다. **형태 언어(코사인 낙차·1옥타브 펄린·해안 잠수)는 한 줄도
-        // 바꾸지 않는다** - 옥타브/능선/석호는 다음 배치다. 즉 "같은 언어로 쓴 다른 문장"이 된다.
-        //
-        // ★ 난수 소비 0 ★ System.Random을 단 한 번도 건드리지 않는다. 오프셋은 (worldSeed, islandId)만
-        // 입력으로 받는 **순수 해시**다. 스포너가 쓰는 섬별 스트림은 이 파일을 거치지 않고, 지형 생성은
-        // 어떤 rng도 넘겨받지 않으므로 자원·위험요소의 추첨 순서가 한 칸도 밀리지 않는다
-        // (HazardSpawner.IsBearCubIndividual가 같은 제약을 같은 방법으로 지킨다 - 그쪽이 선례다).
-
-        /// <summary>
-        /// noiseSeed 인자를 생략했을 때의 센티널. 이 값이면 오프셋이 예전 상수(1000 / 517)로 고정되어
-        /// **예전과 비트 단위로 동일한 메시**가 나온다(회귀 안전장치). ComputeNoiseSeed는 이 값을 절대 돌려주지 않는다.
-        /// </summary>
-        public const int LegacyNoiseSeed = int.MinValue;
-
-        /// <summary>
-        /// 오프셋이 흩어지는 폭(노이즈 입력 단위). Unity Mathf.PerlinNoise는 순열표가 256 주기라
-        /// 이보다 크게 잡아도 실효 오프셋은 256으로 접힌다 - 그래서 정확히 한 주기를 쓴다.
-        /// noiseScale 0.05 기준 1단위 = 20m이므로, 지형 노이즈에서 256단위는 5,120m다.
-        /// 가장 큰 섬(지름 400m = 20단위)도 서로 겹치지 않을 자리가 넉넉하다.
-        /// </summary>
-        private const float NoiseOffsetSpan = 256f;
-
-        /// <summary>
-        /// (worldSeed, islandId)에서 지형 노이즈 시드를 결정적으로 유도한다. **난수를 소비하지 않는 순수 함수다.**
-        /// 같은 월드를 다시 열면 같은 섬이 항상 같은 지형으로 나온다.
-        ///
-        /// 해시는 두 소수 곱 → xorshift-곱 마무리(FNV/Murmur 계열 finalizer)다. worldSeed와 islandId가
-        /// 둘 다 작은 정수라 단순 덧셈만으로는 상관이 남는다(HazardSpawner.IsBearCubIndividual와 같은 근거).
-        /// SeededRandomExtensions.CreateForSalt와 같은 (worldSeed, salt) 규약을 따르되, 그쪽은 System.Random을
-        /// **만들어** 돌려주므로 여기서는 쓸 수 없다 - 지형은 난수 스트림을 하나도 만들지 않는 것이 요건이다.
-        /// </summary>
-        /// <remarks>
-        /// [B54 아키타입] 식을 IslandArchetypes.SeedKey로 옮기고 여기서는 위임만 한다(값은 비트 단위로 동일).
-        /// 옮긴 이유: GenerateIslandMesh는 (worldSeed, islandId)를 모르고 **noiseSeed만** 받는데
-        /// (호출부 WorldMapManager는 이번 배치의 편집 범위 밖이라 인자를 늘릴 수 없다), 거기서도
-        /// 아키타입 고도 계수를 적용해야 한다. noiseSeed = SeedKey이므로 IslandArchetypes.FromSeedKey가
-        /// 같은 아키타입을 되찾아 준다 - 두 곳이 각자 해시를 복붙하면 언젠가 반드시 어긋나므로 위임한다.
-        /// </remarks>
-        public static int ComputeNoiseSeed(int worldSeed, int islandId)
-        {
-            return IslandArchetypes.SeedKey(worldSeed, islandId);
-        }
-
         // ═══════════════════════════════════════════════════════════════════════════
         //  [B54 섬 유형(아키타입)] 섬 오브젝트 → 아키타입/파라미터 (난수 소비 0)
         // ═══════════════════════════════════════════════════════════════════════════
@@ -161,94 +87,6 @@ namespace MakeGame.Systems
             }
         }
 
-        /// <summary>시드와 축별 salt를 섞어 [0, NoiseOffsetSpan) 구간의 오프셋 하나를 만든다(난수 소비 0).</summary>
-        private static float NoiseOffsetFromSeed(int noiseSeed, uint axisSalt)
-        {
-            unchecked
-            {
-                uint h = (uint)noiseSeed ^ axisSalt;
-                h ^= h >> 16;
-                h *= 0x7FEB352Du;
-                h ^= h >> 15;
-                h *= 0x846CA68Bu;
-                h ^= h >> 16;
-                // 정수 오프셋만 쓰면 펄린 격자가 섬마다 똑같이 정렬돼 "격자 위상"까지 같아진다.
-                // 24비트를 실수로 펴서 소수부까지 갈라 놓는다(오프셋일 뿐이라 형태 언어는 그대로다).
-                return (h & 0xFFFFFFu) / (float)0x1000000u * NoiseOffsetSpan;
-            }
-        }
-
-        // ═══════════════════════════════════════════════════════════════════════════
-        //  [B47 형태 언어] 프로파일 8종 — "원판 하나"를 조각 가능한 높이장으로 바꾼다
-        // ═══════════════════════════════════════════════════════════════════════════
-        //
-        // 문제(B46 이후 남은 것): 섬마다 노이즈 오프셋은 갈렸지만 **형태 언어가 얕아서** 실기에서 거의
-        // 같아 보였다. 반지름은 t·radius(완벽한 원), 높이는 maxHeight·cos(t·π/2)(회전 대칭 돔 하나),
-        // 노이즈는 1옥타브에 내륙 표준편차 0.25m — 90m 섬에서 눈높이로는 평지다.
-        //
-        // ★ 이번 조치의 핵심 원칙: 메시 토폴로지는 한 줄도 바꾸지 않는다. **높이만 조각한다.** ★
-        // 이 메시는 (중심 + 링 × 세그먼트) 부채꼴 원판이고, 그 토폴로지를 유지한 채 높이를 해수면
-        // 아래로 내리면 그 부분이 곧 바다가 된다(바다 평면은 y=0 불투명이라 y<0은 보이지 않는다).
-        // 사용자가 요청한 것 전부가 이것만으로 표현된다:
-        //   가운데 물길 → 섬을 가로지르는 골짜기를 y<0까지 내린다
-        //   반달/초승달 → 한쪽을 크게 파낸다(q 를 국소적으로 부풀리는 "만")
-        //   석호/환초   → 중간 반지름을 올리고 중심을 내린다
-        //   길쭉한 섬   → 이방성 감쇠
-        //   쌍봉        → 돔 중심 2개
-        // 마칭스퀘어·격자 재작성 같은 개조는 하지 않는다. 정점 수·인덱스·UV·삼각형 감는 방향·XZ 반경은
-        // 이전 배치와 **1mm도 바뀌지 않는다** — 바뀌는 것은 y뿐이다. 따라서 콜라이더 footprint,
-        // 스포너 산포 반경(0.8R), TerrainSampler 스냅, 지면 캡(BuildCapLayer가 이 메시를 잘라 쓴다)의
-        // 전제가 전부 그대로 성립한다.
-        //
-        // ★ 난수 소비 0 (B46과 같은 제약, 같은 방법) ★
-        // 프로파일 선택도 파라미터 지터도 전부 (worldSeed, islandId) 순수 해시다. System.Random을
-        // 만들지도 소비하지도 않는다. 한 번이라도 추첨을 더 하면 IslandResourceSpawner의
-        // 월드 배치 재현성(같은 시드 = 같은 월드)이 깨진다.
-        // (세이브 키는 v2부터 안정 해시라 세이브 자체는 안 깨진다 - SaveData.StableSpawnKey 참고.)
-        //
-        // ★ 자원이 물에 빠지지 않게 하는 제약 ★
-        // 자원/위험요소는 산포 반지름 0.8R 안에 **지형과 무관하게** 뿌려진다(IslandResourceSpawner는
-        // 지형을 보지 않는다). 그래서 아래 8종은 전부 "0.8R 원 안의 육지 비율(y>0) ≥ 70%"를 만족하도록
-        // 튜닝했다. 물 지형(수로·만·석호)은 폭을 좁게 잡거나 산포 원 바깥으로 밀어냈다.
-        // 실측치는 Tools/terrain/preview.py 가 출력한다(파라미터를 고치면 반드시 다시 돌려서 확인해라):
-        //   P0 초원 98% / P1 단봉 91% / P2 쌍봉 94% / P3 초승달 75% /
-        //   P4 수로 82% / P5 석호 86% / P6 능선 95% / P7 고원 96%
-        //
-        // ★ 경사 상한 ★ PlayerController의 slopeLimit은 45도다. 메시 정점 격자에서 잰 육지 최대 경사는
-        // P7(고원+절벽)의 53도를 빼면 전부 30도 미만이고, P7의 53도는 **의도한 절벽**이다.
-        // 그 섬도 방위각의 85%에서 45도를 넘지 않는 접근로가 있다(메사 가장자리 폭을 절벽 방향
-        // mesaSoftMin=0.09, 반대 방향 mesaSoftMax=1.70으로 비대칭으로 잡은 것이 그 우회로다).
-
-        /// <summary>프로파일 개수. islandId 0은 항상 0번(가장 완만한 프로파일)이다.</summary>
-        public const int ShapeProfileCount = 8;
-
-        /// <summary>q(프로파일 해안선 기준 정규화 반경)가 1을 넘어선 뒤 1당 더 내려가는 깊이(m).</summary>
-        private const float ShelfDropPerQ = 3.2f;
-
-        /// <summary>위 추가 하강의 상한(m). 메시 테두리가 바다 평면 아래에 확실히 잠기게만 하면 된다.</summary>
-        private const float ShelfDropMax = 9.0f;
-
-        /// <summary>시드와 salt를 섞어 [0,1) 스칼라 하나를 만든다(난수 소비 0, NoiseOffsetFromSeed와 같은 finalizer).</summary>
-        private static float Hash01FromSeed(int noiseSeed, uint salt)
-        {
-            unchecked
-            {
-                uint h = (uint)noiseSeed ^ salt;
-                h ^= h >> 16;
-                h *= 0x7FEB352Du;
-                h ^= h >> 15;
-                h *= 0x846CA68Bu;
-                h ^= h >> 16;
-                return (h & 0xFFFFFFu) / (float)0x1000000u;
-            }
-        }
-
-        /// <summary>Hash01FromSeed를 [lo, hi) 구간으로 편 것.</summary>
-        private static float HashRangeFromSeed(int noiseSeed, uint salt, float lo, float hi)
-        {
-            return lo + (hi - lo) * Hash01FromSeed(noiseSeed, salt);
-        }
-
         /// <summary>uint 하나를 섞는다(위 두 함수와 같은 finalizer). 프로파일 순열 셔플에만 쓴다.</summary>
         private static uint Mix32(uint h)
         {
@@ -260,49 +98,6 @@ namespace MakeGame.Systems
                 h *= 0x846CA68Bu;
                 h ^= h >> 16;
                 return h;
-            }
-        }
-
-        /// <summary>
-        /// (worldSeed, islandId)에서 지형 프로파일 번호를 고른다. **난수를 소비하지 않는 순수 함수다.**
-        ///
-        ///  · islandId 0(시작 섬)은 **항상 0번 = 가장 완만한 프로파일**이다. 튜토리얼 구간이고
-        ///    사용자가 여기서 처음 집을 짓는다. 경비행기 잔해(+6,-4)·배 작업대(-6,-3)가 중심 근처에
-        ///    고정 배치되므로 중심부가 평평해야 한다는 제약도 여기서 지킨다.
-        ///  · islandId 1~7은 나머지 7종의 **worldSeed 의존 순열**을 받는다. 단순 해시로 고르면 섬 9개
-        ///    중 같은 프로파일이 여러 개 나올 수 있는데(생일 문제), 순열이면 첫 8개 섬이 서로 다른
-        ///    프로파일을 받는 것이 보장된다 — "섬마다 다르게"라는 요구에 직접 대응하는 부분이다.
-        ///  · islandId 8 이상은 순수 해시로 1~7 중 하나를 고른다(현재 씬은 섬 9개라 여기 오는 것은 1개다).
-        /// </summary>
-        public static int SelectShapeProfile(int worldSeed, int islandId)
-        {
-            if (islandId <= 0)
-                return 0;
-
-            unchecked
-            {
-                if (islandId < ShapeProfileCount)
-                {
-                    // Fisher-Yates. 셔플 시드는 worldSeed만 쓰므로, 같은 월드에서 어떤 섬이 물어도
-                    // 같은 순열이 재현된다(섬마다 따로 계산해도 결과가 일관된다).
-                    var pool = new int[ShapeProfileCount - 1];
-                    for (int i = 0; i < pool.Length; i++)
-                        pool[i] = i + 1;
-
-                    uint h = Mix32((uint)worldSeed ^ 0x2545F491u);
-                    for (int i = pool.Length - 1; i > 0; i--)
-                    {
-                        h = Mix32(h ^ 0x9E3779B9u);
-                        int j = (int)(h % (uint)(i + 1));
-                        int tmp = pool[i];
-                        pool[i] = pool[j];
-                        pool[j] = tmp;
-                    }
-                    return pool[islandId - 1];
-                }
-
-                uint g = Mix32((uint)(worldSeed * 40503) ^ (uint)(islandId * 2654435761u));
-                return 1 + (int)(g % (uint)(ShapeProfileCount - 1));
             }
         }
 
@@ -440,6 +235,9 @@ namespace MakeGame.Systems
                  + 0.040f * high1 + 0.030f * high2;
         }
 
+        /// <summary>모래와 풀 덮개를 지형 위로 띄우는 높이(m). 덮개 위에 놓는 소품도 이만큼 올린다.</summary>
+        public const float GroundCapOffset = 0.08f;
+
         /// <summary>
         /// 섬 로컬 (x, z)에서의 잔디/모래 경계 높이(m) = 섬별 grassLine + 굽이 3층.
         /// 삼각형 디더는 **들어가지 않는다** - 경계를 실제로 잘라 만들기 때문에(BuildCapLayer)
@@ -459,587 +257,31 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 지형 조각에 쓰는 파라미터 묶음. 좌표/반경/폭은 **반지름 R 대비 비율**, 높이/깊이는
-        /// **maxHeight 대비 비율**이다(그래서 섬 규모가 달라도 형태가 그대로 확대·축소된다).
+        /// 섬 지면 메시를 만든다. 높이는 IslandTerrainShape, 정점 배치는 IslandGroundGrid가 정한다.
         ///
-        /// Tools/terrain/preview.py 의 Profile 클래스와 필드가 1:1로 대응한다. 한쪽만 고치면 미리보기가
-        /// 거짓말을 하게 되므로 반드시 함께 고쳐라.
+        /// 물가(y = 0)까지의 수평 거리도 여기서 구해 UV2에 싣는다. x = 부호 있는 거리(m, + 뭍 / - 물속),
+        /// y = 해수면 기준 높이(m)이고 MGShoreline이 파도와 젖음을 이 값으로 그린다. 같은 계산에서 나온
+        /// 해안선 조각은 마루 리본(ShorelineRibbon)이 쓰도록 메시에 묶어 둔다.
         /// </summary>
-        public sealed class IslandShapeProfile
+        public static Mesh GenerateIslandMesh(IslandTerrainShape shape, IslandGroundGrid grid)
         {
-            /// <summary>프로파일 번호(0~7). 로그/디버그용.</summary>
-            public int index;
+            Vector3[] vertices = grid.BuildVertices(shape);
+            int[] triangles = grid.BuildTriangles();
+            float radius = grid.radius;
+            var uvs = new Vector2[vertices.Length];
+            for (int i = 0; i < vertices.Length; i++)
+                uvs[i] = new Vector2(vertices[i].x / radius * 0.5f + 0.5f, vertices[i].z / radius * 0.5f + 0.5f);
 
-            /// <summary>기본 낙차 높이 배율(× maxHeight). 씬의 terrainMaxHeight=8을 기준으로 섬 높이를 가른다.</summary>
-            public float heightScale = 0.6f;
-
-            /// <summary>cos 낙차의 지수. 1 미만이면 정상부가 평평해지고 가장자리가 가팔라진다(고원).</summary>
-            public float plateauPow = 1f;
-
-            /// <summary>각도별 반지름 마스크의 기본값과 하모닉 진폭(2·3·5차). 윤곽을 원에서 벗어나게 한다.</summary>
-            public float maskBase = 0.94f;
-            public float maskH2, maskH3, maskH5;
-
-            /// <summary>
-            /// ★ 사진에서 딴 윤곽을 꽂는 자리 ★ 등간격 각도 샘플 배열(0번 = +X축, 반시계 방향).
-            /// 값은 "이 방위에서 육지가 R의 몇 배까지 나가는가"(0.15~1.0). null이면 위 하모닉을 쓴다.
-            /// 길이는 자유(선형 보간한다). 위에서 본 섬 사진의 윤곽을 극좌표로 풀어 넣으면 그대로 동작한다.
-            /// </summary>
-            public float[] radialMask;
-
-            /// <summary>이방성(1보다 크면 X축으로 길어진다)과 섬 전체 회전(라디안).</summary>
-            public float stretch = 1f;
-            public float spin;
-
-            /// <summary>만(灣). 이 원 안에서 q를 부풀려 해안선을 안쪽으로 밀어 넣는다(초승달).</summary>
-            public float biteX, biteZ, biteRadius, biteStrength;
-
-            /// <summary>돔 2개. (중심 x, 중심 z, 반경, 높이).</summary>
-            public float domeAX, domeAZ, domeARadius, domeAAmp;
-            public float domeBX, domeBZ, domeBRadius, domeBAmp;
-
-            /// <summary>능선(선분 기준 거리 감쇠). (끝점1, 끝점2, 폭, 높이).</summary>
-            public float ridgeX0, ridgeZ0, ridgeX1, ridgeZ1, ridgeWidth, ridgeAmp;
-
-            /// <summary>수로(음의 능선). 깊이가 충분하면 y&lt;0까지 내려가 실제로 물이 흐른다.</summary>
-            public float channelX0, channelZ0, channelX1, channelZ1, channelWidth, channelDepth;
-
-            /// <summary>석호: 고리 융기(링) + 중앙 분지(음).</summary>
-            public float ringRadius, ringWidth, ringAmp;
-            public float basinRadius, basinDepth;
-
-            /// <summary>
-            /// 메사(고원). cliffAngle 방향은 가장자리 폭이 softMin이라 절벽이 되고,
-            /// 그 반대 방향은 softMax라 완경사 우회로가 된다(45도 상한 대응).
-            /// </summary>
-            public float mesaAmp, mesaRadius, mesaX, mesaZ, mesaCliffAngle, mesaSoftMin, mesaSoftMax;
-
-            /// <summary>다중 옥타브 노이즈의 진폭 배율과 주파수 배율.</summary>
-            public float noiseAmp = 1f;
-            public float roughness = 1f;
-        }
-
-        /// <summary>
-        /// (프로파일 번호, 섬 시드) → 파라미터. 같은 프로파일이라도 섬마다 회전과 몇몇 값이 갈리므로
-        /// "같은 종류의 다른 섬"이 된다. 난수 소비 0(전부 Hash01FromSeed).
-        ///
-        /// 각 프로파일의 실측(육지 비율 / 최대 경사 / 최고 높이 / 평탄 구역)은 이 파일 위쪽 주석과
-        /// Tools/terrain/preview.py 출력에 있다.
-        /// </summary>
-        public static IslandShapeProfile BuildProfile(int index, int noiseSeed)
-        {
-            float spin = HashRangeFromSeed(noiseSeed, 0x3C6EF372u, 0f, Mathf.PI * 2f);
-            float j1 = Hash01FromSeed(noiseSeed, 0x85EBCA6Bu);
-            float j2 = Hash01FromSeed(noiseSeed, 0xC2B2AE35u);
-            float j3 = Hash01FromSeed(noiseSeed, 0x27D4EB2Fu);
-
-            var p = new IslandShapeProfile { index = index, spin = spin };
-
-            switch (index)
-            {
-                case 0: // 완만한 초원 — 시작 섬 전용. 넓고 평평하며 흔들림이 가장 얌전하다(그래도 원은 아니다).
-                    p.heightScale = 0.30f; p.plateauPow = 0.40f;
-                    p.maskBase = 0.90f; p.maskH2 = 0.070f + 0.020f * j1; p.maskH3 = 0.050f; p.maskH5 = 0.026f;
-                    p.domeAX = 0.20f - 0.40f * j2; p.domeAZ = 0.18f - 0.36f * j3;
-                    p.domeARadius = 0.55f; p.domeAAmp = 0.09f;
-                    p.noiseAmp = 0.50f; p.roughness = 0.9f;
-                    break;
-
-                case 1: // 단봉 — 중심에서 비껴난 봉우리 하나 + 반대편 완만한 어깨.
-                    p.heightScale = 0.36f; p.plateauPow = 1.15f;
-                    p.maskBase = 0.87f; p.maskH2 = 0.115f; p.maskH3 = 0.080f + 0.025f * j1; p.maskH5 = 0.040f;
-                    p.domeAX = 0.26f; p.domeAZ = 0.12f - 0.24f * j2; p.domeARadius = 0.50f; p.domeAAmp = 0.72f;
-                    p.domeBX = -0.38f; p.domeBZ = -0.30f; p.domeBRadius = 0.40f; p.domeBAmp = 0.16f;
-                    break;
-
-                case 2: // 쌍봉 — 안부(saddle)로 이어진 봉우리 둘.
-                    p.heightScale = 0.30f; p.plateauPow = 1.0f;
-                    p.maskBase = 0.86f; p.maskH2 = 0.135f; p.maskH3 = 0.070f; p.maskH5 = 0.038f + 0.020f * j1;
-                    p.stretch = 1.22f;
-                    p.domeAX = 0.40f; p.domeAZ = 0.18f; p.domeARadius = 0.40f; p.domeAAmp = 0.72f;
-                    p.domeBX = -0.38f; p.domeBZ = -0.22f; p.domeBRadius = 0.36f; p.domeBAmp = 0.62f + 0.10f * j2;
-                    p.ridgeX0 = 0.34f; p.ridgeZ0 = 0.15f; p.ridgeX1 = -0.32f; p.ridgeZ1 = -0.19f;
-                    p.ridgeWidth = 0.26f; p.ridgeAmp = 0.16f;
-                    p.roughness = 1.05f;
-                    break;
-
-                case 3: // 초승달 — 한쪽에 큰 만이 파인다.
-                    p.heightScale = 0.34f; p.plateauPow = 0.75f;
-                    p.maskBase = 0.92f; p.maskH2 = 0.060f; p.maskH3 = 0.050f; p.maskH5 = 0.026f;
-                    // 만의 중심을 섬 가장자리(0.79R)에 두고 반경을 크게 잡아, 안으로 깊게 파고들되
-                    // 파인 면적의 상당 부분이 산포 원(0.8R) 바깥에 남게 한다(육지 비율 75%).
-                    p.biteX = 0.79f; p.biteZ = 0f; p.biteRadius = 0.82f; p.biteStrength = 3.9f + 0.5f * j1;
-                    p.domeAX = -0.44f; p.domeAZ = 0f; p.domeARadius = 0.54f; p.domeAAmp = 0.46f;
-                    p.ridgeX0 = -0.30f; p.ridgeZ0 = 0.56f; p.ridgeX1 = -0.30f; p.ridgeZ1 = -0.56f;
-                    p.ridgeWidth = 0.28f; p.ridgeAmp = 0.30f;
-                    p.noiseAmp = 0.95f;
-                    break;
-
-                case 4: // 가운데 수로 — 좁은 물길이 섬을 두 쪽으로 가른다.
-                    p.heightScale = 0.26f; p.plateauPow = 0.50f;
-                    p.maskBase = 0.88f; p.maskH2 = 0.100f; p.maskH3 = 0.065f; p.maskH5 = 0.034f;
-                    p.domeAX = 0.42f; p.domeAZ = 0.36f; p.domeARadius = 0.44f; p.domeAAmp = 0.34f;
-                    p.domeBX = -0.42f; p.domeBZ = -0.36f; p.domeBRadius = 0.44f; p.domeBAmp = 0.30f + 0.08f * j2;
-                    // 끝점을 마스크 바깥(±1.25R)에 두어 수로가 섬을 **완전히** 가로지르게 한다.
-                    // 폭 0.150R은 육지 비율 82%를 지키는 값이고, 깊이 0.50은 "중심 육지 높이 + 약 1.5m"라
-                    // 물이 확실히 흐르면서도 둑 경사가 45도를 넘지 않는다(실측 최대 24도, R=50에서 39도).
-                    p.channelX0 = -1.25f; p.channelZ0 = 0.66f; p.channelX1 = 1.25f; p.channelZ1 = -0.66f;
-                    p.channelWidth = 0.150f; p.channelDepth = 0.50f;
-                    p.noiseAmp = 0.8f;
-                    break;
-
-                case 5: // 석호(환초) — 가운데가 얕은 물인 고리 모양 섬.
-                    // 링을 **넓고 낮게** 잡는다. 좁고 높은 링은 능선이라 건축 평탄 구역이 생기지 않는다
-                    // (1차 튜닝에서 실제로 평탄 구역 0%가 나왔다).
-                    p.heightScale = 0.16f; p.plateauPow = 0.45f;
-                    p.maskBase = 0.89f; p.maskH2 = 0.090f; p.maskH3 = 0.060f + 0.020f * j1; p.maskH5 = 0.032f;
-                    p.stretch = 1.10f;
-                    p.ringRadius = 0.62f; p.ringWidth = 0.38f; p.ringAmp = 0.38f;
-                    p.basinRadius = 0.46f; p.basinDepth = 0.56f;
-                    p.noiseAmp = 0.6f;
-                    break;
-
-                case 6: // 길쭉한 능선 — 한 축으로 늘어난 섬.
-                    p.heightScale = 0.28f; p.plateauPow = 0.85f;
-                    p.maskBase = 0.85f; p.maskH2 = 0.100f; p.maskH3 = 0.070f; p.maskH5 = 0.036f;
-                    p.stretch = 1.38f;
-                    p.ridgeX0 = 0.55f; p.ridgeZ0 = 0f; p.ridgeX1 = -0.55f; p.ridgeZ1 = 0f;
-                    p.ridgeWidth = 0.50f; p.ridgeAmp = 0.62f + 0.08f * j3;
-                    p.domeAX = 0.12f; p.domeAZ = 0f; p.domeARadius = 0.72f; p.domeAAmp = 0.12f;
-                    p.noiseAmp = 0.95f;
-                    break;
-
-                default: // 7: 고원 + 절벽.
-                    p.heightScale = 0.26f; p.plateauPow = 0.45f;
-                    p.maskBase = 0.88f; p.maskH2 = 0.095f; p.maskH3 = 0.062f; p.maskH5 = 0.033f;
-                    p.mesaAmp = 0.80f; p.mesaRadius = 0.34f; p.mesaX = 0.20f; p.mesaZ = 0.10f;
-                    p.mesaCliffAngle = 0f; p.mesaSoftMin = 0.09f; p.mesaSoftMax = 1.70f;
-                    p.domeAX = -0.40f; p.domeAZ = -0.05f; p.domeARadius = 0.60f; p.domeAAmp = 0.12f;
-                    p.noiseAmp = 0.6f;
-                    break;
-            }
-
-            return p;
-        }
-
-        // ── 조립 가능한 높이 프리미티브 ────────────────────────────────────────────────
-
-        /// <summary>정규화 거리 d: 0에서 1, 1 이상에서 0. (1-d²)²이라 경계에서 기울기가 0이라 이음매가 없다.</summary>
-        private static float Bump(float d)
-        {
-            float dd = Mathf.Clamp01(d);
-            float w = 1f - dd * dd;
-            return w * w;
-        }
-
-        /// <summary>점 (x,z)에서 선분 (x0,z0)-(x1,z1)까지의 거리. 능선/수로의 축이다.</summary>
-        private static float SegmentDistance(float x, float z, float x0, float z0, float x1, float z1)
-        {
-            float dx = x1 - x0;
-            float dz = z1 - z0;
-            float ll = dx * dx + dz * dz;
-            if (ll <= 1e-6f)
-                return Mathf.Sqrt((x - x0) * (x - x0) + (z - z0) * (z - z0));
-
-            float s = Mathf.Clamp01(((x - x0) * dx + (z - z0) * dz) / ll);
-            float px = x0 + s * dx;
-            float pz = z0 + s * dz;
-            return Mathf.Sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
-        }
-
-        /// <summary>
-        /// 각도별 반지름 마스크(0.15~1.0). 윤곽을 원에서 벗어나게 하는 유일한 장치다.
-        /// radialMask 배열이 주입돼 있으면 그것을 선형 보간해서 쓴다(사진 윤곽 주입 경로).
-        /// </summary>
-        private static float MaskAt(float angle, IslandShapeProfile p)
-        {
-            float m;
-            if (p.radialMask != null && p.radialMask.Length >= 3)
-            {
-                int n = p.radialMask.Length;
-                float twoPi = Mathf.PI * 2f;
-                float a = angle - Mathf.Floor(angle / twoPi) * twoPi; // [0, 2π)
-                float f = a / twoPi * n;
-                int i0 = (int)Mathf.Floor(f) % n;
-                if (i0 < 0) i0 += n;
-                int i1 = (i0 + 1) % n;
-                float w = f - Mathf.Floor(f);
-                m = Mathf.Lerp(p.radialMask[i0], p.radialMask[i1], w);
-            }
-            else
-            {
-                m = p.maskBase
-                    + p.maskH2 * Mathf.Cos(2f * angle)
-                    + p.maskH3 * Mathf.Cos(3f * angle + 1.7f)
-                    + p.maskH5 * Mathf.Cos(5f * angle + 0.6f);
-            }
-            return Mathf.Clamp(m, 0.15f, 1f);
-        }
-
-        /// <summary>
-        /// 다중 옥타브 펄린(3옥타브). 반환값 대략 [-0.5, 0.5].
-        /// 예전 1옥타브는 내륙 표준편차가 0.25m뿐이라 눈높이에서 평지로 보였다 — 그 문제의 직접 대응이다.
-        /// 주파수 배율 2.17은 정수가 아니라, 옥타브끼리 격자가 겹쳐 축 정렬 무늬가 생기는 것을 피한다
-        /// (B9에서 펄린 격자가 축에 나란해 직선 이음매가 생겼던 것과 같은 계열의 사고 방지).
-        /// </summary>
-        private static float Fbm(float x, float z, float offsetX, float offsetZ, float scale)
-        {
-            float total = 0f;
-            float amp = 1f;
-            float freq = 1f;
-            float norm = 0f;
-            for (int i = 0; i < 3; i++)
-            {
-                total += (Mathf.PerlinNoise(x * scale * freq + offsetX * freq, z * scale * freq + offsetZ * freq) - 0.5f) * amp;
-                norm += amp;
-                amp *= 0.45f;
-                freq *= 2.17f;
-            }
-            return total / norm;
-        }
-
-        /// <summary>
-        /// ★ 조각된 높이장 ★ 한 점 (x,z)의 지형 높이. y &lt; 0 이면 그 자리는 그대로 바다가 된다.
-        /// Tools/terrain/preview.py 의 sculpt_height 와 항 순서까지 1:1로 대응한다.
-        /// </summary>
-        private static float SculptHeight(float x, float z, float radius, float maxHeight,
-            IslandShapeProfile p, float noiseOffsetX, float noiseOffsetZ, float shoreOffsetX, float shoreOffsetZ,
-            float noiseScale, float noiseAmplitude)
-        {
-            // (1) 섬 전체 회전 — 같은 프로파일이라도 섬마다 방향이 다르다.
-            float ca = Mathf.Cos(p.spin);
-            float sa = Mathf.Sin(p.spin);
-            float xr = x * ca + z * sa;
-            float zr = -x * sa + z * ca;
-
-            // (2) 이방성. u·v 곱이 보존되므로 늘려도 육지 면적이 줄지 않는다(길쭉한 섬이 야위지 않는다).
-            float u = xr * p.stretch;
-            float v = zr / p.stretch;
-            float re = Mathf.Sqrt(u * u + v * v);
-            float ang = Mathf.Atan2(v, u);
-
-            // (3) 각도별 반지름 마스크 → q. q = 1 이 이 프로파일의 해안선이다.
-            float mask = MaskAt(ang, p);
-            float q = re / Mathf.Max(1e-4f, radius * mask);
-
-            // (4) 만(灣). q를 국소적으로 부풀려 해안을 안쪽으로 밀어 넣는다(초승달).
-            if (p.biteStrength > 0f && p.biteRadius > 0f)
-            {
-                float bx = xr - p.biteX * radius;
-                float bz = zr - p.biteZ * radius;
-                float bd = Mathf.Sqrt(bx * bx + bz * bz) / (p.biteRadius * radius);
-                q *= 1f + p.biteStrength * Bump(bd);
-            }
-
-            float qc = Mathf.Min(q, 1f);
-
-            // (5) 기본 낙차. plateauPow < 1 이면 정상부가 평평해지고 가장자리가 가팔라진다.
-            //     Cos이 부동소수 오차로 아주 작은 음수가 되면 Pow가 NaN을 내므로 0으로 잘라 둔다.
-            float cosTerm = Mathf.Max(0f, Mathf.Cos(qc * Mathf.PI * 0.5f));
-            float y = maxHeight * p.heightScale * Mathf.Pow(cosTerm, p.plateauPow);
-
-            // (6) 돔 2개
-            if (p.domeAAmp != 0f && p.domeARadius > 0f)
-            {
-                float dx = xr - p.domeAX * radius;
-                float dz = zr - p.domeAZ * radius;
-                y += maxHeight * p.domeAAmp * Bump(Mathf.Sqrt(dx * dx + dz * dz) / (p.domeARadius * radius));
-            }
-            if (p.domeBAmp != 0f && p.domeBRadius > 0f)
-            {
-                float dx = xr - p.domeBX * radius;
-                float dz = zr - p.domeBZ * radius;
-                y += maxHeight * p.domeBAmp * Bump(Mathf.Sqrt(dx * dx + dz * dz) / (p.domeBRadius * radius));
-            }
-
-            // (7) 능선(선분 거리 감쇠)
-            if (p.ridgeAmp != 0f && p.ridgeWidth > 0f)
-            {
-                float d = SegmentDistance(xr, zr, p.ridgeX0 * radius, p.ridgeZ0 * radius,
-                    p.ridgeX1 * radius, p.ridgeZ1 * radius) / (p.ridgeWidth * radius);
-                y += maxHeight * p.ridgeAmp * Bump(d);
-            }
-
-            // (8) 수로(음의 능선). 깊이가 충분해 y<0까지 내려간다 = 섬 가운데로 물이 흐른다.
-            if (p.channelDepth != 0f && p.channelWidth > 0f)
-            {
-                float d = SegmentDistance(xr, zr, p.channelX0 * radius, p.channelZ0 * radius,
-                    p.channelX1 * radius, p.channelZ1 * radius) / (p.channelWidth * radius);
-                y -= maxHeight * p.channelDepth * Bump(d);
-            }
-
-            // (9) 석호: 링(양) + 중앙 분지(음)
-            if (p.ringAmp != 0f && p.ringWidth > 0f)
-            {
-                float rr = Mathf.Sqrt(xr * xr + zr * zr);
-                y += maxHeight * p.ringAmp * Bump(Mathf.Abs(rr - p.ringRadius * radius) / (p.ringWidth * radius));
-            }
-            if (p.basinDepth != 0f && p.basinRadius > 0f)
-            {
-                float rr = Mathf.Sqrt(xr * xr + zr * zr);
-                y -= maxHeight * p.basinDepth * Bump(rr / (p.basinRadius * radius));
-            }
-
-            // (10) 메사(고원). 절벽 방향은 가장자리 폭이 좁고(급경사), 반대쪽은 넓다(걸어 오르는 우회로).
-            if (p.mesaAmp != 0f && p.mesaRadius > 0f)
-            {
-                float mx = xr - p.mesaX * radius;
-                float mz = zr - p.mesaZ * radius;
-                float rr = Mathf.Sqrt(mx * mx + mz * mz);
-                float a = Mathf.Atan2(mz, mx);
-                float soft = p.mesaSoftMin
-                    + (p.mesaSoftMax - p.mesaSoftMin) * 0.5f * (1f - Mathf.Cos(a - p.mesaCliffAngle));
-                float k = Mathf.Clamp01(((1f + soft) - rr / (p.mesaRadius * radius)) / Mathf.Max(1e-4f, soft));
-                y += maxHeight * p.mesaAmp * (k * k * (3f - 2f * k)); // smoothstep
-            }
-
-            // (11) 다중 옥타브 노이즈. 해안 쪽에서 줄여 물가 등고선이 지저분해지지 않게 한다.
-            y += Fbm(x, z, noiseOffsetX, noiseOffsetZ, noiseScale * p.roughness)
-                 * noiseAmplitude * p.noiseAmp * (1f - qc * 0.85f);
-
-            // (12) 해안 잠수. q 기준이라 마스크·만으로 안쪽에 들어온 해안에서도 똑같이 동작한다.
-            //      q > 1 구간(프로파일 해안 바깥 ~ 메시 테두리)은 계속 더 내려가 바다 평면 아래에 잠긴다.
-            float shoreT = (q - (1f - ShoreBandFraction)) / ShoreBandFraction;
-            float band = Mathf.Clamp01(shoreT);
-            float submerge = ShoreSubmergeDepth * band * band
-                             + Mathf.Min(ShelfDropMax, ShelfDropPerQ * Mathf.Max(0f, q - 1f));
-            float shoreNoise =
-                (Mathf.PerlinNoise(x * ShoreNoiseScale + shoreOffsetX, z * ShoreNoiseScale + shoreOffsetZ) - 0.5f)
-                * ShoreNoiseAmplitude * band;
-
-            return y - submerge + shoreNoise;
-        }
-
-        /// <summary>
-        /// 지정한 반지름과 최대 높이를 가진 둥근 언덕 모양의 섬 지형 메시를 생성한다.
-        /// 중심에서 가장자리로 갈수록 코사인 곡선으로 완만하게 낮아지고,
-        /// 펄린 노이즈로 자연스러운 굴곡을 더하되 가장자리에서는 노이즈를 줄여 매끄럽게 물과 맞닿게 한다.
-        /// 바깥 ShoreBandFraction 구간은 해수면 아래로 잠기며(위 상수 주석), 그 덕에 물가 경계가 원이 아니다.
-        ///
-        /// [B46] noiseSeed를 넘기면 지형/해안 펄린의 **샘플 위치(오프셋)만** 갈라져 섬마다 다른 지형이 나온다.
-        /// 넘기지 않으면(기본값 LegacyNoiseSeed) 오프셋이 예전 상수 그대로라 **예전과 동일한 메시**가 나온다.
-        /// 정점 수·인덱스·UV·삼각형 감는 방향·XZ 반경은 시드와 무관하게 1mm도 바뀌지 않는다 - 바뀌는 것은 y뿐이다.
-        ///
-        /// [B47] shapeProfile을 넘기면 높이가 **프로파일 8종 중 하나로 조각된다**(위 [B47] 주석 블록).
-        /// 마스크로 윤곽이 원에서 벗어나고, 돔/능선/수로/석호/메사가 얹히며, 노이즈가 3옥타브가 된다.
-        /// 메시 토폴로지는 여전히 한 줄도 바뀌지 않는다 - 조각되는 것은 y뿐이다.
-        ///
-        /// ★ 회귀 안전장치 ★ noiseSeed를 생략하면(= LegacyNoiseSeed) shapeProfile 값과 무관하게
-        /// **예전 코사인 돔 경로**로 들어간다. 그 분기 안의 식은 이번 배치에서 한 글자도 손대지 않았다.
-        /// </summary>
-        /// <param name="noiseSeed">
-        /// IslandMeshGenerator.ComputeNoiseSeed(worldSeed, islandId)로 만든 값.
-        /// 생략하면 예전 고정 오프셋(1000 / 517) + 예전 코사인 돔 높이식을 그대로 쓴다.
-        /// </param>
-        /// <param name="shapeProfile">
-        /// IslandMeshGenerator.SelectShapeProfile(worldSeed, islandId)로 고른 프로파일 번호(0~7).
-        /// 음수를 넘기면 noiseSeed만으로 유도한다(호출부가 islandId를 모르는 경우의 폴백).
-        /// </param>
-        /// <param name="radialMask">
-        /// 각도별 반지름 마스크를 외부에서 주입한다(0번 = +X축, 반시계 등간격, 값 = R 대비 육지 반경 0.15~1.0).
-        /// 나중에 "위에서 본 섬 사진"에서 뽑은 윤곽 배열을 그대로 꽂는 자리다. null이면 프로파일 하모닉을 쓴다.
-        /// </param>
-        public static Mesh GenerateIslandMesh(float radius, float maxHeight, int ringCount = 6, int radialSegments = 24, float noiseScale = 0.05f, float noiseAmplitude = 2.0f, int noiseSeed = LegacyNoiseSeed, int shapeProfile = -1, float[] radialMask = null)
-        {
-            var mesh = new Mesh();
-            mesh.name = "IslandTerrain";
-
-            // 시드가 없으면 예전 상수 그대로다. 아래 두 펄린 호출은 오프셋만 변수로 바뀌었고 식은 동일하므로,
-            // 이 분기에서 예전 값이 들어가면 결과가 예전과 비트 단위로 같다.
-            float noiseOffsetX = 1000f;
-            float noiseOffsetZ = 1000f;
-            float shoreOffsetX = 517f;
-            float shoreOffsetZ = 517f;
-            bool legacy = noiseSeed == LegacyNoiseSeed;
-            IslandShapeProfile profile = null;
-            if (!legacy)
-            {
-                // 축마다 다른 salt를 쓴다(x/z에 같은 오프셋을 주면 모든 섬이 대각선 대칭축을 공유한다).
-                // 해안 펄린도 **따로** 갈라야 물가 모양이 섬마다 달라진다 - 지형 오프셋만 바꾸면
-                // 해수면 등고선의 들쭉날쭉한 무늬가 전 섬 동일하게 남는다.
-                noiseOffsetX = 1000f + NoiseOffsetFromSeed(noiseSeed, 0x51ED270Bu);
-                noiseOffsetZ = 1000f + NoiseOffsetFromSeed(noiseSeed, 0x1B873593u);
-                shoreOffsetX = 517f + NoiseOffsetFromSeed(noiseSeed, 0x27D4EB2Fu);
-                shoreOffsetZ = 517f + NoiseOffsetFromSeed(noiseSeed, 0x165667B1u);
-
-                // [B47] 프로파일 선택. 호출부가 islandId를 아는 경우 SelectShapeProfile로 미리 고른
-                // 값을 넘겨주고(첫 8개 섬이 서로 다른 프로파일을 받는 것이 보장된다), 모르면 시드로
-                // 유도한다. 어느 쪽이든 난수를 소비하지 않는 순수 해시다.
-                int chosen;
-                unchecked
-                {
-                    // 음수 int → uint 캐스팅은 checked 컨텍스트에서 예외가 된다. 이 파일의 다른 해시들과
-                    // 같은 방식으로 명시적으로 unchecked에 넣는다(NoiseOffsetFromSeed 참고).
-                    chosen = shapeProfile >= 0
-                        ? shapeProfile % ShapeProfileCount
-                        : 1 + (int)(Mix32((uint)noiseSeed ^ 0x6A09E667u) % (uint)(ShapeProfileCount - 1));
-                }
-                profile = BuildProfile(chosen, noiseSeed);
-                profile.radialMask = radialMask;
-
-                // ── [B54 아키타입 고도 계수] 항을 늘리지 않고 **기존 계수 3개에 곱하기만** 한다 ──
-                // 아키타입은 (worldSeed, islandId)를 직접 못 받는다(호출부 WorldMapManager는 편집 범위
-                // 밖이라 인자를 늘릴 수 없다). 대신 이미 받은 두 값에서 복원한다:
-                //   · noiseSeed = IslandArchetypes.SeedKey(worldSeed, islandId)  → 아키타입 추첨 키
-                //   · radius                                                     → IslandSize(가중치 열)
-                //   · shapeProfile == 0                                          → **시작 섬**
-                //     (SelectShapeProfile은 islandId 0에만 0번을 돌려준다. 1~7은 1~7의 순열,
-                //      8 이상도 1~7이라 0번은 시작 섬에서만 나온다 - 그 함수의 계약이 근거다.)
-                // 결과는 ArchetypeOf(섬 오브젝트)와 반드시 같은 값이다(같은 SeedKey·같은 표).
-                //
-                // 곱하는 대상은 heightScale / plateauPow / noiseAmp 셋뿐이다. 마스크·돔·능선·수로·
-                // 석호·메사·해안 잠수는 한 글자도 건드리지 않으므로 B47이 튜닝한 "0.8R 안 육지 비율"과
-                // 경사 상한의 근거가 그대로 유지된다(plateauPow를 내리면 중간 반경 y가 **올라가** 육지가
-                // 오히려 늘고, Atoll의 낮은 heightScaleMul은 그 상승분과 상쇄된다).
-                var archetypeProfile = IslandArchetypes.Get(
-                    IslandArchetypes.FromSeedKey(noiseSeed, IslandArchetypes.SizeFromRadius(radius),
-                        shapeProfile == 0));
-                profile.heightScale *= archetypeProfile.heightScaleMul;
-                profile.plateauPow *= archetypeProfile.plateauPowMul;
-                profile.noiseAmp *= archetypeProfile.terrainNoiseMul;
-
-                // [B50] 실측 윤곽이 주입되면 윤곽을 왜곡하는 세 장치를 끈다. 규약("0번 = +X축, 반시계
-                // 등간격")은 회전·이방성이 없는 좌표계 기준인데, MaskAt은 spin/stretch를 거친 각도로
-                // 마스크를 조회하므로 셋을 그대로 두면 측정한 해안선이 임의 각도로 돌고(spin),
-                // 축 방향으로 늘어나고(stretch), 만이 이중으로 파인다(bite) - 실측이 실측이 아니게 된다.
-                // 높이 장치(heightScale/plateauPow/돔/능선/수로/석호/메사/노이즈)는 전부 그대로 둔다 -
-                // "윤곽만 실측, 높이 특성은 프로파일 유지"가 요건이다. 마스크가 null이면(하모닉 경로)
-                // 이 블록 전체가 건너뛰어져 기존 결과와 비트 단위로 같다(회귀 안전장치).
-                if (radialMask != null && radialMask.Length >= 3)
-                {
-                    profile.spin = 0f;
-                    profile.stretch = 1f;
-                    profile.biteStrength = 0f;
-                }
-            }
-
-            int vertexCount = 1 + ringCount * radialSegments;
-            var vertices = new Vector3[vertexCount];
-            var uvs = new Vector2[vertexCount];
-
-            // 중심점 (인덱스 0). 조각된 지형에서는 중심이 반드시 최고점이 아니다(석호는 중심이 물이고,
-            // 메사는 중심이 비껴 있다) - 그래서 maxHeight를 그대로 쓰지 않고 높이장을 실제로 평가한다.
-            // 예전 경로에서는 여전히 maxHeight다(회귀 안전장치).
-            vertices[0] = new Vector3(0f,
-                legacy
-                    ? maxHeight
-                    : SculptHeight(0f, 0f, radius, maxHeight, profile,
-                        noiseOffsetX, noiseOffsetZ, shoreOffsetX, shoreOffsetZ, noiseScale, noiseAmplitude),
-                0f);
-            uvs[0] = new Vector2(0.5f, 0.5f);
-
-            int index = 1;
-            for (int ring = 1; ring <= ringCount; ring++)
-            {
-                float t = (float)ring / ringCount; // 0(중심)~1(가장자리)
-                float r = t * radius;
-                float baseHeight = maxHeight * Mathf.Cos(t * Mathf.PI * 0.5f);
-
-                for (int seg = 0; seg < radialSegments; seg++)
-                {
-                    float angle = (float)seg / radialSegments * Mathf.PI * 2f;
-                    float x = Mathf.Cos(angle) * r;
-                    float z = Mathf.Sin(angle) * r;
-
-                    float y;
-                    if (!legacy)
-                    {
-                        // [B47] 조각 경로. XZ는 위에서 이미 정해졌고(예전과 동일) y만 새로 만든다.
-                        y = SculptHeight(x, z, radius, maxHeight, profile,
-                            noiseOffsetX, noiseOffsetZ, shoreOffsetX, shoreOffsetZ, noiseScale, noiseAmplitude);
-                    }
-                    else
-                    {
-                        float noise = (Mathf.PerlinNoise(x * noiseScale + noiseOffsetX, z * noiseScale + noiseOffsetZ) - 0.5f) * noiseAmplitude * (1f - t);
-
-                        // 바깥 ShoreBandFraction 구간에서만 0 → 1로 자라는 진행도. 안쪽은 정확히 0이라
-                        // 이 블록 전체가 무효가 되고, 예전 높이식과 결과가 완전히 같다.
-                        float shoreT = Mathf.Clamp01((t - (1f - ShoreBandFraction)) / ShoreBandFraction);
-                        if (shoreT <= 0f)
-                        {
-                            y = Mathf.Max(0f, baseHeight + noise);
-                        }
-                        else
-                        {
-                            // 제곱으로 내려서 물가 근처는 완만하고(걸어 들어갈 수 있는 얕은 경사)
-                            // 테두리로 갈수록 빠르게 깊어지게 한다.
-                            float submerge = ShoreSubmergeDepth * shoreT * shoreT;
-                            float shoreNoise =
-                                (Mathf.PerlinNoise(x * ShoreNoiseScale + shoreOffsetX, z * ShoreNoiseScale + shoreOffsetZ) - 0.5f)
-                                * ShoreNoiseAmplitude * shoreT;
-                            y = baseHeight + noise - submerge + shoreNoise;
-                        }
-                    }
-
-                    vertices[index] = new Vector3(x, y, z);
-                    uvs[index] = new Vector2(x / radius * 0.5f + 0.5f, z / radius * 0.5f + 0.5f);
-                    index++;
-                }
-            }
-
-            var triangles = new List<int>();
-
-            // 중심 -> 첫 번째 링 (부채꼴)
-            // 주의: c, b 순서로 추가해야 위쪽을 향하는 법선이 나온다 (b, c 순서면 아래를 향해 컬링되어
-            // 지형 중앙에 구멍이 뚫린 것처럼 보이고, 콜라이더도 그 구멍으로 플레이어가 빠지는 버그가 있었다).
-            for (int seg = 0; seg < radialSegments; seg++)
-            {
-                int b = 1 + seg;
-                int c = 1 + (seg + 1) % radialSegments;
-                triangles.Add(0);
-                triangles.Add(c);
-                triangles.Add(b);
-            }
-
-            // 링과 링 사이 (사각형을 삼각형 2개로)
-            for (int ring = 1; ring < ringCount; ring++)
-            {
-                int ringStart = 1 + (ring - 1) * radialSegments;
-                int nextRingStart = 1 + ring * radialSegments;
-
-                for (int seg = 0; seg < radialSegments; seg++)
-                {
-                    int a = ringStart + seg;
-                    int b = ringStart + (seg + 1) % radialSegments;
-                    int c = nextRingStart + seg;
-                    int d = nextRingStart + (seg + 1) % radialSegments;
-
-                    triangles.Add(a);
-                    triangles.Add(b);
-                    triangles.Add(d);
-
-                    triangles.Add(a);
-                    triangles.Add(d);
-                    triangles.Add(c);
-                }
-            }
-
-            int[] triangleArray = triangles.ToArray();
-
+            var mesh = new Mesh { name = "IslandTerrain" };
+            if (vertices.Length > 65000)
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.vertices = vertices;
             mesh.uv = uvs;
-            mesh.triangles = triangleArray;
-
-            // [해변 스와시] 물가(y=0 등고선)까지의 수평 거리를 정점마다 구워 **UV2**에 싣는다.
-            //   uv2.x = 부호 있는 거리(m, + 내륙 / - 물속), uv2.y = 해수면 기준 높이(m).
-            // MGShoreline 셰이더가 파도 위상·젖음·거품을 전부 이 값 하나로 계산한다(런타임 비용 0).
-            // BuildCapLayer가 캡 메시로 정점을 옮길 때 UV2도 함께 옮긴다.
-            //
-            // 이 한 줄이 메시에 더하는 것은 정점당 float2 하나뿐이다 - 정점 좌표·인덱스·UV0·
-            // 삼각형 감는 방향은 한 비트도 바뀌지 않으므로 콜라이더 footprint, 스포너 산포 반경,
-            // TerrainSampler 스냅, 캡 선택 조건이 전부 그대로다. 계산도 이미 확정된 정점 배열만
-            // 보는 순수 기하라 rng를 0회 소비한다(월드 생성 결정성 불변).
-            //
-            // [해변 파도 3단계] 같은 호출이 뽑은 **등고선 선분(= 해안선 폴리라인)** 을 메시에 묶어
-            // 둔다. 마루 리본(ShorelineRibbon)이 아래 BuildGroundCaps에서 그것을 꺼내 기준선으로
-            // 쓴다 - 등고선을 다시 계산하지 않는다. UV2 값은 한 비트도 달라지지 않는다(추가로 실리는
-            // 변 식별자/내리막 방향은 거리장 계산에 들어가지 않는다).
-            mesh.uv2 = BakeShoreField(vertices, triangleArray, out ShoreContour shoreContour);
+            mesh.triangles = triangles;
+            mesh.uv2 = BakeShoreField(vertices, triangles, out ShoreContour shoreContour);
             StashShoreContour(mesh, shoreContour);
-
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
-
             return mesh;
         }
 
@@ -1086,7 +328,8 @@ namespace MakeGame.Systems
             // 지형 수식·rng·기존 배치에 무영향인 근거는 SeabedGenerator 상단 주석에 있다(이름 "Seabed_"
             // 접두사 → TerrainSampler의 "Island_" 필터에서 구조적으로 제외, 난수 소비 0, radius는
             // 이 메서드가 받은 메시 반경 그대로라 footprint 계산도 없다).
-            SeabedGenerator.Build(islandObject, source, radius);
+            using (WorldClock.Measure("바다 밑 바닥"))
+                SeabedGenerator.Build(islandObject, source, radius);
 
             // ── [B57] 잔디/모래 경계선과 그 대표 경사 ────────────────────────────────────
             // 여기(캡 생성보다 위)로 끌어올린 이유: 잔디 전이대 폭을 GrassFieldSystem.Build에
@@ -1121,8 +364,9 @@ namespace MakeGame.Systems
             // - 예전에는 잔디가 구워진 뒤에 암반이 정해져서 바위섬 암반 위에 잔디가 남았다.
             // [B57] ecotoneHeight = 잔디 전이대 높이 대역(m). 캡을 자르는 경계선과 **같은 소스**에서
             // 나온 값이라 잔디와 모래가 같은 곡선·같은 폭을 본다.
-            GrassFieldSystem.Build(islandObject, source, radius, phaseA, phaseB, rockGrassKeep,
-                ecotoneHeight);
+            using (WorldClock.Measure("풀 자리"))
+                GrassFieldSystem.Build(islandObject, source, radius, phaseA, phaseB, rockGrassKeep,
+                    ecotoneHeight);
 
             // [해변 파도 3단계] 부서지는 마루 리본. GenerateIslandMesh가 BakeShoreField 직후 묶어 둔
             // 등고선(= 해안선 폴리라인)을 그대로 기준선으로 쓴다 - 여기서 다시 뽑지 않는다.
@@ -1137,7 +381,8 @@ namespace MakeGame.Systems
             // 지형 메시·UV2·콜라이더를 건드리지 않으며, 리본 오브젝트는 이름이 "ShoreRibbon_"라
             // TerrainSampler류의 "Island_" 필터에서 구조적으로 제외되고 콜라이더도 없다.
             // 셰이더가 없거나 등고선이 비면 조용히 아무것도 만들지 않는다.
-            ShorelineRibbon.Build(islandObject, ConsumeShoreContour(source), radius);
+            using (WorldClock.Measure("파도 띠"))
+                ShorelineRibbon.Build(islandObject, ConsumeShoreContour(source), radius);
 
             // 지형 최대 높이는 WorldMapManager.terrainMaxHeight(인스펙터 값, 실기에서 2.5 → 8로 상향)라
             // 코드 상수로 가정하면 안 된다. 메시 바운즈에서 읽어 항상 실제 지형에 맞춘다.
@@ -1158,7 +403,7 @@ namespace MakeGame.Systems
             // 캡 아래에 묻히고 풀포기도 절반 이상 잠겼다. "고쳤는데 안 보이더라"의 정체다.
             // 8cm면 z-파이팅을 피하면서 가장 납작한 노드(0.05m)만 살짝 걸린다 — 스포너를 건드리는 것보다
             // 부작용이 작다(스포너는 세이브 키를 쥔 파일이라 손대는 비용이 크다).
-            const float capOffset = 0.08f;
+            const float capOffset = GroundCapOffset;
 
             // [B9 이음매 사고 원인] 실기에서 "지면 한가운데에 직선 경계의 사각형 얼룩"이 보고됐다.
             // 코드로 특정한 원인은 아래 HighlandCap의 고도 컷이다. 근거(값은 terrainMaxHeight=8 기준
@@ -1349,11 +594,12 @@ namespace MakeGame.Systems
             // 달라진 것은 그 합집합을 가르는 선이 삼각형 계단이 아니라 실제 등고선이라는 점뿐이다.
             if (archetype.archetype != IslandArchetype.Tropical)
             {
-                BuildCapLayer(surfaceRoot, source, radius, "GroundCap", archetype.groundColor,
+                BuildCapLayer(surfaceRoot, source, radius, "GroundCap", NaturalGround(archetype.groundColor),
                     capOffset, radius * 0.75f, "leaf",
                     (centroid, distance, angle) => centroid.y >= dampTop(centroid),
                     // 톤 2장(명도 단차 0%인 색조 변주 - B10). 반지름 200m를 단색 한 장이 덮는 것을 막는다.
-                    2, 0.22f, StructureVisualBuilder.FrondGreen, clipKeep: dryField);
+                    // MGTerrain이 있으면 넓은 얼룩을 픽셀마다 만들므로, 삼각형 변이 드러나는 톤 나누기를 쓰지 않는다.
+                    GetTerrainShader() != null ? 1 : 2, 0.22f, StructureVisualBuilder.FrondGreen, clipKeep: dryField);
             }
 
             // ── [해변 스와시] 모래 캡 3장을 MG/Shoreline 셰이더로 그린다 ──────────────────
@@ -1380,9 +626,11 @@ namespace MakeGame.Systems
             // (내부 SVF 캐시도 함께 공유되므로 경계에서 겹치는 정점을 세 번 계산하지 않는다).
             // 순수 기하라 난수 소비 0이고, 극좌표 격자를 못 되짚으면 null이라 굽기가 통째로
             // 생략된다 - 그때 셰이더는 _SkyBaked = 0을 받아 하늘이 전부 열린 것으로 동작한다.
-            System.Func<Vector3, float> skyField = BuildSkyExposureField(source, radius);
+            System.Func<Vector3, float> skyField;
+            using (WorldClock.Measure("하늘 가림 계산"))
+                skyField = BuildSkyExposureField(source, radius);
 
-            BuildCapLayer(surfaceRoot, source, radius, "DrySandCap", archetype.sandColor,
+            BuildCapLayer(surfaceRoot, source, radius, "DrySandCap", SunBleachedSand(archetype.sandColor),
                 capOffset, radius * 1.5f, "sand",
                 (centroid, distance, angle) => centroid.y >= dampTop(centroid),
                 // 젖은 모래와 같은 규칙의 2톤(채도만 내리는 색조 변주, 명도 단차 0%).
@@ -1390,22 +638,23 @@ namespace MakeGame.Systems
                 // 거친 바다의 도달거리(2.8m)가 물가~DampTop(실측 1.3m)을 넘어 마른 모래 아래쪽까지
                 // 올라오기 때문이다 - 여기를 빼면 폭풍에 파도가 캡 경계에서 잘린다.
                 1, shoreline: true, clipKeep: sandKeep, bandField: dryField,
-                groundColor: archetype.groundColor, grassFadeHeight: colorFadeHeight,
-                skyField: skyField);
+                groundColor: NaturalGround(archetype.groundColor), grassFadeHeight: colorFadeHeight,
+                skyField: skyField, shoreBase: SunBleachedSand(archetype.sandColor));
 
             // [B22 신규] 축축한 모래. 마른 모래와 젖은 모래 사이의 중간 단계다.
             // 예전에는 마른(100%) → 젖은(80%) 두 단계뿐이라 밝기가 한 번에 20% 떨어져,
             // 해변 한가운데에 **동심원 한 줄**이 그어진 것처럼 보였다. 88%를 사이에 끼워 단차를
             // 20% → 12%/10%로 나눈다(경계마다 ±1.5~2%R 디더가 걸려 있어 선이 아니라 점묘로 읽힌다).
-            BuildCapLayer(surfaceRoot, source, radius, "DampSandCap", Shade(archetype.sandColor, 0.88f),
+            BuildCapLayer(surfaceRoot, source, radius, "DampSandCap", Shade(SunBleachedSand(archetype.sandColor), 0.88f),
                 capOffset, radius * 1.5f, "sand",
                 (centroid, distance, angle) =>
                     centroid.y >= wetTop(centroid) && centroid.y < dampTop(centroid),
                 // [B57] 거리장은 굽지만 절단은 하지 않는다. 잔디선에서 1m 넘게 떨어져 있어 페이드
                 // 값이 항상 0이지만, 절벽 지형에서 삼각형 하나가 두 경계를 함께 걸칠 때를 위해
                 // 세 모래 캡이 **같은 채널 계약**을 갖게 해 둔다(셰이더 분기 없음).
-                1, shoreline: true, bandField: dryField, groundColor: archetype.groundColor,
-                grassFadeHeight: colorFadeHeight, skyField: skyField);
+                1, shoreline: true, bandField: dryField, groundColor: NaturalGround(archetype.groundColor),
+                grassFadeHeight: colorFadeHeight, skyField: skyField,
+                shoreBase: SunBleachedSand(archetype.sandColor));
 
             // 해안의 젖은 모래. [B11] 바깥 한계 0.955R을 없애고 메시 가장자리까지 덮는다.
             // 예전에는 0.955R~1.0R이 맨 지형이었는데 그 색이 마침 모래였을 뿐이다 - 지형이 초록이 된
@@ -1414,11 +663,46 @@ namespace MakeGame.Systems
             // [B22] 안쪽 경계가 SandEdge → DampEdge로 밀렸고(위 DampSandCap이 그 사이를 채운다),
             // 이 띠의 바깥쪽 절반은 이제 해수면 아래로 잠겨 불투명한 바다 평면에 가려진다 -
             // 즉 화면에 남는 것은 "물에 막 닿은 가장 어두운 모래" 한 줄이다.
-            BuildCapLayer(surfaceRoot, source, radius, "WetSandCap", Shade(archetype.sandColor, 0.78f),
+            BuildCapLayer(surfaceRoot, source, radius, "WetSandCap", Shade(SunBleachedSand(archetype.sandColor), 0.78f),
                 capOffset, radius * 1.5f, "sand",
                 (centroid, distance, angle) => centroid.y < wetTop(centroid),
-                1, shoreline: true, bandField: dryField, groundColor: archetype.groundColor,
-                grassFadeHeight: colorFadeHeight, skyField: skyField);
+                1, shoreline: true, bandField: dryField, groundColor: NaturalGround(archetype.groundColor),
+                grassFadeHeight: colorFadeHeight, skyField: skyField,
+                shoreBase: SunBleachedSand(archetype.sandColor));
+        }
+
+        /// <summary>
+        /// 원본 지형의 법선을 덮개 정점으로 옮긴다(성공하면 true). 덮개마다 법선을 따로 계산하면 가장자리
+        /// 정점이 바깥쪽 삼각형을 몰라, 덮개가 만나는 선에서 명암이 끊긴다. 잘려서 생긴 정점은 변의
+        /// 두 끝을 위치 비율로 보간한다. 원본에 법선이 없으면 false를 돌려주고 호출부가 직접 계산한다.
+        /// </summary>
+        private static bool CopySourceNormals(Mesh mesh, Mesh source, List<Vector3> vertices,
+            Dictionary<int, int> remap, Dictionary<long, int> cutCache, long cutStride)
+        {
+            Vector3[] sourceNormals = source.normals;
+            Vector3[] sourceVertices = source.vertices;
+            if (sourceNormals == null || sourceNormals.Length != sourceVertices.Length)
+                return false;
+
+            var normals = new Vector3[vertices.Count];
+            foreach (KeyValuePair<int, int> pair in remap)
+                normals[pair.Value] = sourceNormals[pair.Key];
+
+            if (cutCache != null)
+            {
+                foreach (KeyValuePair<long, int> pair in cutCache)
+                {
+                    int a = (int)(pair.Key / cutStride);
+                    int b = (int)(pair.Key % cutStride);
+                    Vector3 edge = sourceVertices[b] - sourceVertices[a];
+                    float t = Vector3.Dot(vertices[pair.Value] - sourceVertices[a], edge)
+                        / Mathf.Max(1e-6f, edge.sqrMagnitude);
+                    normals[pair.Value] = Vector3.Lerp(sourceNormals[a], sourceNormals[b], t).normalized;
+                }
+            }
+
+            mesh.normals = normals;
+            return true;
         }
 
         /// <summary>
@@ -1493,14 +777,39 @@ namespace MakeGame.Systems
         /// _GrassFadeHeight와 정확히 같은 방어 패턴이다).
         /// 값의 계산은 IslandMeshGenerator.MeshLibrary의 BuildSkyExposureField 하나뿐이다(단일 소스).
         /// </param>
+        /// <param name="softField">
+        /// 덮개 경계까지의 부호값(양수 = 안쪽). 주면 선택자 대신 이 값으로 삼각형을 넉넉히 고르고,
+        /// 실제 경계는 MG/GroundPatch가 픽셀마다 녹인다. 셰이더가 없으면 무시하고 예전처럼 자른다.
+        /// </param>
+        /// <param name="shoreBase">모래 덮개 세 장이 함께 쓰는 마른 모래색(물가 명도를 셰이더가 만들 때만 쓴다).</param>
         private static void BuildCapLayer(Transform surfaceRoot, Mesh source, float radius, string name,
             Color color, float yOffset, float textureTiling, string textureName,
             System.Func<Vector3, float, float, bool> selector, int toneCount = 1, float toneSpread = 0.30f,
             Color? toneShift = null, bool shoreline = false,
             System.Func<Vector3, float> clipKeep = null, System.Func<Vector3, float> bandField = null,
             Color? groundColor = null, float grassFadeHeight = 0f,
-            System.Func<Vector3, float> skyField = null)
+            System.Func<Vector3, float> skyField = null,
+            System.Func<Vector3, float> softField = null,
+            Color? shoreBase = null)
         {
+            // 물가까지의 명도 계단은 셰이더가 높이에 따라 이어서 만들 수 있으면(_ShoreTone) 세 덮개를 같은
+            // 색으로 둔다. 없으면 덮개마다 다른 색을 그대로 써서 단계를 지킨다.
+            bool shoreTone = shoreline && shoreBase.HasValue && GetShorelineShader() != null
+                && GetShorelineShader().FindPropertyIndex("_ShoreTone") >= 0;
+            if (shoreTone)
+                color = shoreBase.Value;
+
+            // 부드러운 덮개는 밴드 채널(UV 2)에 부호값을 싣고 톤은 셰이더가 나눈다.
+            bool soft = softField != null && CanUseGroundPatch(textureName);
+            float[] softValues = null;
+            Color patchTone = ToneVariant(color, toneShift ?? color, toneSpread);
+            if (soft)
+            {
+                toneCount = 1;
+                bandField = softField;
+                softValues = System.Array.ConvertAll(source.vertices, v => softField(v));
+            }
+
             Vector3[] sourceVertices = source.vertices;
             int[] sourceTriangles = source.triangles;
             Vector2[] sourceUvs = source.uv;
@@ -1549,8 +858,21 @@ namespace MakeGame.Systems
                 Vector3 centroid = (sourceVertices[i0] + sourceVertices[i1] + sourceVertices[i2]) / 3f;
                 float distance = new Vector2(centroid.x, centroid.z).magnitude;
                 float angle = Mathf.Atan2(centroid.z, centroid.x);
-                if (!selector(centroid, distance, angle))
+
+                // 절벽에는 모래를 덮지 않는다. 가파른 면의 바위는 지형 셰이더가 세 방향 투영으로 그린다.
+                if (shoreline && IsCliffTriangle(sourceVertices[i0], sourceVertices[i1], sourceVertices[i2]))
                     continue;
+
+                if (soft)
+                {
+                    // 경계가 얼룩으로 밀릴 수 있는 폭까지 꼭짓점 하나라도 닿으면 담는다.
+                    if (Mathf.Max(softValues[i0], Mathf.Max(softValues[i1], softValues[i2])) < -GroundPatchMargin)
+                        continue;
+                }
+                else if (!selector(centroid, distance, angle))
+                {
+                    continue;
+                }
 
                 var bucket = toneTriangles[ToneIndex(centroid, toneCount)];
 
@@ -1626,7 +948,11 @@ namespace MakeGame.Systems
             {
                 var bandUvs = new List<Vector2>(vertices.Count);
                 for (int i = 0; i < vertices.Count; i++)
-                    bandUvs.Add(new Vector2(bandField(vertices[i]), 0f));
+                    {
+                    // y = 섬 메시 끝에 가까운 정도. 끝이 얕은 섬에서도 해저 바닥과 만나는 데서는 색이 같아지게 한다(MGShoreline).
+                    float reach = new Vector2(vertices[i].x, vertices[i].z).magnitude;
+                    bandUvs.Add(new Vector2(bandField(vertices[i]), Mathf.SmoothStep(0f, 1f, (reach - radius * 0.86f) / (radius * 0.12f))));
+                }
                 mesh.SetUVs(2, bandUvs);
             }
             // [비 젖음] 하늘 노출도를 UV 채널 3(TEXCOORD3)에 굽는다. bandField와 같은 형태의
@@ -1643,7 +969,8 @@ namespace MakeGame.Systems
             mesh.subMeshCount = usedTones.Count;
             for (int s = 0; s < usedTones.Count; s++)
                 mesh.SetTriangles(toneTriangles[usedTones[s]], s);
-            mesh.RecalculateNormals();
+            if (!CopySourceNormals(mesh, source, vertices, remap, cutCache, cutStride))
+                mesh.RecalculateNormals();
             mesh.RecalculateBounds();
 
             var go = new GameObject(name);
@@ -1672,6 +999,8 @@ namespace MakeGame.Systems
                 if (shoreline)
                 {
                     TryApplyShorelineShader(material);
+                    if (shoreTone)
+                        material.SetFloat("_ShoreTone", 1f);
                     // [B57] 캡 위쪽 가장자리가 수렴할 초지색 + 페이드 폭. 셰이더 로드 실패로 URP Lit이
                     // 남아 있으면 존재하지 않는 프로퍼티라 유니티가 조용히 무시한다(폴백 계약 유지).
                     // 페이드 폭은 **거리장(UV 채널 2)을 실제로 구운 캡에만** 넣는다 - 셰이더 기본값이
@@ -1684,6 +1013,16 @@ namespace MakeGame.Systems
                     // 0(= 하늘 전부 열림)이라, 채널 없는 캡이 통째로 마른 채 남는 실패 모드가 없다.
                     if (skyField != null)
                         material.SetFloat(SkyBakedProperty, 1f);
+                }
+                // [지형 질감] 초지 덮개도 지형 본체와 같은 셰이더를 쓴다. 월드 좌표로 무늬를 찍으므로
+                // 본체와 덮개, 덮개의 톤 경계에서 무늬가 끊기지 않는다. 실패하면 URP Lit 그대로다.
+                else if (soft)
+                {
+                    TryApplyGroundPatchShader(material, textureName, patchTone, RockPatchTile, RockPatchGain);
+                }
+                else if (textureName == "leaf")
+                {
+                    TryApplyTerrainShader(material);
                 }
                 // UV가 섬 전체에 0~1로 정규화돼 있어(GenerateIslandMesh) 타일 반복을 반지름에 비례시키지
                 // 않으면 큰 섬에서 잎 무늬 한 칸이 수십 미터로 늘어나 흐릿한 단색이 된다.
@@ -1700,6 +1039,13 @@ namespace MakeGame.Systems
             // (야자수 그림자는 풀밭 위에 정상적으로 떨어져야 한다).
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = true;
+        }
+
+        /// <summary>삼각형이 약 48도보다 가파른가.</summary>
+        private static bool IsCliffTriangle(Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            return n.y * n.y < 0.45f * n.sqrMagnitude;
         }
 
         /// <summary>
@@ -1728,6 +1074,35 @@ namespace MakeGame.Systems
             }
             remap[sourceIndex] = newIndex;
             return newIndex;
+        }
+
+        /// <summary>
+        /// 해변 모래색을 햇볕에 바랜 흰 모래 쪽으로 옮긴다. 밝은 모래일수록 많이, 어두운 모래(화산섬의
+        /// 검은 모래)는 전혀 옮기지 않아 섬마다의 차이를 지킨다. 목표색의 최댓값이 0.93이라 흰색에 붙지 않는다.
+        /// </summary>
+        private static Color SunBleachedSand(Color sand)
+        {
+            float amount = 0.72f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.42f, 0.68f, sand.grayscale));
+            return Color.Lerp(sand, new Color(0.93f, 0.91f, 0.86f, sand.a), amount);
+        }
+
+        /// <summary>
+        /// 지면색의 채도를 낮춘다(밝기는 유지). 팔레트의 초록은 선형으로 보면 파랑이 거의 없어, 낮에는
+        /// 형광처럼 튀고 밤에는 푸른 달빛을 받지 못해 검게 죽었다. 초록 기운은 남기고 파랑과 빨강을 채운다.
+        /// 지형 본체, 초지 덮개, 모래 덮개의 초지 띠가 모두 이 색을 써야 이음매가 보이지 않는다.
+        /// </summary>
+        internal static Color NaturalGround(Color ground)
+        {
+            const float Amount = 0.45f;
+            Color c = ground.linear;
+            float luminance = c.r * 0.2126f + c.g * 0.7152f + c.b * 0.0722f;
+            var muted = new Color(luminance * 0.92f, luminance * 1.03f, luminance * 0.66f, 1f);
+            // 현무암이나 회갈색처럼 원래 채도가 낮은 땅은 건드리지 않는다(올리브색으로 기울지 않게).
+            float peak = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+            float saturation = peak <= 0.0001f ? 0f : 1f - Mathf.Min(c.r, Mathf.Min(c.g, c.b)) / peak;
+            Color result = Color.Lerp(c, muted, Amount * Mathf.InverseLerp(0.40f, 0.65f, saturation)).gamma;
+            result.a = ground.a;
+            return result;
         }
 
         /// <summary>[B57] MGShoreline의 초지 페이드 목표색 프로퍼티 ID(BuildCapLayer가 캡마다 넣는다).</summary>

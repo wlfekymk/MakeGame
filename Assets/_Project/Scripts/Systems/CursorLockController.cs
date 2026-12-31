@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using MakeGame.Player;
 using MakeGame.UI;
 
 namespace MakeGame.Systems
@@ -66,6 +67,12 @@ namespace MakeGame.Systems
         /// <summary>지금 커서가 풀려 있다면 그 이유(빈 문자열이면 잠긴 상태). 디버그/보고용 읽기 전용.</summary>
         public string ReleaseReason { get; private set; } = "초기화 전";
 
+        /// <summary>
+        /// 인벤토리·제작·퀘스트·지도 같은 창이 하나라도 열려 있는지. 건축 핫바는 세지 않는다.
+        /// 커서를 푸는 판정과 같은 메서드를 써서, 창 목록이 두 벌이 되지 않게 한다.
+        /// </summary>
+        public static bool IsWindowOpen => Instance != null && Instance.IsAnyWindowOpen();
+
         /// <summary>Shift(해제 키)를 눌러 일시적으로 풀려 있는 상태인지. 읽기 전용.</summary>
         public bool IsReleaseKeyHeld { get; private set; }
 
@@ -74,6 +81,7 @@ namespace MakeGame.Systems
         private readonly List<UIDragHandle> windowHandles = new List<UIDragHandle>();
         private UIDragHandle buildMenuHandle;
         private MainMenuController mainMenu;
+        private PlayerController player;
         private SettingsMenuController settingsMenu;
 
         private float rescanTimer;
@@ -166,10 +174,14 @@ namespace MakeGame.Systems
         /// 해제 키를 누르고 있는지. <c>Input.GetKey</c>(눌린 '상태')만 읽으므로, 같은 Shift를 수식 키로
         /// 쓰는 InventoryUI(한 칸 전부 버리기)·WaterStill(물통에 담기)과 입력을 다투지 않는다.
         /// 두 곳 모두 GetKey로 상태를 읽는 방식이고, 이쪽도 키를 소비하지 않는다.
+        /// 걷다가 누른 Shift는 달리기이므로 뗄 때까지 커서를 풀지 않는다(PlayerController.IsRunKeyHeld).
         /// </summary>
         private bool CheckReleaseKey()
         {
             if (releaseCursorKey == KeyCode.None)
+                return false;
+
+            if (player != null && releaseCursorKey == player.runKey && player.IsRunKeyHeld)
                 return false;
 
             if (Input.GetKey(releaseCursorKey))
@@ -220,6 +232,9 @@ namespace MakeGame.Systems
 
             if (mainMenu == null)
                 mainMenu = FindAnyObjectByType<MainMenuController>();
+
+            if (player == null)
+                player = FindAnyObjectByType<PlayerController>();
 
             if (settingsMenu == null)
                 settingsMenu = FindAnyObjectByType<SettingsMenuController>();

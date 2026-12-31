@@ -366,6 +366,32 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
+        /// 새 모델(Resources/Models/hazard_*)로 몸을 바꾼다. 재료가 없으면 false이고, 부른 쪽이 아래의 절차 메시로 만든다.
+        /// 콜라이더가 있는 루트는 빈 메시로 두어 판정만 남긴다(BuildBearFromModel과 같은 방식).
+        /// </summary>
+        /// <param name="ground">피벗에서 땅까지의 거리(m). 상어는 0.</param>
+        /// <param name="threatRange">플레이어가 이만큼 가까우면 덤비려는 자세를 취한다(m). 보이는 자세일 뿐이다.</param>
+        private static bool AttachModel(GameObject body, Vector3 appliedScale, WildlifeModel model, Vector3 nominal,
+            bool lying, float ground, float threatRange)
+        {
+            if (!HazardBody.TryAttach(body, model, nominal, lying, ground, 1f, threatRange, Color.white))
+                return false;
+
+            // 스포너가 임시로 붙인 눈과 지느러미는 새 모델에 들어 있다.
+            RemoveLegacyPart(body.transform, "EyeL");
+            RemoveLegacyPart(body.transform, "EyeR");
+            RemoveLegacyPart(body.transform, "Fin");
+            ApplyBodyMesh(body, EmptyMesh());
+            ApplySharedMaterial(body, Color.gray, "noise");
+            if (ground > 0f)
+            {
+                float jitter = (lying ? appliedScale.x / nominal.x : appliedScale.y / nominal.y);
+                body.transform.position += Vector3.up * (ground * (jitter - 1f));
+            }
+            return true;
+        }
+
+        /// <summary>
         /// 식인종(HazardType.Cannibal). 몸통 메시가 사람 형태 전체(다리 2 · 발 2 · 허리에 두른 천 ·
         /// 몸통 · 팔 2 · 목 · 머리)를 담는다. 위협감은 비율에서 나온다: 어깨 폭 0.5m · 키 1.8m ·
         /// 팔이 무릎 근처(0.96m)까지 내려온다.
@@ -375,6 +401,9 @@ namespace MakeGame.Systems
         /// </summary>
         public static void AddCannibalDetails(GameObject body, Vector3 appliedScale, Color bodyColor)
         {
+            if (AttachModel(body, appliedScale, WildlifeModel.Cannibal, CannibalScale, false, 0.9f, 7f))
+                return;
+
             ApplyBodyMesh(body, CreatureMeshLibrary.CannibalBodyUnit());
             ApplySharedMaterial(body, bodyColor, "noise");
             SnapPivotForJitter(body, appliedScale, CannibalScale, 0.9f);
@@ -404,6 +433,10 @@ namespace MakeGame.Systems
         /// </summary>
         public static void AddSharkTailDetails(GameObject body, Vector3 appliedScale, Color bodyColor)
         {
+            // 등지느러미 끝은 새 모델에서도 몸 가운데 위 0.39m라 수면 노출이 같다.
+            if (AttachModel(body, appliedScale, WildlifeModel.Shark, SharkScale, true, 0f, 9f))
+                return;
+
             ApplyBodyMesh(body, CreatureMeshLibrary.SharkBodyUnit());
             ApplySharedMaterial(body, bodyColor, "noise");
 
@@ -428,6 +461,9 @@ namespace MakeGame.Systems
         /// </summary>
         public static void AddSnakeDetails(GameObject body, Vector3 appliedScale, Color bodyColor)
         {
+            if (AttachModel(body, appliedScale, WildlifeModel.Viper, SnakeScale, true, 0.1f, 4f))
+                return;
+
             ApplyBodyMesh(body, CreatureMeshLibrary.SnakeBodyUnit());
             ApplySharedMaterial(body, bodyColor, "noise");
 
@@ -445,6 +481,9 @@ namespace MakeGame.Systems
         /// </summary>
         public static void AddScorpionDetails(GameObject body, Vector3 appliedScale, Color bodyColor)
         {
+            if (AttachModel(body, appliedScale, WildlifeModel.Scorpion, ScorpionScale, true, 0.09f, 3.5f))
+                return;
+
             ApplyBodyMesh(body, CreatureMeshLibrary.ScorpionBodyUnit());
             ApplySharedMaterial(body, bodyColor, "noise");
 
@@ -470,7 +509,8 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 벌떼(HazardType.BeeSwarm). 벌떼의 실루엣은 개체가 아니라 **무리**라, 몸통 구체 하나를
+        /// 벌떼(HazardType.BeeSwarm). 보통은 BeeSwarmVisual이 줄무늬와 날개가 있는 벌을 한 마리씩 날린다.
+        /// 아래는 모델이나 인스턴싱을 쓸 수 없을 때의 폴백이다. 벌떼의 실루엣은 개체가 아니라 **무리**라, 몸통 구체 하나를
         /// 지름 0.68m 공간에 흩어진 벌 18마리(각각 길이 5.5cm의 작은 몸통)로 갈아 끼운다. 예전에는
         /// 지름 0.5m 노란 공 하나에 지름 0.18m 구체 5개가 박혀 있어 "덩어리"로 읽혔다.
         /// 스포너가 난수로 흩뿌린 구체 5개는 위치를 살린 채 지름 0.05m로 줄이고 어둡게 칠해,
@@ -481,6 +521,15 @@ namespace MakeGame.Systems
         /// </summary>
         public static void AddBeeSwarmDetails(GameObject body, Vector3 appliedScale, Color bodyColor)
         {
+            if (BeeSwarmVisual.TryAttach(body))
+            {
+                // 벌은 BeeSwarmVisual이 한 마리씩 그린다. 옛 몸통 공과 검은 공은 치운다.
+                ApplyBodyMesh(body, EmptyMesh());
+                for (int i = 0; i < 5; i++)
+                    RemoveLegacyPart(body.transform, $"Bee{i}");
+                return;
+            }
+
             ApplyBodyMesh(body, CreatureMeshLibrary.BeeSwarmUnit());
             ApplySharedMaterial(body, bodyColor, "noise");
 
@@ -551,6 +600,9 @@ namespace MakeGame.Systems
                 return;
 
             Vector3 nominal = giant ? CrabGiantBodyScale : CrabSmallBodyScale;
+            if (giant && AttachModel(body, body.transform.localScale, WildlifeModel.GiantCrab, nominal, false, CrabGiantGroundOffset, 6f))
+                return;
+
             float unit = giant ? CreatureMeshLibrary.CrabGiantHalfWidth : CreatureMeshLibrary.CrabSmallHalfWidth;
 
             ApplyBodyMesh(body, CreatureMeshLibrary.CrabBodyUnit(giant));

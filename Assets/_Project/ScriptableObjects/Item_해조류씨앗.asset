@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 해조류씨앗
   description: "미역 홀씨를 노끈에 붙여 말린 것. 밭에 심고 물을 대면 하루 반 만에 해조류가 자란다."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 1e436a2398ecfc73c25a3faf9ffed207, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

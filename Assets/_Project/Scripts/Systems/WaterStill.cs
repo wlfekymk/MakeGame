@@ -150,6 +150,14 @@ namespace MakeGame.Systems
             if (rootRenderer != null)
                 rootRenderer.enabled = false;
 
+            // 모델이 있으면 프리팹에 원래 들어 있던 원기둥과 구(Basin, Dome, CollectionCup)도 숨긴다.
+            if (StationModels.Get("waterstill") != null)
+            {
+                StationModels.HideRenderers(transform);
+                StationModels.Attach(transform, "waterstill");
+                return;
+            }
+
             // 바닥에 놓이는 물받이 바스킷
             StructureVisualBuilder.CreateVisualPart(transform, "Basin", PrimitiveType.Cylinder,
                 new Vector3(0f, 0.25f, 0f), new Vector3(0.9f, 0.25f, 0.9f), new Color(0.16f, 0.16f, 0.16f));

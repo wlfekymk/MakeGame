@@ -425,14 +425,14 @@ namespace MakeGame.Data
 
         /// <summary>
         /// 지형 반지름 → 규모. GenerateIslandMesh는 IslandSize를 모르고 radius만 받으므로 역산이 필요하다.
-        /// 경계는 IslandSizeMetrics.GetTerrainRadius(50/90/140/200)의 중간값이다 - 반지름 공식이 바뀌어도
+        /// 경계는 IslandSizeMetrics.GetTerrainRadius(80/110/150/200)의 중간값이다 - 반지름 공식이 바뀌어도
         /// 가장 가까운 규모로 떨어진다(Vegetation.PlaceLargeStones의 bracket 판정과 같은 방식·같은 값).
         /// </summary>
         public static IslandSize SizeFromRadius(float radius)
         {
-            if (radius <= 70f) return IslandSize.Small;
-            if (radius <= 115f) return IslandSize.Medium;
-            if (radius <= 170f) return IslandSize.Large;
+            if (radius <= 95f) return IslandSize.Small;
+            if (radius <= 130f) return IslandSize.Medium;
+            if (radius <= 175f) return IslandSize.Large;
             return IslandSize.ExtraLarge;
         }
 

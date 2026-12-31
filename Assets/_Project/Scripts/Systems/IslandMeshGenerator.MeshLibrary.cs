@@ -394,6 +394,7 @@ namespace MakeGame.Systems
                 {
                     meshes[i] = filter.sharedMesh;
                     RegisterCollisionHull(resourcePaths[i], filter.sharedMesh);
+                    RockLook.Remember(filter.sharedMesh, resourcePaths[i]);
                 }
             }
         }
@@ -455,11 +456,12 @@ namespace MakeGame.Systems
         };
 
         /// <summary>각 모델의 실측 전체 높이(m, 밑면 y=0 기준). 위 경로와 인덱스가 일대일로 대응한다.
-        /// (앞 6개는 재제작 전과 동일한 값이다 - 위 경로 주석의 "높이 계약".)</summary>
+        /// 3단계에서 Tools/blender/units/flora.py로 다시 만들며 잎 끝까지의 높이로 새로 쟀다. 모델을 다시
+        /// 만들면 그 스크립트가 찍는 "높이"를 여기에 옮긴다.</summary>
         private static readonly float[] PalmModelHeights =
         {
-            5.295f, 6.789f, 7.954f, 3.291f, 7.406f, 6.521f,
-            4.320f, 4.960f, 5.850f, 8.600f, 9.500f, 10.400f
+            8.629f, 10.116f, 12.082f, 5.862f, 11.114f, 8.944f,
+            7.505f, 9.383f, 10.575f, 13.131f, 13.475f, 16.050f
         };
 
         // [B57] 배열 크기는 경로 배열 길이에서 온다(대나무 쪽에서 먼저 쓴 규칙 - 종 수가 6→12로
@@ -468,6 +470,9 @@ namespace MakeGame.Systems
         // 필드 초기자는 선언 순서대로 실행되므로 PalmModelResourcePaths(위)가 먼저 채워진다.
         private static readonly Mesh[] palmTrunkMeshes = new Mesh[PalmModelResourcePaths.Length];
         private static readonly Mesh[] palmCrownMeshes = new Mesh[PalmModelResourcePaths.Length];
+        // 80m 밖에서 쓰는 판(palm_x_lod1). 없으면 가까운 판을 끝까지 쓴다.
+        private static readonly Mesh[] palmFarTrunkMeshes = new Mesh[PalmModelResourcePaths.Length];
+        private static readonly Mesh[] palmFarCrownMeshes = new Mesh[PalmModelResourcePaths.Length];
         private static int palmModelProbeFrame = -1;
 
         /// <summary>
@@ -567,6 +572,37 @@ namespace MakeGame.Systems
             return candidates[candidates.Count - 1];
         }
 
+        /// <summary>야자 모델을 찾는다. 못 찾은 것은 다음 프레임에 다시 찾는다.</summary>
+        private static void ProbePalmModels()
+        {
+            bool anyMissing = false;
+            for (int i = 0; i < palmTrunkMeshes.Length; i++)
+            {
+                if (palmTrunkMeshes[i] == null)
+                    anyMissing = true;
+            }
+
+            if (anyMissing && palmModelProbeFrame != Time.frameCount)
+            {
+                palmModelProbeFrame = Time.frameCount;
+                for (int i = 0; i < palmTrunkMeshes.Length; i++)
+                {
+                    if (palmTrunkMeshes[i] != null)
+                        continue;
+
+                    // `o` 2개짜리 OBJ에서 줄기/잎 메시를 갈라 꺼내는 공용 로더(자원 노드의 대나무와 공유).
+                    Mesh loadedTrunk, loadedCrown;
+                    if (!ResourceVisualLibrary.TryLoadTwoPartModel(PalmModelResourcePaths[i], out loadedTrunk, out loadedCrown))
+                        continue;
+
+                    palmTrunkMeshes[i] = loadedTrunk;
+                    palmCrownMeshes[i] = loadedCrown;
+                    ResourceVisualLibrary.TryLoadTwoPartModel(PalmModelResourcePaths[i] + "_lod1",
+                        out palmFarTrunkMeshes[i], out palmFarCrownMeshes[i]);
+                }
+            }
+        }
+
         /// <summary>
         /// 목표 높이에 맞는 야자수 모델의 **공유 메시 두 장**(줄기 / 크라운)을 돌려준다.
         /// 하나도 못 찾으면 false이고, 그때 호출부는 예전 절차 메시로 돌아간다.
@@ -590,43 +626,23 @@ namespace MakeGame.Systems
         /// 이 함수는 목표 높이를 그대로 받기만 한다(여기서 높이를 만들지 않는다).
         /// </summary>
         private static bool TryGetPalmModel(float targetHeight, Vector3 worldPosition, IslandArchetype archetype,
-            out Mesh trunk, out Mesh crown, out float modelHeight)
+            out Mesh trunk, out Mesh crown, out Mesh farTrunk, out Mesh farCrown, out float modelHeight)
         {
             trunk = null;
             crown = null;
+            farTrunk = null;
+            farCrown = null;
             modelHeight = 1f;
 
-            bool anyMissing = false;
-            for (int i = 0; i < palmTrunkMeshes.Length; i++)
-            {
-                if (palmTrunkMeshes[i] == null)
-                    anyMissing = true;
-            }
-
-            if (anyMissing && palmModelProbeFrame != Time.frameCount)
-            {
-                palmModelProbeFrame = Time.frameCount;
-                for (int i = 0; i < palmTrunkMeshes.Length; i++)
-                {
-                    if (palmTrunkMeshes[i] != null)
-                        continue;
-
-                    // `o` 2개짜리 OBJ에서 줄기/잎 메시를 갈라 꺼내는 공용 로더(자원 노드의 대나무와 공유).
-                    Mesh loadedTrunk, loadedCrown;
-                    if (!ResourceVisualLibrary.TryLoadTwoPartModel(PalmModelResourcePaths[i], out loadedTrunk, out loadedCrown))
-                        continue;
-
-                    palmTrunkMeshes[i] = loadedTrunk;
-                    palmCrownMeshes[i] = loadedCrown;
-                }
-            }
-
+            ProbePalmModels();
             int pick = PickPalmVariant(targetHeight, worldPosition, archetype);
             if (pick < 0)
                 return false;
 
             trunk = palmTrunkMeshes[pick];
             crown = palmCrownMeshes[pick];
+            farTrunk = palmFarTrunkMeshes[pick];
+            farCrown = palmFarCrownMeshes[pick];
             modelHeight = PalmModelHeights[pick];
             return trunk != null;
         }
@@ -640,20 +656,21 @@ namespace MakeGame.Systems
         //   특히 풀은 호출부의 groundPosition + up*(height*0.35) 보정을 모델 경로에서 빼야 한다
         //   (CreateGrassTuft 주석).
 
-        /// <summary>덤불 모델 경로. `o` 1개 / 텍스처는 기존 런타임 "leaf"를 그대로 쓴다(머티리얼 신규 0).</summary>
+        /// <summary>덤불 모델 경로. `o` 1개 / 잎 아틀라스(FoliageAtlas)를 쓴다.</summary>
         private static readonly string[] BushModelResourcePaths =
         {
-            "Models/bush_a", "Models/bush_b"
+            "Models/bush_a", "Models/bush_b", "Models/bush_c"
         };
 
-        /// <summary>덤불 실측 크기(m, W×H×D). 게임 목표 폭 1.3~2.2m를 폭 기준으로 fit한다.</summary>
+        /// <summary>덤불 실측 크기(m, W×H×D). 게임 목표 폭 1.9~3.4m를 폭 기준으로 fit한다.</summary>
         private static readonly Vector3[] BushModelSizes =
         {
-            new Vector3(1.60f, 0.75f, 1.45f),
-            new Vector3(2.10f, 0.95f, 1.90f),
+            new Vector3(2.39f, 1.62f, 2.66f),
+            new Vector3(3.18f, 2.02f, 3.52f),
+            new Vector3(2.63f, 1.79f, 2.54f)
         };
 
-        private static readonly Mesh[] bushModelMeshes = new Mesh[2];
+        private static readonly Mesh[] bushModelMeshes = new Mesh[3];
         private static int bushModelProbeFrame = -1;
 
         /// <summary>[B50] 목표 폭 ±35% 후보 → 위치 해시로 덤불 모델을 고른다. 없으면 false(폴백 경로).</summary>
@@ -1094,6 +1111,8 @@ namespace MakeGame.Systems
             mesh.SetUVs(0, uvs);
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateBounds(); // 법선은 위에서 직접 넣었으므로 RecalculateNormals를 부르면 안 된다.
+            // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+            mesh.RecalculateTangents();
 
             palmTrunkPrismMesh = mesh;
             return palmTrunkPrismMesh;
@@ -1234,6 +1253,8 @@ namespace MakeGame.Systems
             mesh.triangles = triangles;
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+            mesh.RecalculateTangents();
             return mesh;
         }
 
@@ -1263,18 +1284,23 @@ namespace MakeGame.Systems
         // 만들지도 소비하지도 않으므로 월드 배치 재현성(같은 worldSeed = 같은 월드)에 무영향이고,
         // 세이브 포맷과도 무관하다(구운 값은 메시에만 들어간다).
         //
-        // ★ 실측 값 범위(Tools/terrain/preview.py의 높이식으로 검산) ★
-        //   시작 섬 R=50 · 프로파일 0 : 거리장 -13.8m ~ +37.1m, 등고선 선분 158개
-        //       물가 → WetTop(0.30m) 0.43m / DampTop(0.75m) 1.30m / 1.30m 4.4m / 잔디선(1.93m) 15.3m
-        //   R=90 · 프로파일 4(수로)   : -29.1m ~ +33.5m, 선분 438개 (0.70 / 2.30 / 11.7m)
-        //   R=200 · 프로파일 3(초승달): -138.6m ~ +121.2m, 선분 272개 (2.48 / 7.20 / 18.8m)
-        //   → 해변 경사 0.23~0.69. 스와시 도달거리 1.3m(잔잔)~2.8m(거침)가 이 폭에 정확히 얹힌다.
-
         /// <summary>
         /// 등고선을 하나도 못 찾았을 때 쓰는 "무한히 멀다" 값(m). 셰이더의 도달거리(최대 3m 남짓)를
         /// 한참 넘으므로 젖음/거품이 전혀 나오지 않는다 - 올바른 무동작이다.
         /// </summary>
         private const float ShoreFieldFar = 9999f;
+
+        /// <summary>물가 거리를 정확히 재는 한계(m). 이보다 먼 정점은 이 값으로 둔다.</summary>
+        private const float ShoreFieldReach = 40f;
+
+        /// <summary>해안선 조각을 나눠 담는 칸의 크기(m).</summary>
+        private const float ShoreCell = 8f;
+
+        /// <summary>칸 좌표 두 개를 사전 키 하나로 접는다.</summary>
+        private static long ShoreCellKey(int x, int z)
+        {
+            return ((long)x << 32) ^ (uint)z;
+        }
 
         /// <summary>
         /// 지형 메시의 정점마다 **물가(y=0 등고선)까지의 부호 있는 수평 거리**를 구워 UV2로 돌려준다.
@@ -1284,12 +1310,6 @@ namespace MakeGame.Systems
         /// 섬은 로컬 y가 곧 해수면 기준 높이다(WorldMapManager.seaLevel = 0이고 섬 오브젝트는
         /// y = 0에 놓인다) - 그래서 등고선은 그냥 y = 0이다.
         ///
-        /// 성능: 정점 V × 등고선 선분 S. 최악(R=200: V=3601, S=272)이 98만 쌍인데,
-        ///   (a) 앞 정점의 결과 + 두 정점 사이 거리를 상한으로 물려받고(거리장은 1-Lipschitz라
-        ///       항상 유효한 상한이다. 정점은 링/세그먼트 순서라 이웃이 3~5m 안에 있다)
-        ///   (b) 선분의 중점·반길이로 만든 하한이 그 상한을 못 이기면 정확 계산을 건너뛴다
-        /// 두 가지로 대부분의 쌍이 곱셈 4번에서 걸러진다. 최소 거리를 내는 선분은 하한 정의상
-        /// 절대 걸러지지 않으므로 결과는 완전 탐색과 **동일하다**(근사가 아니다).
         /// 호출은 섬 하나당 1회, 월드 생성 시점뿐이다(프레임당 할당·계산 0).
         ///
         /// [해변 파도 3단계] 여기서 뽑는 **등고선 선분 집합이 곧 해안선 폴리라인**이다. 마루 리본
@@ -1399,56 +1419,52 @@ namespace MakeGame.Systems
                 downZ = segDownZ.ToArray(),
             };
 
-            var midX = new float[segmentCount];
-            var midZ = new float[segmentCount];
-            var halfLength = new float[segmentCount];
+            // ── (2) 정점마다 등고선까지의 최소 거리 ──
+            // 선분을 8m 칸에 나눠 담고 가까운 칸부터 넓혀 가며 찾는다. 이미 찾은 거리보다 먼 칸은 볼 필요가 없다.
+            // 셰이더가 쓰는 거리는 물가에서 십여 m까지라 ShoreFieldReach보다 먼 정점은 그 값으로 둔다.
+            var cells = new Dictionary<long, List<int>>();
             for (int s = 0; s < segmentCount; s++)
             {
-                midX[s] = (ax[s] + bx[s]) * 0.5f;
-                midZ[s] = (az[s] + bz[s]) * 0.5f;
-                float ex = bx[s] - ax[s];
-                float ez = bz[s] - az[s];
-                halfLength[s] = Mathf.Sqrt(ex * ex + ez * ez) * 0.5f;
+                int x0 = Mathf.FloorToInt(Mathf.Min(ax[s], bx[s]) / ShoreCell), x1 = Mathf.FloorToInt(Mathf.Max(ax[s], bx[s]) / ShoreCell);
+                int z0 = Mathf.FloorToInt(Mathf.Min(az[s], bz[s]) / ShoreCell), z1 = Mathf.FloorToInt(Mathf.Max(az[s], bz[s]) / ShoreCell);
+                for (int cx = x0; cx <= x1; cx++)
+                {
+                    for (int cz = z0; cz <= z1; cz++)
+                    {
+                        long key = ShoreCellKey(cx, cz);
+                        if (!cells.TryGetValue(key, out var list))
+                            cells[key] = list = new List<int>();
+                        list.Add(s);
+                    }
+                }
             }
 
-            // ── (2) 정점마다 등고선까지의 최소 거리 ──
-            float previousBest = -1f;
-            float previousX = 0f;
-            float previousZ = 0f;
-
-            for (int i = 0; i < vertices.Length; i++)
+            System.Threading.Tasks.Parallel.For(0, vertices.Length, i =>
             {
                 Vector3 v = vertices[i];
-
-                // 이웃 정점의 결과를 상한으로 물려받는다(1-Lipschitz). 처음 한 번만 무한대로 시작한다.
-                float best = float.MaxValue;
-                if (previousBest >= 0f)
+                int cx = Mathf.FloorToInt(v.x / ShoreCell), cz = Mathf.FloorToInt(v.z / ShoreCell);
+                float best = ShoreFieldReach;
+                for (int ring = 0; (ring - 1) * ShoreCell < best; ring++)
                 {
-                    float dx = v.x - previousX;
-                    float dz = v.z - previousZ;
-                    best = previousBest + Mathf.Sqrt(dx * dx + dz * dz);
+                    for (int dx = -ring; dx <= ring; dx++)
+                    {
+                        int step = Mathf.Abs(dx) == ring || ring == 0 ? 1 : ring * 2;
+                        for (int dz = -ring; dz <= ring; dz += step)
+                        {
+                            if (!cells.TryGetValue(ShoreCellKey(cx + dx, cz + dz), out var list))
+                                continue;
+                            for (int k = 0; k < list.Count; k++)
+                            {
+                                int s = list[k];
+                                float d = PointSegmentDistance2D(v.x, v.z, ax[s], az[s], bx[s], bz[s]);
+                                if (d < best)
+                                    best = d;
+                            }
+                        }
+                    }
                 }
-
-                for (int s = 0; s < segmentCount; s++)
-                {
-                    // 하한: 선분 위 어떤 점도 중점에서 halfLength보다 멀지 않다.
-                    float mx = v.x - midX[s];
-                    float mz = v.z - midZ[s];
-                    float reachable = best + halfLength[s];
-                    if (mx * mx + mz * mz > reachable * reachable)
-                        continue;
-
-                    float d = PointSegmentDistance2D(v.x, v.z, ax[s], az[s], bx[s], bz[s]);
-                    if (d < best)
-                        best = d;
-                }
-
-                previousBest = best;
-                previousX = v.x;
-                previousZ = v.z;
-
                 field[i] = new Vector2(v.y >= 0f ? best : -best, v.y);
-            }
+            });
 
             return field;
         }
@@ -1598,13 +1614,13 @@ namespace MakeGame.Systems
         //
         // ── 지형 높이는 어디서 읽는가 ─────────────────────────────────────────────
         // 섬 메시는 극좌표 격자다(GenerateIslandMesh: 인덱스 0 = 중심, 그 뒤 링 × 세그먼트).
-        // 그 규칙을 되짚어(TryPolarGrid) 임의의 (x,z)에서 O(1) 이중선형 높이를 얻는다. 별도 자료구조
+        // 그 배치를 얻어(IslandGroundGrid.Of) 임의의 (x,z)에서 O(1) 이중선형 높이를 얻는다. 별도 자료구조
         // (해시 격자·BVH)를 만들지 않으므로 추가 메모리는 정점당 float+bool 두 배열뿐이다.
         // 규칙을 못 되짚으면(플레이스홀더 지형 등) null을 돌려주고, 그때 캡은 채널을 굽지 않으며
         // 셰이더도 _SkyBaked = 0을 받아 **하늘이 전부 열린 것으로** 동작한다(우아한 열화).
         //
         // ── 비용 (섬 규모별 계산) ────────────────────────────────────────────────
-        // SVF는 **정점 인덱스별로 지연 계산 + 메모**한다(BuildCapLayer의 clipValues와 같은 수법).
+        // SVF는 **정점 인덱스별로 여러 스레드로 미리 계산**한다(BuildCapLayer의 clipValues와 같은 수법).
         // 모래 캡이 실제로 건드리는 것은 해변 띠의 정점뿐이라, 섬 전체가 아니라 그 부분집합만 돈다.
         // 정점 하나당 SkyAzimuthCount × SkySampleDistances = 6 × 5 = 30회 높이 샘플이고,
         // 높이 샘플 하나는 sqrt 1 + atan2 1 + 배열 4회 읽기다(자료구조를 새로 만들지 않는다).
@@ -1651,40 +1667,6 @@ namespace MakeGame.Systems
         private const float SkyOpenSvf = 0.88f;
 
         /// <summary>
-        /// 극좌표 격자 규칙(GenerateIslandMesh)을 정점 배열에서 되짚는다.
-        /// 링 r·세그먼트 0의 정점은 각도 0이라 z가 **정확히 0**이고 x &gt; 0이다(Mathf.Sin(0) = 0).
-        /// 각도 π(반대편)는 x &lt; 0이고 Mathf.Sin(π) 도 0이 아니므로 혼동되지 않는다.
-        /// 규칙에 맞지 않으면 false - 호출부는 하늘 노출도 굽기를 통째로 건너뛴다.
-        /// </summary>
-        private static bool TryPolarGrid(Vector3[] verts, out int ringCount, out int radialSegments)
-        {
-            ringCount = 0;
-            radialSegments = 0;
-            if (verts == null || verts.Length < 4)
-                return false;
-
-            int segs = -1;
-            for (int i = 2; i < verts.Length; i++)
-            {
-                if (verts[i].z == 0f && verts[i].x > 0f)
-                {
-                    segs = i - 1;
-                    break;
-                }
-            }
-            if (segs < 3)
-                return false;
-
-            int rest = verts.Length - 1;
-            if (rest % segs != 0)
-                return false;
-
-            radialSegments = segs;
-            ringCount = rest / segs;
-            return ringCount >= 2;
-        }
-
-        /// <summary>
         /// 섬 지형 메시에서 "월드(섬 로컬) 좌표 → 하늘 노출도 0~1" 함수를 만든다.
         /// 반환값을 BuildCapLayer의 skyField 인자로 넘기면 캡 정점마다 UV 채널 3에 구워진다.
         /// 극좌표 격자가 아니면 null(= 굽지 않음 = 셰이더가 하늘 전부 열림으로 동작).
@@ -1697,11 +1679,12 @@ namespace MakeGame.Systems
                 return null;
 
             Vector3[] verts = source.vertices;
-            if (!TryPolarGrid(verts, out int ringCount, out int radialSegments))
+            var grid = IslandGroundGrid.Of(source);
+            if (grid == null)
                 return null;
 
             // 메서드 그룹을 그대로 델리게이트로 넘긴다(캡 3장이 같은 인스턴스 = 같은 SVF 캐시를 쓴다).
-            return new SkyExposureSampler(verts, radius, ringCount, radialSegments).Evaluate;
+            return new SkyExposureSampler(verts, grid).Evaluate;
         }
 
         /// <summary>
@@ -1716,97 +1699,46 @@ namespace MakeGame.Systems
             private const float TwoPi = Mathf.PI * 2f;
 
             private readonly Vector3[] verts;
-            private readonly float radius;
-            private readonly int ringCount;
-            private readonly int radialSegments;
+            private readonly IslandGroundGrid grid;
 
-            /// <summary>정점별 하늘 노출도. evaluated[i]가 true인 칸만 유효하다(지연 계산 + 메모).</summary>
+            /// <summary>정점별 하늘 노출도. 만들 때 여러 스레드로 한꺼번에 채운다.</summary>
             private readonly float[] exposure;
-            private readonly bool[] evaluated;
 
-            internal SkyExposureSampler(Vector3[] verts, float radius, int ringCount, int radialSegments)
+            internal SkyExposureSampler(Vector3[] verts, IslandGroundGrid grid)
             {
                 this.verts = verts;
-                this.radius = radius;
-                this.ringCount = ringCount;
-                this.radialSegments = radialSegments;
+                this.grid = grid;
                 exposure = new float[verts.Length];
-                evaluated = new bool[verts.Length];
+                System.Threading.Tasks.Parallel.For(0, verts.Length, i => exposure[i] = Measure(i));
             }
 
             /// <summary>
-            /// 임의의 위치(섬 로컬 XZ)에서의 하늘 노출도 0~1. 격자 네 정점의 값을 이중선형으로 섞어
-            /// 절단으로 새로 생긴 캡 정점도 자연스럽게 채운다(값이 정점 단위로 튀지 않는다).
+            /// 섬 로컬 XZ에서의 하늘 노출도 0~1. 그 자리를 덮는 삼각형의 세 정점 값을 섞어
+            /// 절단으로 새로 생긴 캡 정점도 자연스럽게 채운다.
             /// </summary>
             internal float Evaluate(Vector3 p)
             {
-                float rf = Mathf.Sqrt(p.x * p.x + p.z * p.z) / radius * ringCount;
-                rf = Mathf.Clamp(rf, 0f, ringCount - 0.0001f);
-
-                float a = Mathf.Atan2(p.z, p.x);
-                if (a < 0f)
-                    a += TwoPi;
-                float sf = a / TwoPi * radialSegments;
-
-                int r0 = (int)rf;
-                float fr = rf - r0;
-                int s0 = (int)sf % radialSegments;
-                float fs = sf - (int)sf;
-                int s1 = s0 + 1 == radialSegments ? 0 : s0 + 1;
-
-                float e00 = ExposureOf(IndexOf(r0, s0));
-                float e01 = ExposureOf(IndexOf(r0, s1));
-                float e10 = ExposureOf(IndexOf(r0 + 1, s0));
-                float e11 = ExposureOf(IndexOf(r0 + 1, s1));
-                return Mathf.Clamp01(
-                    Mathf.Lerp(Mathf.Lerp(e00, e01, fs), Mathf.Lerp(e10, e11, fs), fr));
-            }
-
-            /// <summary>링/세그먼트 → 정점 인덱스(링 0은 중심 정점 하나뿐이라 세그먼트를 무시한다).</summary>
-            private int IndexOf(int ring, int seg)
-            {
-                if (ring <= 0)
-                    return 0;
-                return 1 + (ring - 1) * radialSegments + seg;
+                if (!grid.Locate(p.x, p.z, out int a, out int b, out int c, out Vector3 w, verts))
+                    return 1f;
+                return Mathf.Clamp01(exposure[a] * w.x + exposure[b] * w.y + exposure[c] * w.z);
             }
 
             /// <summary>임의의 (x,z)에서의 지형 높이(m). 섬 밖이면 SkyOutsideHeight(= 가림 없음).</summary>
             private float HeightAt(float x, float z)
             {
-                float rf = Mathf.Sqrt(x * x + z * z) / radius * ringCount;
-                if (rf >= ringCount)
-                    return SkyOutsideHeight;
-                if (rf < 0f)
-                    rf = 0f;
-
-                float a = Mathf.Atan2(z, x);
-                if (a < 0f)
-                    a += TwoPi;
-                float sf = a / TwoPi * radialSegments;
-
-                int r0 = (int)rf;
-                float fr = rf - r0;
-                int s0 = (int)sf % radialSegments;
-                float fs = sf - (int)sf;
-                int s1 = s0 + 1 == radialSegments ? 0 : s0 + 1;
-
-                float h00 = verts[IndexOf(r0, s0)].y;
-                float h01 = verts[IndexOf(r0, s1)].y;
-                float h10 = verts[IndexOf(r0 + 1, s0)].y;
-                float h11 = verts[IndexOf(r0 + 1, s1)].y;
-                return Mathf.Lerp(Mathf.Lerp(h00, h01, fs), Mathf.Lerp(h10, h11, fs), fr);
+                return grid.SampleHeight(verts, x, z, SkyOutsideHeight);
             }
 
             /// <summary>
-            /// 정점 하나의 하늘 노출도. 한 번 계산하면 메모한다.
+            /// 정점 하나의 하늘 노출도. 물속 정점은 재지 않고 1로 둔다(모래 덮개가 물 밑에서는 쓰지 않는다).
             /// 방위 SkyAzimuthCount개 × 거리 SkySampleDistances개 = 30회 높이 샘플이 전부다.
             /// </summary>
-            private float ExposureOf(int index)
+            private float Measure(int index)
             {
-                if (evaluated[index])
-                    return exposure[index];
-
                 Vector3 p = verts[index];
+                if (p.y < -0.3f)
+                    return 1f;
+
                 float blocked = 0f;
                 for (int a = 0; a < SkyAzimuthCount; a++)
                 {
@@ -1830,11 +1762,7 @@ namespace MakeGame.Systems
                 }
 
                 float svf = 1f - blocked / SkyAzimuthCount;
-                float value = Mathf.SmoothStep(0f, 1f,
-                    Mathf.InverseLerp(SkyClosedSvf, SkyOpenSvf, svf));
-                exposure[index] = value;
-                evaluated[index] = true;
-                return value;
+                return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(SkyClosedSvf, SkyOpenSvf, svf));
             }
         }
 
@@ -1867,6 +1795,155 @@ namespace MakeGame.Systems
             return shorelineShader;
         }
 
+        // ── MGTerrain 에셋 프로브(위 MGShoreline과 같은 로드 규칙: 실패를 영구히 캐시하지 않는다) ──
+
+        private static Shader terrainShader;
+        private static int terrainShaderProbeFrame = -1;
+
+        /// <summary>지형 셰이더. 없으면 null이고, 그때 지면은 예전 그대로 URP Lit으로 남는다.</summary>
+        private static Shader GetTerrainShader()
+        {
+            if (terrainShader != null || terrainShaderProbeFrame == Time.frameCount)
+                return terrainShader;
+
+            terrainShaderProbeFrame = Time.frameCount;
+            terrainShader = Resources.Load<Shader>("Shaders/MGTerrain");
+            return terrainShader;
+        }
+
+        /// <summary>
+        /// 지면 머티리얼(지형 본체, 초지 덮개)의 셰이더를 MG/Terrain으로 갈아 끼운다(성공하면 true).
+        /// 색(_BaseColor)과 매끈함(_Smoothness)은 이름이 같아 그대로 이어지므로 아키타입 지면색과
+        /// SurfaceWetness의 젖음이 계속 동작한다. 지면 텍스처가 하나라도 없으면 바꾸지 않는다.
+        /// 바위색은 지면색의 밝기를 따라가게 해, 현무암 섬에 밝은 회색 바위가 뜨지 않게 한다.
+        /// </summary>
+        internal static bool TryApplyTerrainShader(Material material)
+        {
+            Shader shader = GetTerrainShader();
+            var ground = Resources.Load<Texture2D>("Textures/ground");
+            var groundNormal = Resources.Load<Texture2D>("Textures/ground_n");
+            var rock = Resources.Load<Texture2D>("Textures/rocktop");
+            var rockNormal = Resources.Load<Texture2D>("Textures/rocktop_n");
+            if (material == null || shader == null || !shader.isSupported || ground == null
+                || groundNormal == null || rock == null || rockNormal == null)
+                return false;
+
+            Color groundColor = material.color;
+
+            // CreateColorMaterial이 켜 둔 Lit 전용 키워드는 이 셰이더에 없으므로 끈다.
+            material.DisableKeyword("_NORMALMAP");
+            material.shader = shader;
+            material.mainTexture = ground;
+            material.SetTexture("_BumpMap", groundNormal);
+            material.SetTexture("_RockMap", rock);
+            material.SetTexture("_RockBumpMap", rockNormal);
+            RockLook.SetStrata(material);
+            material.SetColor("_RockColor", RockLook.StoneColor(groundColor));
+            PushTurfDetail();
+            return true;
+        }
+
+        /// <summary>
+        /// 가까운 풀밭 바닥의 무늬(잔풀, 낙엽, 잔돌)를 전역으로 넣는다. 지형과 해변의 풀 띠가 함께 읽는다(MGTurfDetail.hlsl).
+        /// 텍스처가 없으면 스위치를 0으로 두어 예전 바닥 그대로 남는다.
+        /// </summary>
+        private static void PushTurfDetail()
+        {
+            var detail = Resources.Load<Texture2D>("Textures/turf_detail");
+            var detailNormal = Resources.Load<Texture2D>("Textures/turf_detail_n");
+            bool ready = detail != null && detailNormal != null;
+            if (ready)
+            {
+                Shader.SetGlobalTexture("_MG_TurfMap", detail);
+                Shader.SetGlobalTexture("_MG_TurfNormalMap", detailNormal);
+            }
+            Shader.SetGlobalFloat("_MG_TurfOn", ready ? 1f : 0f);
+        }
+
+        // ── MGGroundPatch(바위땅, 불시착 흙자국의 부드러운 덮개) ──
+
+        /// <summary>
+        /// 얼룩이 경계를 바깥으로 밀 수 있는 최대 폭(부호값 단위). 셰이더의 흔들림(0.13×0.55 + 0.07×0.5 + 0.035)보다 크다.
+        /// 이보다 먼 삼각형은 어차피 완전히 투명하므로 메시에 담지 않는다.
+        /// </summary>
+        private const float GroundPatchMargin = 0.15f;
+
+        /// <summary>바위땅 무늬 한 칸(m). MGTerrain의 비탈 바위와 같은 크기다.</summary>
+        private const float RockPatchTile = 4.0f;
+
+        /// <summary>바위 무늬 밝기 배율. 비탈 바위(1.28)보다 어둡게 해, 밝은 모래와 섞여 보이지 않고 바위로 읽히게 한다.</summary>
+        private const float RockPatchGain = 0.95f;
+
+        private static Shader groundPatchShader;
+        private static int groundPatchShaderProbeFrame = -1;
+
+        /// <summary>부드러운 덮개 셰이더. 없으면 null이고, 덮개는 예전처럼 삼각형 단위로 잘린다.</summary>
+        private static Shader GetGroundPatchShader()
+        {
+            if (groundPatchShader != null || groundPatchShaderProbeFrame == Time.frameCount)
+                return groundPatchShader;
+
+            groundPatchShaderProbeFrame = Time.frameCount;
+            groundPatchShader = Resources.Load<Shader>("Shaders/MGGroundPatch");
+            return groundPatchShader;
+        }
+
+        /// <summary>부드러운 덮개를 쓸 수 있는가(셰이더와 텍스처 세 장이 모두 있는가). 메시를 만들기 전에 확인한다.</summary>
+        internal static bool CanUseGroundPatch(string textureName)
+        {
+            Shader shader = GetGroundPatchShader();
+            return shader != null && shader.isSupported
+                && Resources.Load<Texture2D>("Textures/ground") != null
+                && Resources.Load<Texture2D>("Textures/" + textureName) != null
+                && Resources.Load<Texture2D>("Textures/" + textureName + "_n") != null;
+        }
+
+        /// <summary>
+        /// CreateColorMaterial로 만든 머티리얼을 MG/GroundPatch로 갈아 끼운다(성공하면 true).
+        /// 색과 매끈함은 이름이 같아 그대로 이어지므로 젖음 등록이 유지된다. 두 번째 톤은 기준색에 대한
+        /// 배율로 넣는다. 그래야 비에 젖어 기준색이 어두워질 때 두 톤이 함께 어두워진다.
+        /// </summary>
+        internal static bool TryApplyGroundPatchShader(Material material, string textureName, Color secondTone,
+            float tileMeters, float textureGain)
+        {
+            if (material == null || !CanUseGroundPatch(textureName))
+                return false;
+
+            // 비 오는 중에 만들면 material.color가 이미 어두워져 있을 수 있어, 배율은 등록된 마른 색으로 구한다.
+            Color baseLinear = SurfaceWetness.DryColorOf(material).linear;
+            Color toneLinear = secondTone.linear;
+            var toneMul = new Vector4(
+                toneLinear.r / Mathf.Max(0.001f, baseLinear.r),
+                toneLinear.g / Mathf.Max(0.001f, baseLinear.g),
+                toneLinear.b / Mathf.Max(0.001f, baseLinear.b), 0f);
+
+            // CreateColorMaterial이 켜 둔 Lit 전용 키워드는 이 셰이더에 없으므로 끈다.
+            material.DisableKeyword("_NORMALMAP");
+            material.shader = GetGroundPatchShader();
+            material.renderQueue = material.shader.renderQueue; // 섬 지면을 모두 그린 다음에 섞는다.
+            material.SetTexture("_BumpMap", Resources.Load<Texture2D>("Textures/" + textureName + "_n"));
+            material.SetTexture("_NoiseMap", Resources.Load<Texture2D>("Textures/ground"));
+            material.SetVector("_ToneMul", toneMul);
+            material.SetFloat("_PatchTile", tileMeters);
+            material.SetFloat("_TexGain", textureGain);
+            return true;
+        }
+
+        /// <summary>
+        /// 바위땅 경계까지의 부호값(양수 = 바위 안쪽). RockNoise와 같은 식에서 자리마다 튀는 디더만 뺐다.
+        /// 디더는 삼각형 경계를 흩뜨리던 장치인데, 이제 셰이더가 픽셀마다 흩뜨리므로 필요 없다.
+        /// 물가의 최저 높이에서도 서서히 사라진다. 난수는 쓰지 않는다.
+        /// </summary>
+        private static float RockPatchField(RockField field, Vector3 local)
+        {
+            float coarse = Mathf.PerlinNoise(local.x * RockNoiseCoarseScale + field.coarseOffsetX,
+                                             local.z * RockNoiseCoarseScale + field.coarseOffsetZ);
+            float fine = Mathf.PerlinNoise(local.x * RockNoiseFineScale + field.fineOffsetX,
+                                           local.z * RockNoiseFineScale + field.fineOffsetZ);
+            float inside = field.threshold - Mathf.Clamp01(coarse * 0.65f + fine * 0.35f);
+            return Mathf.Min(inside, (local.y - RockCapMinGroundY) * 0.25f);
+        }
+
         /// <summary>
         /// 스와시 거품 텍스처(RGBA = 거품 마스크 / 디졸브 노이즈 / 미세 디테일 / 큰 덩어리).
         /// 없으면 null이고, 셰이더의 _FoamMap 기본값 "black"이 그대로 남아 **거품만 조용히 생략**된다
@@ -1878,7 +1955,7 @@ namespace MakeGame.Systems
                 return shoreFoamTexture;
 
             shoreFoamProbeFrame = Time.frameCount;
-            shoreFoamTexture = Resources.Load<Texture2D>("Textures/shore_foam");
+            shoreFoamTexture = Resources.Load<Texture2D>("Textures/shore_lace");
             return shoreFoamTexture;
         }
 
@@ -1924,6 +2001,13 @@ namespace MakeGame.Systems
             System.Array.Clear(palmTrunkMeshes, 0, palmTrunkMeshes.Length);
             System.Array.Clear(palmCrownMeshes, 0, palmCrownMeshes.Length);
             palmModelProbeFrame = -1;
+            System.Array.Clear(palmFarTrunkMeshes, 0, palmFarTrunkMeshes.Length);
+            System.Array.Clear(palmFarCrownMeshes, 0, palmFarCrownMeshes.Length);
+            System.Array.Clear(treeTrunks, 0, treeTrunks.Length);
+            System.Array.Clear(treeCrowns, 0, treeCrowns.Length);
+            System.Array.Clear(treeFarTrunks, 0, treeFarTrunks.Length);
+            System.Array.Clear(treeFarCrowns, 0, treeFarCrowns.Length);
+            treeProbeFrame = -1;
             System.Array.Clear(bushModelMeshes, 0, bushModelMeshes.Length);
             bushModelProbeFrame = -1;
             System.Array.Clear(grassModelMeshes, 0, grassModelMeshes.Length);
@@ -1938,6 +2022,8 @@ namespace MakeGame.Systems
             palmTrunkPrismMesh = null;
             shorelineShader = null;
             shorelineShaderProbeFrame = -1;
+            terrainShader = null;
+            terrainShaderProbeFrame = -1;
             shoreFoamTexture = null;
             shoreFoamProbeFrame = -1;
             pendingContourMesh = null;

@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: "용광로키트"
   description: "석재와 돌조각을 쌓고 연료를 채운 용광로 설치 키트. 설치하면 금속조각을 훨씬 효율적으로 강철로 벼릴 수 있다."
-  icon: {fileID: 21300000, guid: 6c6366dcc3f618311fc6f67dd8d62e2d, type: 3}
+  icon: {fileID: 21300000, guid: d21b2e0145ee5b3d0c19df2de72afb0b, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

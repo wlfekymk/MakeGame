@@ -1,0 +1,5 @@
+newmtl tree_b_trunk
+Kd 0.8 0.8 0.8
+
+newmtl tree_b_crown
+Kd 0.8 0.8 0.8

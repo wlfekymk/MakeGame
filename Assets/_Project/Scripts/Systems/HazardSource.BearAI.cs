@@ -47,8 +47,8 @@ namespace MakeGame.Systems
 
         // ── 하드코딩 상수(인스펙터에 노출할 이유가 없는 내부 값) ──────────────────────
 
-        /// <summary>플레이어 이동 속도 대비 추격 속도 배율. 1.06 = "아주 조금 빠르다"(플레이어 5.0 → 곰 5.3).</summary>
-        private const float BearChaseSpeedRatio = 1.06f;
+        /// <summary>플레이어 걷기 속도 대비 추격 속도 배율(걷기 5.0 → 곰 6.5). 걸으면 잡히고 달리면(7.75) 벗어난다.</summary>
+        private const float BearChaseSpeedRatio = 1.3f;
 
         /// <summary>배회 반경(m). 처음 자리에서 이 안으로만 돌아다닌다.</summary>
         private const float BearWanderRadius = 13f;
@@ -61,6 +61,16 @@ namespace MakeGame.Systems
 
         /// <summary>공격 상태에서 앞발을 내려치는 간격(초).</summary>
         private const float BearSlamIntervalSeconds = 1.6f;
+
+        /// <summary>몸을 일으켜 예고하는 시간(초). 이 동안 피할 수 있다.</summary>
+        private const float BearSlamWindupSeconds = 0.55f;
+
+        /// <summary>이 거리(m) 안에서 내려치기를 시작하고, 내려치는 순간 이 거리 안이면 맞는다.</summary>
+        private const float BearSlamStartDistance = 2.7f;
+        private const float BearSlamReach = 3.3f;
+
+        /// <summary>예고하는 동안 몸을 일으키는 각도(도). 앞이 들린다.</summary>
+        private const float BearSlamTilt = -7f;
 
         /// <summary>이탈 반경 밖에 이만큼(초) 계속 있으면 추격을 포기한다. 잠깐 스치는 것으로는 안 놓친다.</summary>
         private const float BearLoseSeconds = 2.2f;
@@ -86,8 +96,8 @@ namespace MakeGame.Systems
         /// <summary>목표 지점에 "도착했다"고 볼 거리(m).</summary>
         private const float BearArriveDistance = 1.8f;
 
-        /// <summary>공격 중 플레이어에게 이만큼(m)까지는 계속 밀고 들어간다. 곰 몸 앞뒤 반폭보다 짧아야 트리거가 실제로 닿는다.</summary>
-        private const float BearPressDistance = 1.4f;
+        /// <summary>공격 중 플레이어에게 이만큼(m)까지만 다가간다. 코끝이 몸 중심에서 1.28m 앞이라 더 붙으면 카메라가 머릿속으로 들어간다.</summary>
+        private const float BearPressDistance = 2.1f;
 
         /// <summary>진행 방향과 몸 방향이 이만큼 어긋나면 속도를 깎는다(내적). 무거운 짐승은 옆으로 미끄러지지 않는다.</summary>
         private const float BearAlignFullSpeedDot = 0.75f;
@@ -108,6 +118,8 @@ namespace MakeGame.Systems
         private float bearStateTimer;
         private float bearLostTimer;
         private float bearSlamTimer;
+        private float bearWindupTimer;        // 0보다 크면 내려치기를 예고하는 중
+        private float bearTilt;
         private float bearChargeTimer;
         private float bearGroundY;            // 마지막으로 성공한 지면 높이. 프로브 기준 높이로도 쓴다
         private bool bearGroundValid;
@@ -284,6 +296,8 @@ namespace MakeGame.Systems
             bearStateTimer = 2f;
             bearLostTimer = 0f;
             bearSlamTimer = 0f;
+            bearWindupTimer = 0f;
+            bearTilt = 0f;
             bearChargeTimer = 0f;
             bearWanderTarget = bearHome;
 
@@ -419,7 +433,7 @@ namespace MakeGame.Systems
                         bearChargeTimer = BearChargeIntervalSeconds;
                     }
 
-                    DriveBear(player.position, bearChaseSpeed, bearChaseTurnSpeed, dt);
+                    DriveBear(player.position, bearChaseSpeed, bearChaseTurnSpeed, dt, BearPressDistance);
                     break;
 
                 case BearState.Attack:
@@ -429,26 +443,7 @@ namespace MakeGame.Systems
                         break;
                     }
 
-                    // 때리면서도 몸은 계속 붙인다. 공격 사거리(2.8m)에서 그냥 서 버리면 곰의 트리거
-                    // 콜라이더(몸 길이 2.56m → 앞뒤 반폭 약 1.15~1.47m + 플레이어 반지름)가 플레이어에
-                    // 닿지 않아서, 곰이 코앞에서 앞발만 휘두르고 실제로는 한 대도 못 때린다.
-                    // 그래서 BearPressDistance(1.4m)까지는 느리게 밀고 들어가고, 그 안에서만 선다.
-                    // (피해 자체는 예전과 똑같이 트리거 접촉 경로 하나만 담당한다 - 여기서 새로 주지 않는다.)
-                    float pressSpeed = distance > BearPressDistance ? bearWanderSpeed * 1.4f : 0f;
-                    DriveBear(player.position, pressSpeed, bearChaseTurnSpeed, dt);
-
-                    // 사거리를 조금 넉넉히(1.15배) 보고 판정한다 - 딱 경계에서 공격/추격이 떨지 않게.
-                    if (distance > bearAttackRange * 1.15f)
-                    {
-                        EnterBearState(BearState.Chase);
-                        break;
-                    }
-
-                    if (bearSlamTimer <= 0f && bearMotion != null)
-                    {
-                        bearMotion.PlaySlam();
-                        bearSlamTimer = BearSlamIntervalSeconds;
-                    }
+                    UpdateBearSlam(dt, player, distance);
                     break;
 
                 case BearState.Return:
@@ -470,12 +465,69 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
+        /// 다 큰 곰의 앞발 내려치기. 몸을 일으켜 예고한 뒤 내려치고, 그 순간 앞에 있던 플레이어만 맞는다.
+        /// 예고하는 동안에도 조금 따라붙어 걸어서는 피하지 못한다. 달리거나 구르거나 옆으로 돌면 빗나간다.
+        /// </summary>
+        private void UpdateBearSlam(float dt, Transform player, float distance)
+        {
+            if (bearWindupTimer <= 0f)
+            {
+                DriveBear(player.position, distance > BearPressDistance ? bearChaseSpeed : 0f, bearChaseTurnSpeed, dt, BearPressDistance);
+                bearTilt = Mathf.MoveTowards(bearTilt, 0f, 40f * dt);
+                transform.rotation *= Quaternion.Euler(bearTilt, 0f, 0f);
+
+                // 사거리를 조금 넉넉히(1.15배) 보고 판정한다 - 딱 경계에서 공격/추격이 떨지 않게.
+                if (distance > bearAttackRange * 1.15f)
+                    EnterBearState(BearState.Chase);
+                else if (bearSlamTimer <= 0f && distance <= BearSlamStartDistance)
+                {
+                    bearWindupTimer = BearSlamWindupSeconds;
+                    if (bearMotion != null)
+                    {
+                        bearMotion.StopAndReset();    // 돌진 동작이 남아 있으면 내려치기가 무시된다
+                        bearMotion.PlaySlam(BearSlamWindupSeconds);
+                    }
+                    CombatSounds.PlayAt(CombatSound.Growl, transform.position);
+                }
+                return;
+            }
+
+            bearWindupTimer -= dt;
+            float follow = distance > BearPressDistance ? bearChaseSpeed * 0.6f : 0f;
+            DriveBear(player.position, follow, bearChaseTurnSpeed * 0.35f, dt, BearPressDistance);
+            bearTilt = Mathf.MoveTowards(bearTilt, BearSlamTilt, 20f * dt);
+            transform.rotation *= Quaternion.Euler(bearTilt, 0f, 0f);
+            if (bearWindupTimer > 0f)
+                return;
+
+            bearSlamTimer = BearSlamIntervalSeconds;
+            Vector3 toPlayer = player.position - transform.position;
+            float vertical = Mathf.Abs(toPlayer.y + bearHoverOffset);
+            toPlayer.y = 0f;
+            if (toPlayer.magnitude <= BearSlamReach && vertical < 2f && Vector3.Angle(BearForward(), toPlayer) < 60f
+                && PlayerCombat.HasLineOfSight(transform.position + Vector3.up * 0.4f, player.position + Vector3.up * 0.9f, transform))
+                Strike(5f);
+        }
+
+        /// <summary>센 공격에 맞으면 일으켰던 몸을 내리고 내려치기를 처음부터 다시 준비한다.</summary>
+        private void InterruptBearSlam()
+        {
+            if (bearWindupTimer <= 0f)
+                return;
+            bearWindupTimer = 0f;
+            bearSlamTimer = BearSlamIntervalSeconds * 0.6f;
+            if (bearMotion != null)
+                bearMotion.StopAndReset();
+        }
+
+        /// <summary>
         /// 상태를 바꾸고 그 상태의 진입 동작(연출 · 타이머)을 한 번만 실행한다.
         /// </summary>
         private void EnterBearState(BearState next)
         {
             bearState = next;
             bearLostTimer = 0f;
+            bearWindupTimer = 0f;
 
             switch (next)
             {
@@ -504,8 +556,6 @@ namespace MakeGame.Systems
                     break;
 
                 case BearState.Attack:
-                    bearMotion?.PlaySlam();
-                    bearSlamTimer = BearSlamIntervalSeconds;
                     bearStateTimer = 0f;
                     break;
 
@@ -547,8 +597,9 @@ namespace MakeGame.Systems
         /// </summary>
         /// <param name="targetPoint">바라보고 다가갈 지점(월드).</param>
         /// <param name="targetSpeed">목표 속력(m/s). 0이면 제자리에서 방향만 튼다.</param>
+        /// <param name="keep">목표에 이 거리(m)보다 가까이 가지 않는다. 이미 더 가까우면 천천히 물러선다.</param>
         /// <returns>실제로 앞으로 나아갔는지(false면 사방이 막혔거나 지면을 못 찾았다는 뜻).</returns>
-        private bool DriveBear(Vector3 targetPoint, float targetSpeed, float turnSpeed, float dt)
+        private bool DriveBear(Vector3 targetPoint, float targetSpeed, float turnSpeed, float dt, float keep = 0f)
         {
             Vector3 self = transform.position;
             Vector3 toTarget = targetPoint - self;
@@ -596,6 +647,19 @@ namespace MakeGame.Systems
             // 목표 지점을 지나치지 않는다(제자리에서 앞뒤로 튀는 것을 막는다).
             if (targetSpeed > 0.01f && step > 0.0001f && toTarget.magnitude < step)
                 nextXZ = new Vector3(targetPoint.x, self.y, targetPoint.z);
+
+            // 달려온 기세로 플레이어 속까지 파고들지 않는다.
+            if (keep > 0f)
+            {
+                float room = toTarget.magnitude - keep;
+                if (room < step && align > 0f)
+                {
+                    bearSpeed = Mathf.Min(bearSpeed, Mathf.Max(0f, room) / dt);
+                    nextXZ = self + forward * Mathf.Max(0f, room);
+                }
+                if (room < -0.05f)
+                    nextXZ = self - toTarget.normalized * Mathf.Min(-room, 2.5f * dt);
+            }
 
             // ── [B52] 장애물 통과 방지: 바위 convex 헐·절벽 박스·야자수 줄기·건축물 등 기본 레이어의
             // 정적 콜라이더를 곰이 그냥 뚫고 걷던 문제. 이동분을 몸통 반경 스피어로 캐스트해서
@@ -733,6 +797,13 @@ namespace MakeGame.Systems
             float above = 8f, float below = 12f)
         {
             const float SentinelDrop = 100f;
+
+            // 동굴 안에서는 8m 위에서 쏜 레이가 동굴 위 산등성이를 지면으로 읽는다. 동굴 바닥을 먼저 본다.
+            if (CaveVolume.TryGetFloor(new Vector3(x, referenceY, z), out float caveFloorY))
+            {
+                hit = true;
+                return caveFloorY;
+            }
 
             float sentinel = referenceY - SentinelDrop;
             Vector3 result = TerrainSampler.SnapToGround(
@@ -1036,6 +1107,7 @@ namespace MakeGame.Systems
             if (bearState == BearState.Alert || bearState == BearState.Chase || bearState == BearState.Attack)
                 return;
 
+            WakeUp();
             EnterBearState(BearState.Chase);
         }
     }

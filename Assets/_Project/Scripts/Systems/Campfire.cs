@@ -223,7 +223,29 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 생음식 하나를 익힌 음식으로 조리한다. 불이 켜져 있어야 하고, 재료가 생음식(isRawFood)이어야 한다.
+        /// 모닥불에서 R을 눌렀을 때 구울 재료. 생고기와 생선이 먼저이고, 없으면 구워 먹을 수 있는 열매다.
+        /// 열매는 날로 먹어도 되는 음식(isRawFood가 아님)이라 고기보다 뒤로 미룬다. 화면 안내와 실제 조리가 함께 쓴다.
+        /// </summary>
+        public static ItemData FindCookable(PlayerInventory inventory)
+        {
+            if (inventory == null)
+                return null;
+
+            ItemData fruit = null;
+            foreach (var item in inventory.items)
+            {
+                if (item.data == null || item.data.cookedResult == null)
+                    continue;
+                if (item.data.isRawFood)
+                    return item.data;
+                if (fruit == null)
+                    fruit = item.data;
+            }
+            return fruit;
+        }
+
+        /// <summary>
+        /// 재료 하나를 익힌 음식으로 조리한다. 불이 켜져 있어야 하고, 재료에 조리 결과(cookedResult)가 있어야 한다.
         /// 성공 시 인벤토리의 생음식 1개를 조리 결과 아이템으로 바꾸고 요리 스킬 경험치를 준다.
         /// </summary>
         public bool CookItem(PlayerInventory inventory, PlayerSkills skills, ItemData rawFood)
@@ -239,7 +261,7 @@ namespace MakeGame.Systems
             if (smoker != null)
                 return smoker.TryInsert(inventory, skills, rawFood);
 
-            if (!rawFood.isRawFood || rawFood.cookedResult == null)
+            if (rawFood.cookedResult == null)
                 return false;
 
             // [B18] **지우기 전에** 받을 수 있는지 본다. 순서를 지키지 않으면 생식품만 사라지고

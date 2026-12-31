@@ -59,7 +59,7 @@ namespace MakeGame.UI
         private const float MapRefreshInterval = 0.2f;
 
         /// <summary>전체 지도의 기본 바닥 = 아직 아무것도 모르는 바다.</summary>
-        private static readonly Color UnexploredSea = new Color(0.018f, 0.024f, 0.030f, 1f);
+        private static readonly Color UnexploredSea = UITheme.ChartUnexplored;
 
         // 체크리스트 O/X 색. ✓/✗ 글리프는 LegacyRuntime.ttf에서 보장되지 않아 ASCII O/X를 쓴다.
         private static readonly Color ReadyColor = MedicGreen;
@@ -168,7 +168,7 @@ namespace MakeGame.UI
             BuildMapFooter();
         }
 
-        /// <summary>지도 그림 영역(왼쪽 열): 검은 바다 → 탐사 원반 → 섬 표식 → 플레이어 → 축척자.</summary>
+        /// <summary>지도 그림 영역(왼쪽 열): 해도 종이 → 방위도 → 탐사 원반 → 섬 표식 → 플레이어 → 축척자.</summary>
         private void BuildMapView()
         {
             // 왼쪽 = 지도(남는 자리 전부), 오른쪽 = 목록 단(폭 고정), 아래 두 줄 = 체크리스트/상태.
@@ -184,6 +184,7 @@ namespace MakeGame.UI
             view.offsetMin = new Vector2(0f, MapFooterHeight);
             view.offsetMax = new Vector2(-(ListColumnWidth + ListColumnGap), 0f);
             mapViewRt = view;
+            UIBuilder.ApplyChartPaper(view.GetComponent<Image>());
             view.gameObject.AddComponent<RectMask2D>();
 
             // 드래그(팬)와 휠(줌)은 **이 사각형 안에서만** 받는다. Input.GetAxis로 휠을 읽으면 지도
@@ -191,6 +192,17 @@ namespace MakeGame.UI
             var panZoom = view.gameObject.AddComponent<MapPanZoomInput>();
             panZoom.onPan = OnMapPan;
             panZoom.onZoom = OnMapZoom;
+
+            // 방위도와 그을린 가장자리. 섬 표식보다 아래에 깔아 정보를 가리지 않는다.
+            Sprite rose = UIBuilder.SkinSprite("ui_rose");
+            if (rose != null)
+            {
+                var roseImage = UIBuilder.CreatePanel(view, "CompassRose", new Vector2(1f, 0f), new Vector2(1f, 0f),
+                    new Vector2(-228f, 28f), new Vector2(-28f, 228f), new Color(0.16f, 0.10f, 0.06f, 0.55f)).GetComponent<Image>();
+                roseImage.sprite = rose;
+                roseImage.raycastTarget = false;
+            }
+            UIBuilder.AddChartEdge(view, 2.5f);
 
             // 탐사로 밝아진 구역. 섬 표식보다 아래에 깔려야 하므로 먼저 만든다.
             var fogGo = new GameObject("ExploredLayer", typeof(RectTransform));
@@ -217,7 +229,7 @@ namespace MakeGame.UI
             playerPinRt.pivot = new Vector2(0.5f, 0.5f);
             playerPinRt.sizeDelta = new Vector2(16f, 16f);
             var pinImage = pinGo.GetComponent<Image>();
-            pinImage.color = Color.white;
+            pinImage.color = PlayerInk;
             pinImage.raycastTarget = false;
             if (arrowSprite != null)
             {
@@ -227,7 +239,7 @@ namespace MakeGame.UI
             }
 
             // 방위 표시(북쪽 고정).
-            var north = UIBuilder.CreateText(view, "North", "N", UITheme.FontHeading, new Color(1f, 1f, 1f, 0.8f), TextAnchor.UpperCenter);
+            var north = UIBuilder.CreateText(view, "North", "N", UITheme.FontHeading, UITheme.ChartInk, TextAnchor.UpperCenter);
             north.raycastTarget = false;
             north.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             north.rectTransform.anchorMax = new Vector2(0.5f, 1f);
@@ -243,30 +255,30 @@ namespace MakeGame.UI
             scaleBarRt.anchorMin = new Vector2(0f, 0f);
             scaleBarRt.anchorMax = new Vector2(0f, 0f);
             scaleBarRt.pivot = new Vector2(0f, 0f);
-            scaleBarRt.anchoredPosition = new Vector2(10f, 12f);
+            scaleBarRt.anchoredPosition = new Vector2(40f, 36f);
             scaleBarRt.sizeDelta = new Vector2(80f, 2f);
             var barImage = barGo.GetComponent<Image>();
-            barImage.color = new Color(1f, 1f, 1f, 0.7f);
+            barImage.color = UITheme.ChartInk;
             barImage.raycastTarget = false;
 
             // 조작 안내. 드래그/휠은 눌러 보기 전에는 알 수 없는 조작이라 지도 위에 상시로 적어 둔다.
             var hint = UIBuilder.CreateText(view, "MapHint", "드래그: 지도 이동 · 휠 또는 [+]/[-]: 줌",
-                UITheme.FontBody, new Color(1f, 1f, 1f, 0.55f), TextAnchor.LowerLeft);
+                UITheme.FontBody, UITheme.ChartInk, TextAnchor.LowerLeft);
             hint.raycastTarget = false;
             hint.horizontalOverflow = HorizontalWrapMode.Overflow;
             hint.rectTransform.anchorMin = new Vector2(0f, 0f);
             hint.rectTransform.anchorMax = new Vector2(0f, 0f);
             hint.rectTransform.pivot = new Vector2(0f, 0f);
-            hint.rectTransform.anchoredPosition = new Vector2(10f, 32f);
+            hint.rectTransform.anchoredPosition = new Vector2(40f, 58f);
             hint.rectTransform.sizeDelta = new Vector2(320f, 14f);
 
-            scaleLabel = UIBuilder.CreateText(view, "ScaleLabel", "", UITheme.FontBody, new Color(1f, 1f, 1f, 0.7f), TextAnchor.LowerLeft);
+            scaleLabel = UIBuilder.CreateText(view, "ScaleLabel", "", UITheme.FontBody, UITheme.ChartInk, TextAnchor.LowerLeft);
             scaleLabel.raycastTarget = false;
             scaleLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
             scaleLabel.rectTransform.anchorMin = new Vector2(0f, 0f);
             scaleLabel.rectTransform.anchorMax = new Vector2(0f, 0f);
             scaleLabel.rectTransform.pivot = new Vector2(0f, 0f);
-            scaleLabel.rectTransform.anchoredPosition = new Vector2(10f, 16f);
+            scaleLabel.rectTransform.anchoredPosition = new Vector2(40f, 41f);
             scaleLabel.rectTransform.sizeDelta = new Vector2(160f, 14f);
         }
 
@@ -302,7 +314,7 @@ namespace MakeGame.UI
             var viewport = UIBuilder.CreatePanel(scrollRt, "Viewport",
                 anchorMin: Vector2.zero, anchorMax: Vector2.one,
                 offsetMin: Vector2.zero, offsetMax: Vector2.zero,
-                color: new Color(1f, 1f, 1f, 0.02f));
+                color: UIBuilder.SlotEmptyColor);
             viewport.gameObject.AddComponent<RectMask2D>();
 
             var listGo = new GameObject("IslandList", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
@@ -590,7 +602,7 @@ namespace MakeGame.UI
 
         /// <summary>
         /// 상세 단계에서 쓸 섬 윤곽. **지형에 주입되는 것과 같은 배열**을 얻으려고
-        /// WorldMapManager.GetMaldivesRadialMask를 그대로 부른다 - MaldivesLayout.Islands[i].mask를
+        /// WorldMapManager.GetIslandCoastMask를 그대로 부른다 - MaldivesLayout.Islands[i].mask를
         /// 직접 읽으면 회전된 사본을 쓰는 시작 섬(0번)만 모양이 돌아간다.
         /// 섬마다 한 번만 받아 들고 있는 이유: 0번은 부를 때마다 새 배열을 만드는데,
         /// MapIslandShape.Configure는 **배열 참조가 같을 때만** 메시 재굽기를 건너뛴다.
@@ -600,7 +612,7 @@ namespace MakeGame.UI
             if (islandRadialMasks.TryGetValue(islandId, out float[] cached))
                 return cached;
 
-            float[] mask = worldMapManager != null ? worldMapManager.GetMaldivesRadialMask(islandId) : null;
+            float[] mask = worldMapManager != null ? worldMapManager.GetIslandCoastMask(islandId) : null;
             islandRadialMasks[islandId] = mask;   // null도 담는다(실측 배치가 꺼진 월드에서 매번 되묻지 않게)
             return mask;
         }
@@ -695,7 +707,7 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// "가본 곳만 밝다"를 그린다. 바탕이 검은 바다이고, 탐사한 섬(+ 지금 서 있는 자리) 주변에만
+        /// "가본 곳만 밝다"를 그린다. 바탕이 바랜 종이이고, 탐사한 섬(+ 지금 서 있는 자리) 주변에만
         /// 반경 ExploredRadiusMeters(4,000m)짜리 밝은 원반을 깐다. 원반은 풀링하며 갱신마다 새로 만들지 않는다.
         /// </summary>
         private void RefreshExploredArea()
@@ -713,15 +725,15 @@ namespace MakeGame.UI
                 needed++; // 지금 서 있는 자리도 밝다(막 도착해 아직 isDiscovered가 아닐 수 있다)
 
             while (exploredHalos.Count < needed)
-                exploredHalos.Add(CreateCircle(mapFogLayer, $"Explored{exploredHalos.Count}", 10f, DeepOcean, dotSprite));
+                exploredHalos.Add(CreateCircle(mapFogLayer, $"Explored{exploredHalos.Count}", 10f, UITheme.ChartExplored, UIBuilder.SoftGlow));
 
             float diameter = ExploredRadiusMeters * 2f * mapPixelsPerMeter;
-            Color haloColor = DeepOcean;
+            Color haloColor = UITheme.ChartExplored;
 
             // 탐사 안개는 "어디를 가 봤나"를 한눈에 보는 **개요용** 정보다. 확대할수록 원반 하나가
             // 화면보다 커져서 지도가 통째로 파란 벽이 된다(실기에서 상세 단계가 그렇게 됐다).
             // 실루엣 끝에서부터 서서히 지우고 상세 두 단계 위에서 완전히 사라지게 한다.
-            float haloAlpha = 0.5f * Mathf.Clamp01(Mathf.InverseLerp(
+            float haloAlpha = 0.6f * Mathf.Clamp01(Mathf.InverseLerp(
                 SilhouetteZoomSteps + 2, SilhouetteZoomSteps - 1, mapZoomLevel));
             haloColor.a = haloAlpha;
 

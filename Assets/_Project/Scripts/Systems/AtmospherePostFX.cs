@@ -16,30 +16,43 @@ namespace MakeGame.Systems
     {
         [Header("블룸")]
         [Tooltip("블룸 임계값. 1 이상이라 HDR 하이라이트(태양/모닥불)만 번진다.")]
-        public float bloomThreshold = 1.05f;
+        public float bloomThreshold = 1.0f;
 
         [Tooltip("낮/밤 기본 블룸 강도")]
-        public float bloomIntensityDay = 0.25f;
+        public float bloomIntensityDay = 0.28f;
 
         [Tooltip("골든아워(일출/일몰 정점)의 블룸 강도. 지평선의 해가 크게 번지게 한다.")]
-        public float bloomIntensityGolden = 0.45f;
+        public float bloomIntensityGolden = 0.4f;
 
         [Tooltip("블룸 산란(퍼짐) 정도")]
-        public float bloomScatter = 0.6f;
+        public float bloomScatter = 0.68f;
 
         [Header("색 보정 (고정값)")]
         [Tooltip("채도 보정(+8이면 살짝 진한 색감)")]
         public float saturation = 8f;
 
         [Tooltip("대비 보정")]
-        public float contrast = 6f;
+        public float contrast = 15f;
+
+        [Tooltip("기본 노출(EV). 번개 섬광은 이 값 위에 더해진다. 전체 밝기는 여기서 맞춘다.")]
+        public float baseExposure = 0.1f;
+
+        // 어두운 곳과 밝은 곳을 서로 다른 색으로 살짝 민다. 채도를 통째로 올리는 것보다 색이 풍부해
+        // 보이면서 피부나 모래 색이 튀지 않는다. 1에서 멀어질수록 세다(감마 공간 배수).
+        [Header("명암별 색 (시간대 연동)")]
+        public Color shadowTintDay = new Color(0.955f, 1.0f, 1.035f);
+        public Color highlightTintDay = new Color(1.025f, 1.005f, 0.97f);
+        public Color shadowTintGolden = new Color(0.97f, 0.96f, 1.07f);
+        public Color highlightTintGolden = new Color(1.04f, 1.0f, 0.95f);
+        public Color shadowTintNight = new Color(0.95f, 0.98f, 1.07f);
+        public Color highlightTintNight = new Color(0.98f, 1.0f, 1.04f);
 
         [Header("화이트밸런스 (시간대 연동)")]
         [Tooltip("낮의 색온도(0 = 중립)")]
         public float temperatureDay = 0f;
 
-        [Tooltip("골든아워의 색온도. 양수라 화면 전체가 따뜻한 주황 쪽으로 기운다.")]
-        public float temperatureGolden = 12f;
+        [Tooltip("골든아워의 색온도. 화면 전체에 주황 필터가 씌이지 않게 작게 둔다. 노을색은 하늘과 햇빛이 만든다.")]
+        public float temperatureGolden = 8f;
 
         [Tooltip("밤의 색온도. 음수라 푸른 달빛 쪽으로 기운다.")]
         public float temperatureNight = -12f;
@@ -86,6 +99,12 @@ namespace MakeGame.Systems
             " 번쩍이게 하는 것이 이 항목의 역할이다(환경광/스카이박스는 StormEffects가 담당한다).")]
         public float flashPostExposure = 0.7f;
 
+        [Tooltip("가까운 다이너마이트 폭발이 더하는 최대 노출(EV).")]
+        public float blastExposure = 0.6f;
+
+        [Tooltip("동굴 깊은 곳에서 더하는 노출(EV). 어둠에 눈이 익는 정도다.")]
+        public float caveExposure = 0.8f;
+
         [Tooltip("번개 섬광이 안개색을 섬광색 쪽으로 미는 최대 비율. 원경의 빗줄기 벽이 함께 번쩍인다.")]
         [Range(0f, 1f)]
         public float flashFogBrighten = 0.5f;
@@ -99,7 +118,7 @@ namespace MakeGame.Systems
 
         [Header("시간대 연동")]
         [Tooltip("골든아워 폭. TimeOfDay01이 일출(0.25)/일몰(0.75) ±이 값 안이면 골든아워 가중치가 붙는다.")]
-        public float goldenHourHalfWidth = 0.045f;
+        public float goldenHourHalfWidth = 0.07f;
 
         [Tooltip("현재값이 목표값을 따라가는 속도(클수록 빠르게 수렴). Time.deltaTime 기반이라 " +
             "일시정지(timeScale=0)에서는 값이 그대로 멈춘다.")]
@@ -113,6 +132,14 @@ namespace MakeGame.Systems
 
         /// <summary>[B33] 강우 채도 저하 · 번개 포스트 노출에 쓴다(예전에는 지역 변수라 참조가 없었다).</summary>
         private ColorAdjustments colorAdjustments;
+
+        /// <summary>어두운 곳/밝은 곳 색 분리. 목표값을 Update에서 보간해 넣는다.</summary>
+        private ShadowsMidtonesHighlights splitTone;
+
+        /// <summary>색상별 채도. 물, 하늘, 식생만 진하게 하고 모래와 피부는 그대로 둔다.</summary>
+        private ColorCurves hueCurves;
+        private Color curShadowTint;
+        private Color curHighlightTint;
 
         private SurvivalClock clock;
         private Camera targetCamera;
@@ -184,12 +211,14 @@ namespace MakeGame.Systems
             curBloomIntensity = bloomIntensityDay;
             curTemperature = temperatureDay;
             curVignetteIntensity = vignetteIntensityDay;
+            curShadowTint = shadowTintDay;
+            curHighlightTint = highlightTintDay;
 
             clock = FindAnyObjectByType<SurvivalClock>();
         }
 
         /// <summary>
-        /// 런타임 전용 VolumeProfile을 만들고 오버라이드 5종을 코드 값으로 구성한다.
+        /// 런타임 전용 VolumeProfile을 만들고 오버라이드 7종을 코드 값으로 구성한다.
         /// profile.Add&lt;T&gt;(true)는 모든 파라미터의 overrideState를 켠 컴포넌트를 추가하고,
         /// 개별 값은 .Override(...)로 명시한다.
         /// </summary>
@@ -204,12 +233,30 @@ namespace MakeGame.Systems
             bloom.threshold.Override(bloomThreshold);
             bloom.intensity.Override(bloomIntensityDay);
             bloom.scatter.Override(bloomScatter);
+            // 고품질 필터: 해와 수면 반짝임이 번질 때 네모난 자국과 깜박임이 줄어든다.
+            bloom.highQualityFiltering.Override(true);
 
             colorAdjustments = profile.Add<ColorAdjustments>(true);
             colorAdjustments.saturation.Override(saturation);
             colorAdjustments.contrast.Override(contrast);
             // [B33] 번개 섬광이 밀어 올릴 자리. 평소에는 0(중립)이다.
-            colorAdjustments.postExposure.Override(0f);
+            colorAdjustments.postExposure.Override(baseExposure);
+
+            // 가로축은 색상(0 빨강, 0.33 초록, 0.5 청록, 0.67 파랑, 1 빨강), 세로축 0.5가 변화 없음이다.
+            hueCurves = profile.Add<ColorCurves>(false);
+            hueCurves.hueVsSat.Override(new TextureCurve(new[]
+            {
+                new Keyframe(0.00f, 0.50f, 0f, 0f),
+                new Keyframe(0.10f, 0.50f, 0f, 0f),
+                new Keyframe(0.30f, 0.56f, 0f, 0f),
+                new Keyframe(0.50f, 0.59f, 0f, 0f),
+                new Keyframe(0.62f, 0.57f, 0f, 0f),
+                new Keyframe(0.86f, 0.46f, 0f, 0f)
+            }, 0.5f, true, new Vector2(0f, 1f)));
+
+            splitTone = profile.Add<ShadowsMidtonesHighlights>(true);
+            splitTone.shadows.Override(ToTone(shadowTintDay));
+            splitTone.highlights.Override(ToTone(highlightTintDay));
 
             whiteBalance = profile.Add<WhiteBalance>(true);
             whiteBalance.temperature.Override(temperatureDay);
@@ -232,10 +279,10 @@ namespace MakeGame.Systems
                     return;
             }
 
-            if (bloom == null || whiteBalance == null || vignette == null)
+            if (bloom == null || whiteBalance == null || vignette == null || splitTone == null)
                 return;
 
-            float t = clock.TimeOfDay01;
+            float t = VisualClock.TimeOfDay(clock);
 
             // 골든아워 가중치: 일출(0.25)/일몰(0.75)에서 1, ±goldenHourHalfWidth 밖에서 0인 텐트 함수.
             float goldenWeight = Mathf.Max(GoldenWeight(t, 0.25f), GoldenWeight(t, 0.75f));
@@ -252,7 +299,8 @@ namespace MakeGame.Systems
 
             // Time.deltaTime 기반 보간이라 timeScale=0(타이틀/일시정지)에서는 k=0이 되어 값이
             // 그대로 멈춘다(Time.time 애니메이션 금지 규칙 준수).
-            float k = Mathf.Clamp01(Time.deltaTime * blendSpeed);
+            // 엔딩 장면으로 넘어가거나 돌아올 때는 바로 맞춘다.
+            float k = VisualClock.JustChanged ? 1f : Mathf.Clamp01(Time.deltaTime * blendSpeed);
             curBloomIntensity = Mathf.Lerp(curBloomIntensity, targetBloom, k);
             curTemperature = Mathf.Lerp(curTemperature, targetTemperature, k);
             curVignetteIntensity = Mathf.Lerp(curVignetteIntensity, targetVignette, k);
@@ -260,6 +308,20 @@ namespace MakeGame.Systems
             bloom.intensity.Override(curBloomIntensity);
             whiteBalance.temperature.Override(curTemperature);
             vignette.intensity.Override(curVignetteIntensity);
+
+            Color targetShadow = Color.Lerp(isNight ? shadowTintNight : shadowTintDay, shadowTintGolden, goldenWeight);
+            Color targetHighlight = Color.Lerp(
+                isNight ? highlightTintNight : highlightTintDay, highlightTintGolden, goldenWeight);
+            curShadowTint = Color.Lerp(curShadowTint, targetShadow, k);
+            curHighlightTint = Color.Lerp(curHighlightTint, targetHighlight, k);
+            splitTone.shadows.Override(ToTone(curShadowTint));
+            splitTone.highlights.Override(ToTone(curHighlightTint));
+        }
+
+        /// <summary>볼륨 파라미터 형식(rgb = 색 배수, w = 밝기 오프셋)으로 바꾼다. 밝기 오프셋은 쓰지 않는다.</summary>
+        private static Vector4 ToTone(Color c)
+        {
+            return new Vector4(c.r, c.g, c.b, 0f);
         }
 
         /// <summary>
@@ -300,7 +362,10 @@ namespace MakeGame.Systems
         {
             if (colorAdjustments != null)
             {
-                colorAdjustments.postExposure.Override(flash * flashPostExposure);
+                // 어두운 굴에 들어가면 눈이 천천히 익는다. 바깥은 그만큼 눈부시게 보인다.
+                colorAdjustments.postExposure.Override(baseExposure + flash * flashPostExposure
+                    + blastExposure * BlastEffect.Flash01
+                    + caveExposure * IslandAmbience.CaveLevel);
                 colorAdjustments.saturation.Override(saturation - rainSaturationDrop * rain);
             }
 
@@ -345,7 +410,10 @@ namespace MakeGame.Systems
                 : currentColor;
 
             float density = baseDensity + extraDensity;
-            Color color = Color.Lerp(baseColor, stormFogTint, tintAmount);
+            // 회청색도 낮 기준 색이다. 밤에 그대로 섞으면 비 오는 밤이 맑은 밤보다 밝아진다.
+            Color stormTint = stormFogTint * Mathf.Lerp(0.25f, 1f, DayNightCycle.RainDaylight01);
+            Color color = Color.Lerp(baseColor, stormTint, tintAmount);
+            color.a = 1f;
             // 섬광은 안개까지 하얗게 띄운다 — 빗줄기로 채워진 원경이 통째로 번쩍이는 느낌이 여기서 난다.
             if (flashAmount > 0f && StormEffects.Active != null)
                 color = Color.Lerp(color, StormEffects.Active.flashColor, flashAmount);
@@ -369,7 +437,7 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// [B33] 카메라가 해수면 아래인지 직접 판정한다. UnderwaterAmbience.IsUnderwater를 읽지 않는
+        /// [B33] 카메라가 보이는 수면(파도 포함) 아래인지 직접 판정한다. UnderwaterAmbience.IsUnderwater를 읽지 않는
         /// 이유는 UnderwaterVisuals가 적어 둔 것과 같다 — 그 값도 LateUpdate에서 쓰이는데
         /// LateUpdate끼리는 실행 순서가 보장되지 않아 프레임에 따라 한 프레임 늦은 값을 보게 된다.
         /// </summary>
@@ -386,7 +454,9 @@ namespace MakeGame.Systems
             if (cam == null || worldMap == null)
                 return false;
 
-            return cam.transform.position.y < worldMap.seaLevel;
+            // 수중 안개와 같은 기준(보이는 수면)이라야 파도를 드나들 때 둘이 함께 켜지고 꺼진다.
+            Vector3 cameraPosition = cam.transform.position;
+            return cameraPosition.y < OceanWaves.VisualSurfaceY(cameraPosition, worldMap.seaLevel);
         }
 
         /// <summary>기준 시각 center에서의 골든아워 가중치(0~1 텐트).</summary>
@@ -448,6 +518,8 @@ namespace MakeGame.Systems
             whiteBalance = null;
             vignette = null;
             colorAdjustments = null;
+            splitTone = null;
+            hueCurves = null;
         }
     }
 }

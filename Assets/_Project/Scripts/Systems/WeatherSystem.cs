@@ -578,7 +578,7 @@ namespace MakeGame.Systems
         /// (청백 0.75/0.82/0.92 · 알파 0.55)를 그대로 곱하면 색은 두 번 어두워지고 알파는 절반이
         /// 되어 비가 거의 안 보인다. 색조는 텍스처(옅은 청백)가 이미 갖고 있으므로 startColor는
         /// **흰색**으로 두고 알파만 0.95로 올린다. 폭은 줄기가 칸 안에서 8% 남짓만 차지하므로
-        /// (0.03~0.09 → 0.05~0.14) 넓혀서 화면상 줄기 굵기를 예전 수준으로 맞춘다.
+        /// 적당히 넓게 둔다. 너무 넓으면 카메라 가까이에서 흰 막대로 보인다.
         /// </summary>
         private void TryApplyRainStreakTexture()
         {
@@ -598,9 +598,9 @@ namespace MakeGame.Systems
             material.mainTexture = streak;
             rainStreakApplied = true;
 
-            ApplyStreakLook(rainParticles, new Color(1f, 1f, 1f, 0.95f), 0.05f, 0.14f);
+            ApplyStreakLook(rainParticles, new Color(1f, 1f, 1f, 0.95f), 0.03f, 0.08f);
             ApplyStreakLook(nearRainParticles, new Color(1f, 1f, 1f, Mathf.Clamp01(nearRainAlpha)),
-                0.09f, 0.20f);
+                0.03f, 0.07f); // 카메라 바로 앞을 지나므로 굵으면 흰 막대로 보인다
         }
 
         /// <summary>
@@ -731,6 +731,23 @@ namespace MakeGame.Systems
 
             if (IsRaining)
                 ApplyRainGameplayEffects(Time.deltaTime);
+        }
+
+        /// <summary>
+        /// 연출용. 날씨의 논리 상태와 타이머, 난수를 건드리지 않고 화면이 읽는 세기만 정한다(하늘, 구름, 안개, 바다,
+        /// 바람, 빗소리, 번개가 따라온다). 이 컴포넌트를 꺼 둔 동안에만 유지되고, 켜면 원래 날씨로 돌아간다.
+        /// </summary>
+        public void HoldStormLook(float storm01)
+        {
+            RainIntensity01 = Mathf.Clamp01(storm01);
+            SeaRoughness01 = RainIntensity01;
+        }
+
+        /// <summary>HoldStormLook으로 바꾸기 전의 세기로 되돌린다. 비와 바다는 서로 다른 속도로 변해 값이 다를 수 있다.</summary>
+        public void RestoreStormLook(float rain01, float sea01)
+        {
+            RainIntensity01 = Mathf.Clamp01(rain01);
+            SeaRoughness01 = Mathf.Clamp01(sea01);
         }
 
         /// <summary>
@@ -924,7 +941,9 @@ namespace MakeGame.Systems
                     // 카메라(눈높이 = 발밑 +1.6m)를 그대로 쓴다. IsInsideEnclosedStructure는 발밑 바닥에서
                     // -0.3m ~ LevelHeight(2.5m) 안쪽을 "그 바닥을 딛고 있다"로 보므로 1.6m는 안전하게 들어간다.
                     Vector3 probe = followTarget.position;
-                    indoorNow = BuildingSystem.IsInsideEnclosedStructure(probe)
+                    // 동굴 천장 아래에는 입구를 막지 않아도 비가 들이치지 않는다.
+                    indoorNow = CaveVolume.IsCovered(probe)
+                        || BuildingSystem.IsInsideEnclosedStructure(probe)
                         || (shelterRadiusCountsAsIndoors && Shelter.IsInsideHome(probe));
                 }
 
@@ -1050,7 +1069,7 @@ namespace MakeGame.Systems
                 for (int i = 0; i < rainWaterStills.Length; i++)
                 {
                     WaterStill still = rainWaterStills[i];
-                    if (still != null)
+                    if (still != null && !CaveVolume.IsCovered(still.transform.position))
                         still.Tick(extraStillSeconds);
                 }
             }
@@ -1063,7 +1082,7 @@ namespace MakeGame.Systems
                 for (int i = 0; i < rainCampfires.Length; i++)
                 {
                     Campfire fire = rainCampfires[i];
-                    if (fire != null)
+                    if (fire != null && !CaveVolume.IsCovered(fire.transform.position))
                         fire.Tick(extraFuelSeconds);
                 }
             }

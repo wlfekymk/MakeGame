@@ -767,10 +767,7 @@ namespace MakeGame.Systems
         /// (SeabedFloraSpawner.SizeScale / UnderwaterCaveSpawner와 같은 70·115·170).</summary>
         private static int Tier(float radius)
         {
-            if (radius < 70f) return 0;
-            if (radius < 115f) return 1;
-            if (radius < 170f) return 2;
-            return 3;
+            return (int)IslandArchetypes.SizeFromRadius(radius);
         }
 
         /// <summary>"Island_{id}_{size}"에서 islandId 파싱(SeabedFloraSpawner.ParseIslandId 사본).</summary>

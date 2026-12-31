@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 미끼
   description: "생고기를 잘게 썰어 만든 낚시 미끼. 낚싯대에 꿰면 입질이 빨라지고 낚아 올릴 확률이 크게 오른다. 찌를 던질 때마다 하나씩 쓴다."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: f873b9a58aca540abd9735893f4f340b, type: 3}
   maxUses: 1
   maxStackSize: 20
   blockedFromLargeIslandsByCurrent: 0

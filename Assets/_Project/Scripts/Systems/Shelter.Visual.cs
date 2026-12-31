@@ -30,6 +30,8 @@ namespace MakeGame.Systems
         /// </summary>
         public void BuildVisual()
         {
+            RefreshWallColliders();
+
             if (visualParts != null)
             {
                 visualParts.SetActive(false);
@@ -38,7 +40,14 @@ namespace MakeGame.Systems
             }
 
             var rootRenderer = GetComponent<MeshRenderer>();
-            if (rootRenderer != null)
+            string modelName = "shelter_" + Mathf.Clamp(level, 1, 3);
+            bool useModel = StationModels.Get(modelName) != null;
+            if (useModel)
+            {
+                // 프리팹에 원래 들어 있던 지붕판, 기둥, 깔개를 숨긴다. 지붕 콜라이더는 루트에 그대로 남는다.
+                StationModels.HideRenderers(transform);
+            }
+            else if (rootRenderer != null)
                 rootRenderer.sharedMaterial = StructureVisualBuilder.CreateColorMaterial(RoofColorForLevel());
 
             // 루트가 지붕용으로 (4, 0.3, 4) 비균일 스케일되어 있어, 그 스케일을 상쇄하는 빈 부모를 만든다.
@@ -49,6 +58,14 @@ namespace MakeGame.Systems
                 parentScale.x != 0f ? 1f / parentScale.x : 1f,
                 parentScale.y != 0f ? 1f / parentScale.y : 1f,
                 parentScale.z != 0f ? 1f / parentScale.z : 1f);
+
+            if (useModel)
+            {
+                StationModels.Attach(visualParts.transform, modelName);
+                if (level >= SlotUnlockLevel)
+                    BuildSlotModels();
+                return;
+            }
 
             Vector3[] legOffsets =
             {
@@ -80,6 +97,127 @@ namespace MakeGame.Systems
                 BuildSlotVisuals();
         }
 
+        /// <summary>
+        /// 모델을 쓰는 쉼터의 가구. 문틀과 앞벽은 쉼터 모델에 들어 있어 문 자리는 언제나 보인다.
+        /// 비어 있는 침상과 저장궤 자리는 예전처럼 어두운 바닥 자국으로 그린다(빈 자리가 곧 할 일이다).
+        /// </summary>
+        private void BuildSlotModels()
+        {
+            Transform parent = visualParts.transform;
+            float floorY = -roofHeight;
+
+            // 문은 바깥으로 활짝 열어 둔다. 벽에만 콜라이더가 있고 문 자리는 언제나 드나들 수 있으므로,
+            // 닫힌 문을 그리면 보이는 것과 실제가 어긋난다. 경첩은 왼쪽 문틀(x = -0.7)이다.
+            if (HasSlot(SlotDoor))
+            {
+                Quaternion open = Quaternion.Euler(0f, -72f, 0f);
+                Vector3 hinge = new Vector3(-0.70f, floorY, 1.67f);
+                StationModels.Attach(parent, "shelter_door", hinge + open * new Vector3(0.70f, 0f, 0f), open, Vector3.one);
+            }
+
+            if (HasSlot(SlotBed))
+                StationModels.Attach(parent, "shelter_bed", new Vector3(-0.75f, floorY + 0.02f, -0.95f), Quaternion.identity, Vector3.one);
+            else
+                BuildEmptySlot("Bed_EmptySlot", new Vector3(-0.75f, floorY + 0.04f, -0.95f), new Vector3(1.5f, 0.03f, 0.9f));
+
+            var chestPosition = new Vector3(0.9f, floorY + 0.02f, -1.05f);
+            BuildPieceModels.Entry chest = HasSlot(SlotChest) ? BuildPieceModels.Get(BuildPieceType.Chest, 1) : null;
+            if (chest != null)
+                StationModels.AttachMesh(parent, "Chest", chest.mesh, chest.materials, chestPosition, Quaternion.identity, Vector3.one * 0.95f);
+            else
+                BuildEmptySlot("Chest_EmptySlot", chestPosition + Vector3.up * 0.02f, new Vector3(0.9f, 0.03f, 0.7f));
+        }
+
+        /// <summary>아직 가구를 놓지 않은 자리의 바닥 자국.</summary>
+        private void BuildEmptySlot(string partName, Vector3 position, Vector3 size)
+        {
+            StructureVisualBuilder.CreateVisualPart(visualParts.transform, partName, PrimitiveType.Cube,
+                position, size, new Color(0.28f, 0.24f, 0.2f), null, "sand");
+        }
+
+        // ── 벽 충돌 ──
+        // 콜라이더를 루트에 직접 붙이는 이유: 상호작용과 안내가 맞은 오브젝트의 Shelter를 바로 찾으므로,
+        // 벽을 보고 눌러도 지붕을 볼 때와 똑같이 쉼터로 읽힌다. 문 자리(가운데 1.44m)는 비워 둔다.
+        private static readonly Bounds[] WallBoxes =
+        {
+            new Bounds(new Vector3(0f, -1.27f, -1.60f), new Vector3(3.24f, 2.30f, 0.14f)),
+            new Bounds(new Vector3(-1.60f, -1.27f, 0f), new Vector3(0.14f, 2.30f, 3.24f)),
+            new Bounds(new Vector3(1.60f, -1.27f, 0f), new Vector3(0.14f, 2.30f, 3.24f)),
+            new Bounds(new Vector3(-1.17f, -1.27f, 1.60f), new Vector3(0.90f, 2.30f, 0.14f)),
+            new Bounds(new Vector3(1.17f, -1.27f, 1.60f), new Vector3(0.90f, 2.30f, 0.14f)),
+        };
+
+        private BoxCollider[] wallColliders;
+        private bool wallsPending;
+        private CharacterController wallTestBody;
+
+        /// <summary>단계에 맞춰 벽 콜라이더를 끄거나, 켤 차례라고 표시한다. 켜는 일은 몸이 비켜 있을 때 한다.</summary>
+        private void RefreshWallColliders()
+        {
+            wallsPending = level >= 2;
+            if (!wallsPending && wallColliders != null)
+                foreach (BoxCollider wall in wallColliders)
+                    wall.enabled = false;
+        }
+
+        /// <summary>
+        /// 켤 차례인 벽 콜라이더를 하나씩 켠다. 승급하거나 불러온 순간 몸이 벽과 겹쳐 있으면
+        /// 벽 속에 끼므로, 그 벽만 몸이 떨어질 때까지 미룬다.
+        /// </summary>
+        private void EnablePendingWalls()
+        {
+            if (!wallsPending)
+                return;
+
+            if (wallColliders == null)
+                CreateWallColliders();
+            if (wallTestBody == null)
+            {
+                var player = FindAnyObjectByType<MakeGame.Player.PlayerController>();
+                wallTestBody = player != null ? player.GetComponent<CharacterController>() : null;
+            }
+
+            bool waiting = false;
+            for (int i = 0; i < wallColliders.Length; i++)
+            {
+                if (wallColliders[i].enabled)
+                    continue;
+                if (IsBodyInWall(WallBoxes[i]))
+                    waiting = true;
+                else
+                    wallColliders[i].enabled = true;
+            }
+            wallsPending = waiting;
+        }
+
+        /// <summary>벽 콜라이더를 꺼진 채로 만든다. 루트의 비균일 스케일을 나누어 실제 크기를 맞춘다.</summary>
+        private void CreateWallColliders()
+        {
+            Vector3 scale = transform.localScale;
+            var inverse = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z);
+            wallColliders = new BoxCollider[WallBoxes.Length];
+            for (int i = 0; i < WallBoxes.Length; i++)
+            {
+                BoxCollider wall = gameObject.AddComponent<BoxCollider>();
+                wall.enabled = false;
+                wall.center = Vector3.Scale(WallBoxes[i].center, inverse);
+                wall.size = Vector3.Scale(WallBoxes[i].size, inverse);
+                wallColliders[i] = wall;
+            }
+        }
+
+        /// <summary>플레이어 몸이 이 벽 자리와 겹치는지 본다(쉼터 기준 좌표, 여유 5cm).</summary>
+        private bool IsBodyInWall(Bounds wall)
+        {
+            if (wallTestBody == null)
+                return false;
+
+            Vector3 center = Quaternion.Inverse(transform.rotation) * (wallTestBody.bounds.center - transform.position);
+            float reach = wallTestBody.radius + 0.05f;
+            wall.Expand(new Vector3(reach, wallTestBody.height * 0.5f, reach) * 2f);
+            return wall.Contains(center);
+        }
+
         /// <summary>승급으로 새로 만들어진 비주얼 파츠들의 부모. 재빌드 시 통째로 지운다.</summary>
         private GameObject visualParts;
 
@@ -93,8 +231,7 @@ namespace MakeGame.Systems
 
         /// <summary>
         /// Lv2 이상의 벽 3면. 앞면(z+)은 문 슬롯 자리라 비워 두고 BuildSlotVisuals가 채운다.
-        /// 콜라이더는 붙지 않는다(StructureVisualBuilder.CreateVisualPart가 제거한다) - 시각 신호만이
-        /// 목적이고, 벽으로 플레이어를 가두면 "실내"가 아니라 버그가 된다.
+        /// 이 파츠에는 콜라이더가 붙지 않는다. 몸을 막는 것은 루트의 벽 콜라이더(RefreshWallColliders)다.
         /// </summary>
         private void BuildWalls()
         {

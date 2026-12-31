@@ -9,9 +9,9 @@ namespace MakeGame.UI
 {
     /// <summary>
     /// 정식 UGUI 기반 생존 HUD. DebugHud(OnGUI로 숫자를 텍스트로 나열하던 "임시" 화면)를 대체하는
-    /// 플레이어용 화면으로, 체력/허기/갈증/일사병/산소를 색상 막대 바로, 중독/출혈/골절 상태 이상을
+    /// 플레이어용 화면으로, 체력/허기/갈증/일사병/산소를 둥근 5칸 게이지로, 중독/출혈/골절 상태 이상을
     /// 활성화됐을 때만 나타나는 아이콘으로, 경과 일수와 **현재 할 일 한 줄**을 보여준다.
-    /// 화면 좌상단에 항상 표시되며, 씬에 미리 배치할 필요 없이 스스로 생성된다.
+    /// 날짜와 목표는 왼쪽 위, 게이지는 왼쪽 아래에 놓이며, 씬에 미리 배치할 필요 없이 스스로 생성된다.
     ///
     /// [배치 24] 상시 노출되던 배/경비행기 진행도 두 줄은 여기서 빠졌다. 그 정보는 퀘스트 창(J)의
     /// "항해" 묶음으로 옮겨졌다(UI/QuestUI.cs · Systems/QuestSystem.cs). HUD에 남는 목표 관련
@@ -30,29 +30,78 @@ namespace MakeGame.UI
         private RaftStructure raftStructure;
         private AircraftRepairSystem aircraftRepair;
 
-        /// <summary>수치 막대 하나를 이루는 부품 묶음. 5칸으로 쪼개 그린다.</summary>
+        /// <summary>둥근 게이지 하나를 이루는 부품 묶음. 고리를 5칸으로 쪼개 그린다.</summary>
         private class StatBar
         {
-            public Image[] fills;      // 칸마다 실제 값
-            public Image[] ghosts;     // 칸마다 "방금 잃은 만큼"(뒤에서 천천히 따라온다)
-            public Text value;         // 숫자
+            public GameObject row;       // 게이지 전체(필요할 때만 보이는 수치를 켜고 끈다)
+            public RectTransform body;   // 맞거나 회복할 때 톡 튀는 부분
+            public Image fill;           // 실제 값
+            public Image ghost;          // "방금 잃은 만큼"(뒤에서 천천히 따라온다)
+            public Image preview;        // 고른 음식을 먹으면 찰 만큼
+            public Image glow;           // 위험할 때 뒤에서 번지는 빛
+            public Image icon;
+            public Text value;           // 숫자
+            public Text label;           // 이름 또는 경고 문구
+            public GameObject labelPlate; // 문구 뒤의 짙은 판(문구와 함께 켜고 끈다)
+            public bool alwaysLabel;     // 드물게 나타나는 수치는 이름을 늘 붙인다
             public float ghostRatio = 1f;
+            public float lastRatio = -1f;
+            public float popTimer;
             public int lastShownValue = int.MinValue;
         }
 
         /// <summary>
-        /// 막대를 몇 칸으로 쪼갤지. 디렉터 지시 "5칸으로 분리해서 보이고".
-        /// 칸이 나뉘어 있으면 매끈한 막대보다 **줄어드는 것이 눈에 띈다** — 칸 하나가 통째로
+        /// 고리를 몇 칸으로 쪼갤지. 디렉터 지시 "5칸으로 분리해서 보이고".
+        /// 칸이 나뉘어 있으면 매끈한 고리보다 **줄어드는 것이 눈에 띈다** — 칸 하나가 통째로
         /// 꺼지는 순간이 생기기 때문이다.
         /// </summary>
         private const int SegmentCount = 5;
 
+        /// <summary>칸 사이 빈틈(도). 그림 hud_ring에 뚫린 틈과 같은 값이어야 한다(Tools/ui/castaway_ui.py).</summary>
+        private const float SegmentGapDegrees = 7f;
+
         /// <summary>잃은 양(고스트)이 따라붙는 속도. 초당 비율. 0.6초 정도면 눈이 쫓아온다.</summary>
         private const float GhostCatchUpPerSecond = 0.55f;
+
+        /// <summary>한 번에 이만큼(비율) 넘게 바뀌면 게이지가 톡 튄다. 서서히 주는 허기에는 반응하지 않는다.</summary>
+        private const float PopThreshold = 0.02f;
+        private const float PopSeconds = 0.28f;
+
+        private const float LargeGauge = 96f;
+        private const float SmallGauge = 74f;
+
+        private static readonly Color BoneColor = new Color(0.93f, 0.88f, 0.78f, 1f);
+
+        // 기력은 게임플레이 쪽이 매 프레임 넣어 준다. 음수는 "아직 받은 적 없음"이고 그동안 게이지를 숨긴다.
+        private static float staminaRatio = -1f;
+        private static bool staminaExhausted;
+        private CanvasGroup staminaGroup;
+        private static readonly Color StaminaColor = new Color(0.52f, 0.76f, 0.30f, 1f);
+
+        /// <summary>
+        /// 남은 기력(0~1)을 게이지에 보여준다. exhausted는 다 써서 달릴 수 없는 동안 true다.
+        /// 매 프레임 불러도 할당이 없고, HUD가 만들어지기 전에 불러도 된다.
+        /// </summary>
+        public static void SetStamina(float ratio, bool exhausted)
+        {
+            staminaRatio = Mathf.Clamp01(ratio);
+            staminaExhausted = exhausted;
+        }
+
+        // 인벤토리에서 마우스를 올린 음식. 먹으면 얼마나 차는지 게이지에 미리 보여준다.
+        private static ItemData previewItem;
+        private ConsumptionSystem consumption;
+
+        /// <summary>먹으면 찰 만큼을 게이지에 미리 보여준다. null이면 지운다.</summary>
+        public static void SetRestorePreview(ItemData item)
+        {
+            previewItem = item;
+        }
 
         private StatBar healthBar;
         private StatBar hungerBar;
         private StatBar thirstBar;
+        private StatBar staminaBar;
         private StatBar sunstrokeBar;
         private StatBar oxygenBar;
 
@@ -68,6 +117,8 @@ namespace MakeGame.UI
 
         private Text dayLabel;
         private Text objectiveLabel;
+        private GameObject goalStrip;
+        private GameObject goalMark;
 
         // 목표 1줄(Design_Progression.md 3장 5단계 체인)에 쓰는 상태.
         // 원칙: 이 UI는 "무엇이 목표인지"를 판정하지 않는다. 외부(systems)가 SetObjective로 넣어준
@@ -95,6 +146,7 @@ namespace MakeGame.UI
         // 가방(인벤토리 칸) 상태 칩. 상태 이상 아이콘과 같은 줄에 살고, 상태 이상과 같은 규칙으로
         // **필요할 때만 나타난다**(ArtDirection.md 4.1의 "발생 시에만 나타남" = Tier 0 취급).
         private Text inventoryChip;
+        private GameObject inventoryChipPlate;
         private float capacityRefreshTimer = 0f;
         private string lastDisplayedCapacityText = null;
         private Color lastDisplayedCapacityColor;
@@ -113,7 +165,7 @@ namespace MakeGame.UI
 
         // 색은 새로 만들지 않는다(ArtDirection.md 1장). 이 파일에 이미 있는 두 값을 그대로 쓴다.
         private static readonly Color CapacityWarnColor = new Color(1f, 0.9f, 0.4f, 1f);   // 목표 줄과 같은 옅은 금색
-        private static readonly Color CapacityFullColor = new Color(0.8f, 0.2f, 0.2f, 1f); // Danger Red #CC3333
+        private static readonly Color CapacityFullColor = UITheme.DangerText;
 
         // 성능 개선(#7): Update()가 매 프레임 값 변화와 무관하게 $"..." 문자열 보간으로 .text를 다시 만들면
         // 불필요한 GC 할당이 누적된다. 화면에 실제로 표시되는 값(정수 일수)을 캐시해두고, 그 표시용 값이
@@ -127,6 +179,8 @@ namespace MakeGame.UI
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Bootstrap()
         {
+            staminaRatio = -1f;
+            staminaExhausted = false;
             SceneManager.sceneLoaded += (scene, mode) =>
             {
                 var go = new GameObject("SurvivalHudUI");
@@ -146,6 +200,9 @@ namespace MakeGame.UI
             raftStructure = RaftStructure.Active;
             aircraftRepair = FindAnyObjectByType<AircraftRepairSystem>();
             playerInventory = FindAnyObjectByType<PlayerInventory>();
+
+            previewItem = null;
+            consumption = FindAnyObjectByType<ConsumptionSystem>();
 
             BuildUI();
 
@@ -205,37 +262,8 @@ namespace MakeGame.UI
         {
             var canvas = UIBuilder.CreateCanvas("SurvivalHudCanvas", sortOrder: 5);
 
-            // 개선(B4-14, ArtDirection.md 4.3): 카드형 패널임을 알려주는 상단 테두리(2px, 흰색 알파 12%)를 추가.
-            var panel = UIBuilder.CreatePanel(
-                canvas.transform, "SurvivalHudPanel",
-                anchorMin: new Vector2(0f, 1f), anchorMax: new Vector2(0f, 1f),
-                // 높이 -296 → -264 [배치 24]. 배/경비행기 진행도 두 줄(각 18 + 간격 6 = 48)을 퀘스트
-                // 창으로 빼고, 대신 목표 1줄 라벨을 18 → 34로 늘렸다(줄 끝에 [J] 힌트가 붙어 두 줄로
-                // 접힐 수 있는데, 예전 높이 18로는 접힌 둘째 줄이 아래 막대를 덮었다). 순증감 -48 + 16 = -32.
-                offsetMin: new Vector2(20f, -264f), offsetMax: new Vector2(300f, -20f),
-                color: new Color(0f, 0f, 0f, 0.55f),
-                addTopBorder: true);
-
-            var vlg = panel.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(12, 12, 10, 10);
-            vlg.spacing = 6f;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            vlg.childAlignment = TextAnchor.UpperLeft;
-
-            dayLabel = UIBuilder.CreateText(panel, "DayLabel", "1일차", 16, Color.white, TextAnchor.MiddleLeft);
-            dayLabel.gameObject.AddComponent<LayoutElement>().minHeight = 22f;
-
-            // 현재 목표 1줄(Design_Progression.md 3장). "N일차" 바로 아래, 폰트 12 = ArtDirection.md 4.3
-            // Body 등급. 진행 단계 판정 결과를 받아 표시만 하는 라벨이고, 패널을 새로 만들지 않는다.
-            // 색은 새로 만들지 않는다(ArtDirection.md 1장 원칙). 이미 코드에서 "주목시키는 안내 문구"에
-            // 쓰고 있는 값(MinimapUI.statusLabel과 동일한 옅은 금색)을 그대로 재사용해, 회색 보조 진행도
-            // 문구(배/경비행기)와는 구분되고 흰색 본문보다는 눈에 먼저 들어오게 한다.
-            objectiveLabel = UIBuilder.CreateText(panel, "ObjectiveLabel", "", 12, new Color(1f, 0.9f, 0.4f, 1f), TextAnchor.UpperLeft);
-            // [배치 24] 18 → 34. 문구 끝에 [J] 힌트가 붙어 좁은 HUD 폭(280 - 좌우 여백 24 = 256)에서
-            // 두 줄로 접히는 경우가 생긴다. Wrap을 유지한 채 두 줄분(12pt × 2 + 여유)을 미리 잡아둬야
-            // 접힌 둘째 줄이 아래 체력 막대 위로 넘쳐 겹치지 않는다.
-            objectiveLabel.gameObject.AddComponent<LayoutElement>().minHeight = 34f;
+            BuildGoalArea(canvas.transform);
+            var panel = BuildVitalsArea(canvas.transform);
 
             // 개선(ArtDirection.md 1.3/1.1): "위급/전투" 의미의 빨강이 #CC4040/#D93333/#CC1A1A/#FF2626로
             // 흩어져 있던 것 중, 체력 평상시 색을 Danger Red #CC3333로 통일한다. WarningColor(펄스
@@ -246,22 +274,10 @@ namespace MakeGame.UI
             sunstrokeBaseColor = new Color(0.9f, 0.75f, 0.2f, 1f);
             oxygenBaseColor = new Color(0.3f, 0.85f, 0.8f, 1f);
 
-            // 개선(B4-12, ArtDirection.md 4.1): 정보 위계 3단.
-            // Tier 1(체력, 상시 강조): 바 높이 1.4배(14→20), 라벨 폰트 14 - 0이 되면 사망하는 유일한
-            // 최종 지표라 항상 가장 크게 보여준다.
-            healthBar = CreateStatBar(panel, "체력", healthBaseColor, "stat_health", barHeight: 20f, labelFontSize: 14);
-            // Tier 2(허기·갈증, 상시 표시): 기존 크기(14/12) 그대로, 항상 완전 불투명.
-            hungerBar = CreateStatBar(panel, "허기", hungerBaseColor, "stat_hunger");
-            thirstBar = CreateStatBar(panel, "갈증", thirstBaseColor, "stat_thirst");
-            // Tier 3(일사병·산소, 조건부 흐림): 바 자체 크기는 Tier 2와 동일하고, 대신 Update()에서
-            // 안전 구간일 때 알파 0.4로 흐리게 하고 위험 구간 진입 시 1.0 + 경고 펄스로 전환한다.
-            sunstrokeBar = CreateStatBar(panel, "일사병", sunstrokeBaseColor, "stat_sunstroke");
-            oxygenBar = CreateStatBar(panel, "산소", oxygenBaseColor, "stat_oxygen");
-
             // 상태 이상 아이콘 줄: 평소엔 숨겨져 있다가 중독/출혈/골절 상태일 때만 나타난다.
             var statusRowGo = new GameObject("StatusRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
             statusRowGo.transform.SetParent(panel, false);
-            statusRowGo.GetComponent<LayoutElement>().minHeight = 22f;
+            statusRowGo.GetComponent<LayoutElement>().minHeight = 28f;
             var statusHlg = statusRowGo.GetComponent<HorizontalLayoutGroup>();
             statusHlg.spacing = 6f;
             statusHlg.childForceExpandWidth = false;
@@ -277,14 +293,38 @@ namespace MakeGame.UI
             // 자리이고, (2) HUD 패널 높이를 늘리지 않아도 되기 때문이다 - 이 줄은 어차피 22px를 늘 비워두고
             // 있어서 새 정보를 넣어도 다른 수치가 밀리지 않는다. HUD에 상시 한 줄을 더하는 것은
             // ArtDirection.md 4.1(정보 위계)에 반한다: 가방 칸은 체력·허기·갈증과 같은 급이 아니다.
-            inventoryChip = UIBuilder.CreateText(statusRowGo.transform, "InventoryCapacity", "", 12,
+            var chipPlate = UIBuilder.CreateHudPlate(statusRowGo.transform, "InventoryCapacity");
+            inventoryChipPlate = chipPlate.gameObject;
+            var chipHlg = inventoryChipPlate.AddComponent<HorizontalLayoutGroup>(); // 글자 길이에 판을 맞춘다
+            chipHlg.padding = new RectOffset(9, 9, 2, 2);
+            chipHlg.childAlignment = TextAnchor.MiddleLeft;
+            inventoryChip = UIBuilder.CreateText(chipPlate, "Label", "", 15,
                 CapacityWarnColor, TextAnchor.MiddleLeft);
             // 좁은 HUD 폭(280)에서 문구가 두 줄로 접히면 22px 줄 높이를 넘어 아래 진행도 문구를 덮는다.
             inventoryChip.horizontalOverflow = HorizontalWrapMode.Overflow;
-            var chipLayout = inventoryChip.gameObject.AddComponent<LayoutElement>();
-            chipLayout.minHeight = 18f;
-            chipLayout.preferredWidth = 170f;
-            inventoryChip.gameObject.SetActive(false);
+            inventoryChipPlate.SetActive(false);
+
+            // 정보 위계 3단(ArtDirection.md 4.1). 체력이 가장 크고, 허기·갈증은 보통 크기로 항상 보인다.
+            // 일사병·산소는 의미가 생겼을 때만 오른쪽 끝에 나타나므로 앞의 게이지들은 자리를 옮기지 않는다.
+            var gaugeRowGo = new GameObject("GaugeRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            gaugeRowGo.transform.SetParent(panel, false);
+            var gaugeHlg = gaugeRowGo.GetComponent<HorizontalLayoutGroup>();
+            gaugeHlg.spacing = 10f;
+            gaugeHlg.childForceExpandWidth = false;
+            gaugeHlg.childForceExpandHeight = false;
+            gaugeHlg.childAlignment = TextAnchor.LowerLeft;
+
+            var gauges = gaugeRowGo.transform;
+            healthBar = CreateGauge(gauges, "체력 위험", healthBaseColor, "stat_health", LargeGauge);
+            hungerBar = CreateGauge(gauges, "배고픔", hungerBaseColor, "stat_hunger", SmallGauge);
+            thirstBar = CreateGauge(gauges, "목마름", thirstBaseColor, "stat_thirst", SmallGauge);
+            staminaBar = CreateGauge(gauges, "숨이 참", StaminaColor, "stat_stamina", SmallGauge);
+            staminaBar.row.SetActive(false);
+            staminaGroup = staminaBar.row.AddComponent<CanvasGroup>();
+            sunstrokeBar = CreateGauge(gauges, "일사병", sunstrokeBaseColor, "stat_sunstroke", SmallGauge, alwaysLabel: true);
+            oxygenBar = CreateGauge(gauges, "산소", oxygenBaseColor, "stat_oxygen", SmallGauge, alwaysLabel: true);
+            sunstrokeBar.row.SetActive(false);
+            oxygenBar.row.SetActive(false);
 
             // [배치 24] 여기 있던 배/경비행기 진행도 두 줄(BoatLabel / AircraftLabel)은 제거했다.
             // 두 줄 다 "상시 노출할 만큼 급한 정보가 아니면서 HUD 높이의 16%를 먹고" 있었고,
@@ -292,124 +332,216 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// "글리프 아이콘 + 라벨 + 가로 막대"로 구성된 수치 한 줄을 만들고, 매 프레임 갱신할 Fill Image를 반환한다.
-        /// 퀄리티 개선: 예전엔 텍스트 라벨만 있어 한눈에 어떤 수치인지 알아보려면 글자를 읽어야 했다.
-        /// Resources/Sprites의 글리프 아이콘(스프라이트 이름은 iconSpriteName)을 막대 색으로 틴트해
-        /// 라벨 왼쪽에 붙이면, 색+아이콘 조합만으로도 바로 구분된다.
-        /// 개선(B4-12, ArtDirection.md 4.1): barHeight/labelFontSize를 매개변수화해 Tier별로 크기를
-        /// 다르게 줄 수 있게 했다. 기본값(14/12)은 기존 Tier 2/3 크기와 동일해, 호출부를 안 바꾸면
-        /// 기존과 완전히 같은 결과가 나온다(Tier 1인 체력만 호출부에서 20/14를 명시로 넘긴다).
+        /// 왼쪽 위: 날짜와 지금 할 일. 상자 대신 부드러운 그늘과 글자 그림자로 읽히게 해 경치를 가리지 않는다.
         /// </summary>
-        /// <summary>
-        /// 수치 막대 한 줄을 만든다: [아이콘] [이름] [5칸 막대] [숫자].
-        ///
-        /// 칸을 5개로 쪼갠 이유: 매끈한 막대는 조금씩 줄 때 변화가 안 보인다. 칸이 나뉘어 있으면
-        /// 칸 하나가 통째로 꺼지는 순간이 생겨 **줄어드는 것 자체가 사건으로 읽힌다.**
-        /// 숫자를 같이 붙인 이유도 같다 - 막대만으로는 "얼마나" 줄었는지 알 수 없다.
-        /// </summary>
-        private StatBar CreateStatBar(Transform parent, string label, Color fillColor, string iconSpriteName,
-            float barHeight = 14f, int labelFontSize = 12)
+        private void BuildGoalArea(Transform canvasTransform)
         {
-            var bar = new StatBar
+            // 날짜는 표류목 팻말, 할 일은 그 아래 오른쪽으로 사라지는 띠에 적는다.
+            var sign = UIBuilder.CreatePanel(canvasTransform, "DaySign", Vector2.zero, Vector2.zero,
+                Vector2.zero, Vector2.zero, UIBuilder.WindowBackgroundColor);
+            PlaceTopLeft(sign, 26f, 22f, 112f, 38f);
+            var signImage = sign.GetComponent<Image>();
+            signImage.raycastTarget = false;
+            Sprite plank = UIBuilder.SkinSprite("ui_plank");
+            if (plank != null)
             {
-                fills = new Image[SegmentCount],
-                ghosts = new Image[SegmentCount],
-            };
-
-            var rowGo = new GameObject($"Row_{label}", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
-            rowGo.transform.SetParent(parent, false);
-            rowGo.GetComponent<LayoutElement>().minHeight = Mathf.Max(20f, barHeight);
-            var hlg = rowGo.GetComponent<HorizontalLayoutGroup>();
-            hlg.spacing = 6f;
-            hlg.childForceExpandWidth = false;
-            hlg.childForceExpandHeight = true;
-            hlg.childAlignment = TextAnchor.MiddleLeft;
-
-            var iconRt = UIBuilder.CreateIcon(rowGo.transform, "Icon", 16f, Color.clear, "");
-            var iconImage = iconRt.GetComponent<Image>();
-            var iconSprite = Resources.Load<Sprite>($"Sprites/{iconSpriteName}");
-            if (iconSprite != null && iconImage != null)
-            {
-                iconImage.sprite = iconSprite;
-                iconImage.color = fillColor;
-                iconImage.type = Image.Type.Simple;
-                iconImage.preserveAspect = true;
+                signImage.sprite = plank;
+                signImage.type = Image.Type.Sliced;
+                signImage.pixelsPerUnitMultiplier = 2f;
+                signImage.color = Color.white;
             }
+            UIBuilder.AddDriftwoodFrame(sign, slim: true);
 
-            var labelText = UIBuilder.CreateText(rowGo.transform, "Label", label, labelFontSize, Color.white, TextAnchor.MiddleLeft);
-            labelText.gameObject.AddComponent<LayoutElement>().preferredWidth = 44f;
+            dayLabel = UIBuilder.CreateText(sign, "DayLabel", "1일차", 21, BoneColor, TextAnchor.MiddleCenter);
+            dayLabel.fontStyle = FontStyle.Bold;
+            dayLabel.raycastTarget = false;
+            dayLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+            UIBuilder.AddHudShadow(dayLabel);
+            dayLabel.rectTransform.anchorMin = Vector2.zero;
+            dayLabel.rectTransform.anchorMax = Vector2.one;
+            dayLabel.rectTransform.offsetMin = Vector2.zero;
+            dayLabel.rectTransform.offsetMax = Vector2.zero;
 
-            // 칸 5개를 담는 가로 상자. 칸 사이 간격이 곧 "분리"를 만든다.
-            var trackGo = new GameObject("Track", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
-            trackGo.transform.SetParent(rowGo.transform, false);
-            var trackLayout = trackGo.GetComponent<LayoutElement>();
-            trackLayout.flexibleWidth = 1f;
-            trackLayout.minHeight = barHeight;
-            var trackHlg = trackGo.GetComponent<HorizontalLayoutGroup>();
-            trackHlg.spacing = 3f;
-            trackHlg.childForceExpandWidth = true;
-            trackHlg.childForceExpandHeight = true;
+            var strip = UIBuilder.CreateGradient(canvasTransform, "GoalStrip", UIBuilder.FadeTail,
+                new Color(0.05f, 0.04f, 0.03f, 0.92f), Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero);
+            PlaceTopLeft(strip.rectTransform, 26f, 70f, 620f, 48f);
 
-            // 스프라이트가 있어야 Image.Type.Filled가 동작한다. 없으면 fillAmount가 통째로 무시된다.
-            var barSprite = Resources.Load<Sprite>("Sprites/bar_rounded");
+            var mark = UIBuilder.CreatePanel(canvasTransform, "GoalMark", Vector2.zero, Vector2.zero,
+                Vector2.zero, Vector2.zero, new Color(1f, 0.82f, 0.38f, 1f));
+            PlaceTopLeft(mark, 26f, 70f, 3f, 48f);
+            mark.GetComponent<Image>().raycastTarget = false;
 
-            for (int i = 0; i < SegmentCount; i++)
-            {
-                var segGo = new GameObject($"Seg{i}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(LayoutElement));
-                segGo.transform.SetParent(trackGo.transform, false);
-                segGo.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            // 금색은 "지금 할 일"에만 쓰는 기존 색이다. 길면 두 줄까지 접힌다.
+            objectiveLabel = UIBuilder.CreateText(canvasTransform, "ObjectiveLabel", "", 17, new Color(1f, 0.9f, 0.4f, 1f), TextAnchor.MiddleLeft);
+            objectiveLabel.raycastTarget = false;
+            UIBuilder.AddHudShadow(objectiveLabel);
+            PlaceTopLeft(objectiveLabel.rectTransform, 40f, 70f, 340f, 48f);
 
-                var segBg = segGo.GetComponent<Image>();
-                segBg.color = new Color(1f, 1f, 1f, 0.13f);
-                if (barSprite != null)
-                {
-                    segBg.sprite = barSprite;
-                    segBg.type = Image.Type.Sliced;
-                }
+            goalStrip = strip.gameObject;
+            goalMark = mark.gameObject;
+            goalStrip.SetActive(false);
+            goalMark.SetActive(false);
+        }
 
-                // 고스트가 먼저(뒤), 실제 값이 나중(앞). 값이 줄면 고스트만 남아 **잃은 만큼**이 보인다.
-                bar.ghosts[i] = CreateSegmentLayer(segGo.transform, "Ghost", barSprite,
-                    new Color(1f, 1f, 1f, 0.45f));
-                bar.fills[i] = CreateSegmentLayer(segGo.transform, "Fill", barSprite, fillColor);
-            }
+        /// <summary>화면 왼쪽 위 기준으로 자리를 잡는다.</summary>
+        private static void PlaceTopLeft(RectTransform rt, float left, float top, float width, float height)
+        {
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(left, -top);
+            rt.sizeDelta = new Vector2(width, height);
+        }
 
-            bar.value = UIBuilder.CreateText(rowGo.transform, "Value", "100", labelFontSize, Color.white, TextAnchor.MiddleRight);
-            bar.value.gameObject.AddComponent<LayoutElement>().preferredWidth = 30f;
+        /// <summary>
+        /// 왼쪽 아래: 둥근 게이지와 상태 이상. 내용 높이에 맞춰 위로 자라므로 줄이 나타나도 체력 자리가 그대로다.
+        /// </summary>
+        private RectTransform BuildVitalsArea(Transform canvasTransform)
+        {
+            var go = new GameObject("SurvivalHudPanel", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            go.transform.SetParent(canvasTransform, false);
+            var panel = go.GetComponent<RectTransform>();
+            panel.anchorMin = Vector2.zero;
+            panel.anchorMax = Vector2.zero;
+            panel.pivot = Vector2.zero;
+            panel.anchoredPosition = new Vector2(26f, 24f);
+            panel.sizeDelta = new Vector2(520f, 0f);
+
+            var vlg = go.GetComponent<VerticalLayoutGroup>();
+            vlg.spacing = 24f; // 게이지 위에 뜨는 경고 문구 자리
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            vlg.childAlignment = TextAnchor.LowerLeft;
+
+            go.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            return panel;
+        }
+
+        /// <summary>
+        /// 둥근 게이지 하나를 만든다: 밧줄 테를 두른 숯빛 원판 + 5칸 고리 + 가운데 그림과 숫자.
+        /// 바탕이 원판 자체라 밝은 모래나 하늘 위에서도 따로 그늘을 깔지 않고 읽힌다.
+        /// </summary>
+        private static StatBar CreateGauge(Transform parent, string label, Color color, string iconSpriteName,
+            float size, bool alwaysLabel = false)
+        {
+            var bar = new StatBar { alwaysLabel = alwaysLabel };
+
+            var rootGo = new GameObject($"Gauge_{label}", typeof(RectTransform), typeof(LayoutElement));
+            rootGo.transform.SetParent(parent, false);
+            bar.row = rootGo;
+            var layout = rootGo.GetComponent<LayoutElement>();
+            layout.minWidth = layout.preferredWidth = size;
+            layout.minHeight = layout.preferredHeight = size;
+
+            bar.glow = CreateGaugeLayer(rootGo.transform, "Glow", UIBuilder.SoftGlow, new Color(1f, 0.12f, 0.06f, 0f), size * 0.24f);
+
+            var bodyGo = new GameObject("Body", typeof(RectTransform));
+            bodyGo.transform.SetParent(rootGo.transform, false);
+            bar.body = bodyGo.GetComponent<RectTransform>();
+            bar.body.anchorMin = Vector2.zero;
+            bar.body.anchorMax = Vector2.one;
+            bar.body.offsetMin = Vector2.zero;
+            bar.body.offsetMax = Vector2.zero;
+
+            Sprite ring = UIBuilder.SkinSprite("hud_ring");
+            CreateGaugeLayer(bar.body, "Disc", UIBuilder.SkinSprite("hud_disc"), Color.white, 0f);
+            CreateGaugeLayer(bar.body, "Track", ring, new Color(0.29f, 0.25f, 0.20f, 1f), 0f);
+            // 뒤에서부터: 먹으면 찰 만큼 → 방금 잃은 만큼 → 실제 값.
+            bar.preview = CreateRingLayer(bar.body, "Preview", ring, new Color(color.r, color.g, color.b, 0f));
+            bar.ghost = CreateRingLayer(bar.body, "Ghost", ring, new Color(1f, 0.93f, 0.80f, 0.45f));
+            bar.fill = CreateRingLayer(bar.body, "Fill", ring, color);
+
+            float iconSize = size * 0.32f;
+            bar.icon = CreateGaugeLayer(bar.body, "Icon", Resources.Load<Sprite>($"Sprites/{iconSpriteName}"), BoneColor, 0f);
+            bar.icon.preserveAspect = true;
+            PlaceCentered(bar.icon.rectTransform, size * 0.12f, iconSize, iconSize);
+
+            bar.value = UIBuilder.CreateText(bar.body, "Value", "100", Mathf.RoundToInt(size * 0.21f), Color.white, TextAnchor.MiddleCenter);
+            bar.value.fontStyle = FontStyle.Bold;
+            bar.value.raycastTarget = false;
+            bar.value.horizontalOverflow = HorizontalWrapMode.Overflow;
+            PlaceCentered(bar.value.rectTransform, size * -0.17f, size * 0.6f, size * 0.26f);
+
+            var plate = UIBuilder.CreateHudPlate(rootGo.transform, "LabelPlate");
+            bar.labelPlate = plate.gameObject;
+            bar.label = UIBuilder.CreateText(plate, "Label", label, 15, BoneColor, TextAnchor.MiddleCenter);
+            bar.label.fontStyle = FontStyle.Bold;
+            bar.label.raycastTarget = false;
+            bar.label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            bar.label.rectTransform.anchorMin = Vector2.zero;
+            bar.label.rectTransform.anchorMax = Vector2.one;
+            bar.label.rectTransform.offsetMin = Vector2.zero;
+            bar.label.rectTransform.offsetMax = Vector2.zero;
+            PlaceCentered(plate, size * 0.5f + 13f, bar.label.preferredWidth + 14f, 21f);
+            bar.labelPlate.SetActive(alwaysLabel);
 
             return bar;
         }
 
-        /// <summary>칸 하나 안에 깔리는 채움 층(고스트 또는 실제 값). 부모 칸을 꽉 채운다.</summary>
-        private static Image CreateSegmentLayer(Transform parent, string name, Sprite sprite, Color color)
+        /// <summary>게이지를 꽉 채우는 그림 한 겹. grow만큼 바깥으로 넓힌다.</summary>
+        private static Image CreateGaugeLayer(Transform parent, string name, Sprite sprite, Color color, float grow)
         {
-            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            go.transform.SetParent(parent, false);
-
-            var rt = go.GetComponent<RectTransform>();
-            rt.anchorMin = Vector2.zero;
-            rt.anchorMax = Vector2.one;
-            rt.offsetMin = Vector2.zero;
-            rt.offsetMax = Vector2.zero;
-
-            var image = go.GetComponent<Image>();
+            var image = UIBuilder.CreatePanel(parent, name, Vector2.zero, Vector2.one,
+                new Vector2(-grow, -grow), new Vector2(grow, grow), color).GetComponent<Image>();
+            image.sprite = sprite;
             image.raycastTarget = false;
-            image.color = color;
-            if (sprite != null)
-                image.sprite = sprite;
-            image.type = Image.Type.Filled;
-            image.fillMethod = Image.FillMethod.Horizontal;
-            image.fillOrigin = (int)Image.OriginHorizontal.Left;
-            image.fillAmount = 1f;
+            image.enabled = sprite != null; // 그림이 없으면 네모난 판으로 덮는 대신 숨긴다(숫자는 남는다)
             return image;
         }
 
+        /// <summary>12시에서 시계 방향으로 차오르는 고리 한 겹.</summary>
+        private static Image CreateRingLayer(Transform parent, string name, Sprite sprite, Color color)
+        {
+            var image = CreateGaugeLayer(parent, name, sprite, color, 0f);
+            image.type = Image.Type.Filled;
+            image.fillMethod = Image.FillMethod.Radial360;
+            image.fillOrigin = (int)Image.Origin360.Top;
+            image.fillClockwise = true;
+            image.fillAmount = 0f;
+            return image;
+        }
+
+        /// <summary>부모 가운데를 기준으로 y만큼 옮겨 고정 크기로 놓는다.</summary>
+        private static void PlaceCentered(RectTransform rt, float y, float width, float height)
+        {
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = new Vector2(0f, y);
+            rt.sizeDelta = new Vector2(width, height);
+        }
+
+        /// <summary>비율(0~1)을 고리의 채움 각도로 바꾼다. 칸 사이 빈틈은 건너뛰어 값이 틈에 숨지 않게 한다.</summary>
+        private static float RingFill(float ratio)
+        {
+            float scaled = Mathf.Clamp01(ratio) * SegmentCount;
+            int full = Mathf.FloorToInt(scaled);
+            float part = scaled - full;
+            float segment = 360f / SegmentCount;
+            float degrees = full * segment;
+            if (part > 0f)
+                degrees += SegmentGapDegrees * 0.5f + part * (segment - SegmentGapDegrees);
+            return degrees / 360f;
+        }
+
+        /// <summary>일사병은 이만큼 쌓였을 때부터, 산소는 이보다 줄었을 때부터 보인다.</summary>
+        private const float SunstrokeShowRatio = 0.25f;
+        private const float OxygenShowRatio = 0.99f;
+
+        /// <summary>수치 줄을 켜고 끈다. 상태가 바뀐 프레임에만 레이아웃을 건드린다.</summary>
+        private static void SetRowVisible(StatBar bar, bool visible)
+        {
+            if (bar.row.activeSelf != visible)
+                bar.row.SetActive(visible);
+        }
+
         /// <summary>
-        /// 막대 하나를 갱신한다. 실제 값은 즉시 반영하고, **잃은 양(고스트)만 천천히 따라온다** —
-        /// 그 시차가 "지금 깎였다"를 눈에 보이게 만든다. 회복은 시차 없이 바로 채운다
-        /// (회복을 굳이 느리게 보여줄 이유가 없다).
+        /// 게이지 하나를 갱신한다. 실제 값은 즉시 반영하고, **잃은 양(고스트)만 천천히 따라온다** —
+        /// 그 시차가 "지금 깎였다"를 눈에 보이게 만든다. 회복은 시차 없이 바로 채운다.
+        /// previewGain은 고른 음식을 먹으면 더 찰 비율이다.
         /// </summary>
-        private void UpdateStatBar(StatBar bar, float ratio, float rawValue, Color baseColor,
-            bool isDanger, float safeAlpha = 1f)
+        private static void UpdateStatBar(StatBar bar, float ratio, float rawValue, Color baseColor,
+            bool isDanger, float previewGain = 0f)
         {
             if (bar == null)
                 return;
@@ -422,18 +554,36 @@ namespace MakeGame.UI
                 bar.ghostRatio = Mathf.MoveTowards(bar.ghostRatio, ratio,
                     GhostCatchUpPerSecond * Time.unscaledDeltaTime);
 
-            Color fillColor = ResolvePulseColor(baseColor, isDanger, safeAlpha);
-            Color ghostColor = new Color(1f, 1f, 1f, 0.45f * (isDanger ? 1f : safeAlpha));
+            if (bar.lastRatio >= 0f && Mathf.Abs(ratio - bar.lastRatio) > PopThreshold)
+                bar.popTimer = PopSeconds;
+            bar.lastRatio = ratio;
 
-            for (int i = 0; i < SegmentCount; i++)
+            if (bar.popTimer > 0f)
             {
-                // 칸 i는 전체의 [i/5, (i+1)/5] 구간을 맡는다.
-                bar.fills[i].fillAmount = Mathf.Clamp01(ratio * SegmentCount - i);
-                bar.fills[i].color = fillColor;
-
-                bar.ghosts[i].fillAmount = Mathf.Clamp01(bar.ghostRatio * SegmentCount - i);
-                bar.ghosts[i].color = ghostColor;
+                bar.popTimer = Mathf.Max(0f, bar.popTimer - Time.unscaledDeltaTime);
+                float scale = 1f + 0.12f * Mathf.Sin(Mathf.PI * bar.popTimer / PopSeconds);
+                bar.body.localScale = new Vector3(scale, scale, 1f);
             }
+
+            bar.fill.fillAmount = RingFill(ratio);
+            bar.fill.color = ResolvePulseColor(baseColor, isDanger);
+            bar.ghost.fillAmount = RingFill(bar.ghostRatio);
+
+            Color previewColor = baseColor;
+            previewColor.a = previewGain > 0f ? 0.35f + 0.25f * Mathf.PingPong(Time.unscaledTime * 1.6f, 1f) : 0f;
+            bar.preview.fillAmount = previewGain > 0f ? RingFill(ratio + previewGain) : 0f;
+            bar.preview.color = previewColor;
+
+            // 위험은 색만으로 알리지 않는다: 뒤의 번짐과 게이지 위 문구가 함께 나타난다.
+            Color glowColor = bar.glow.color;
+            glowColor.a = isDanger ? 0.25f + 0.35f * Mathf.PingPong(Time.unscaledTime * 2.5f, 1f) : 0f;
+            bar.glow.color = glowColor;
+            bar.icon.color = isDanger ? UITheme.DangerText : BoneColor;
+
+            bool showLabel = isDanger || bar.alwaysLabel;
+            if (bar.labelPlate.activeSelf != showLabel)
+                bar.labelPlate.SetActive(showLabel);
+            bar.label.color = isDanger ? UITheme.DangerText : BoneColor;
 
             // 숫자는 정수가 실제로 바뀐 프레임에만 새로 만든다(매 프레임 문자열 할당 방지).
             int shown = Mathf.RoundToInt(rawValue);
@@ -442,7 +592,23 @@ namespace MakeGame.UI
                 bar.lastShownValue = shown;
                 bar.value.text = shown.ToString();
             }
-            bar.value.color = isDanger ? WarningColor : new Color(1f, 1f, 1f, safeAlpha);
+            bar.value.color = isDanger ? UITheme.DangerText : Color.white;
+        }
+
+        /// <summary>
+        /// 기력은 자주 바닥나는 값이라 붉은 위험 표시를 쓰지 않는다. 가득 차 있으면 옅게 물러나고,
+        /// 숨이 차서 못 달리는 동안에는 문구와 함께 천천히 흐려졌다 돌아온다.
+        /// </summary>
+        private void UpdateStaminaGauge()
+        {
+            staminaBar.alwaysLabel = staminaExhausted;
+            UpdateStatBar(staminaBar, staminaRatio, staminaRatio * 100f, StaminaColor, false);
+
+            if (staminaExhausted)
+                staminaGroup.alpha = 0.55f + 0.45f * Mathf.PingPong(Time.unscaledTime * 1.5f, 1f);
+            else
+                staminaGroup.alpha = Mathf.MoveTowards(staminaGroup.alpha, staminaRatio >= 0.995f ? 0.45f : 1f,
+                    Time.unscaledDeltaTime * 3f);
         }
 
         /// <summary>
@@ -478,7 +644,14 @@ namespace MakeGame.UI
         /// </summary>
         private GameObject CreateStatusIcon(Transform parent, string label, Color color, string iconSpriteName)
         {
-            var icon = UIBuilder.CreateIcon(parent, $"Status_{label}", 18f, color, "");
+            // 초록과 빨강 그림이 모래나 풀 위에서 묻히지 않게 짙은 칸에 담는다.
+            var plate = UIBuilder.CreateHudPlate(parent, $"Status_{label}");
+            var plateLayout = plate.gameObject.AddComponent<LayoutElement>();
+            plateLayout.minWidth = plateLayout.preferredWidth = 32f;
+            plateLayout.minHeight = plateLayout.preferredHeight = 32f;
+
+            var icon = UIBuilder.CreateIcon(plate, "Icon", 24f, color, "");
+            PlaceCentered(icon, 0f, 24f, 24f);
             var iconSprite = Resources.Load<Sprite>($"Sprites/{iconSpriteName}");
             var image = icon.GetComponent<Image>();
             if (iconSprite != null && image != null)
@@ -489,8 +662,8 @@ namespace MakeGame.UI
                 image.type = Image.Type.Simple;
                 image.preserveAspect = true;
             }
-            icon.gameObject.SetActive(false);
-            return icon.gameObject;
+            plate.gameObject.SetActive(false);
+            return plate.gameObject;
         }
 
         /// <summary>
@@ -555,16 +728,22 @@ namespace MakeGame.UI
                 bool sunstrokeDanger = sunstrokeRatio > SurvivalStats.HighSunstrokeRatio;
                 bool oxygenDanger = oxygenRatio < SurvivalStats.LowOxygenRatio;
 
+                float previewHunger = 0f, previewThirst = 0f;
+                if (previewItem != null && consumption != null)
+                    consumption.PreviewRestore(previewItem, out previewHunger, out previewThirst);
+
                 UpdateStatBar(healthBar, healthRatio, survivalStats.health, healthBaseColor, healthDanger);
-                UpdateStatBar(hungerBar, hungerRatio, survivalStats.hunger, hungerBaseColor, hungerDanger);
-                UpdateStatBar(thirstBar, thirstRatio, survivalStats.thirst, thirstBaseColor, thirstDanger);
-                // Tier 3: 안전 구간(danger가 아닐 때)엔 알파 0.4로 흐리게, 위험 구간 진입 시 알파 1.0 +
-                // 경고 펄스로 전환한다. safeAlpha와 danger 판정 임계값을 SurvivalStats의 기존 위험 상수
-                // (HighSunstrokeRatio/LowOxygenRatio)로 완전히 일치시켜, "흐린 상태에서 위험해지는
-                // 순간"과 "펄스가 시작되는 순간"이 정확히 같은 프레임에 겹치게 했다 - 흐림 때문에
-                // 위험 진입을 한 프레임이라도 놓칠 여지를 원천 차단한다(코디네이터 지시 사항).
-                UpdateStatBar(sunstrokeBar, sunstrokeRatio, survivalStats.sunstroke, sunstrokeBaseColor, sunstrokeDanger, safeAlpha: 0.4f);
-                UpdateStatBar(oxygenBar, oxygenRatio, survivalStats.oxygen, oxygenBaseColor, oxygenDanger, safeAlpha: 0.4f);
+                UpdateStatBar(hungerBar, hungerRatio, survivalStats.hunger, hungerBaseColor, hungerDanger, previewHunger / SurvivalStats.MaxStatValue);
+                UpdateStatBar(thirstBar, thirstRatio, survivalStats.thirst, thirstBaseColor, thirstDanger, previewThirst / SurvivalStats.MaxStatValue);
+                // Tier 3: 의미가 생긴 동안만 줄을 보인다. 위험 판정이면 기준과 무관하게 반드시 보인다.
+                UpdateStatBar(sunstrokeBar, sunstrokeRatio, survivalStats.sunstroke, sunstrokeBaseColor, sunstrokeDanger);
+                UpdateStatBar(oxygenBar, oxygenRatio, survivalStats.oxygen, oxygenBaseColor, oxygenDanger);
+                bool hasStamina = staminaRatio >= 0f;
+                SetRowVisible(staminaBar, hasStamina);
+                if (hasStamina)
+                    UpdateStaminaGauge();
+                SetRowVisible(sunstrokeBar, sunstrokeRatio >= SunstrokeShowRatio || sunstrokeDanger);
+                SetRowVisible(oxygenBar, oxygenRatio < OxygenShowRatio || oxygenDanger);
 
                 poisonIcon.SetActive(survivalStats.isPoisoned);
                 bleedingIcon.SetActive(survivalStats.isBleeding);
@@ -602,8 +781,8 @@ namespace MakeGame.UI
             bool showReject = Time.unscaledTime <= rejectMessageUntil && !string.IsNullOrEmpty(rejectedItemName);
 
             bool show = showReject || isNearFull;
-            if (inventoryChip.gameObject.activeSelf != show)
-                inventoryChip.gameObject.SetActive(show);
+            if (inventoryChipPlate.activeSelf != show)
+                inventoryChipPlate.SetActive(show);
 
             if (!show)
                 return;
@@ -695,6 +874,9 @@ namespace MakeGame.UI
                 return;
 
             lastDisplayedObjective = objective;
+            bool hasObjective = !string.IsNullOrEmpty(objective);
+            goalStrip.SetActive(hasObjective);
+            goalMark.SetActive(hasObjective);
             objectiveLabel.text = string.IsNullOrEmpty(objective)
                 ? ""
                 : $"{objective}  [{ResolveQuestWindowKey()}]";

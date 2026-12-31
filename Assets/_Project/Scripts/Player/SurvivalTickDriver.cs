@@ -45,9 +45,12 @@ namespace MakeGame.Player
 
         /// <summary>
         /// 매 프레임 그늘/잠수/낮 여부를 판정하고 SurvivalStats.Tick을 호출해 생존 수치를 갱신한다.
+        /// 동굴 안에 들어온 정도도 여기서 자연 소리에 알려 준다(동굴 밖이면 0).
         /// </summary>
         private void Update()
         {
+            IslandAmbience.CaveFactor = CaveVolume.DepthAt(transform.position);
+
             if (survivalStats == null)
                 return;
 
@@ -65,10 +68,13 @@ namespace MakeGame.Player
         /// waterLevel 근처에서 계속 오르내리게 만들기 때문에, 머리는 물 위에 떠 있는 정상적인 수영
         /// 상태에서도 발이 수면 아래로 자주 내려가 산소가 거의 항상 줄어들고 있었다. 실제로 잠수
         /// 키(diveKey)를 눌러 머리까지 물에 담가야만 산소가 줄어들도록 머리 높이를 기준으로 고쳤다.
+        /// 떠 있을 때 머리가 수면 위 0.4m쯤이고 몸이 파도를 따라 오르내리므로, 평평한 해수면이 아니라
+        /// PlayerController와 같은 보이는 수면과 견준다(파도 골에서 산소가 줄지 않게).
         /// </summary>
         private bool IsCurrentlyUnderwater()
         {
-            return (transform.position.y + headHeightOffset) < waterLevel;
+            return (transform.position.y + headHeightOffset)
+                < OceanWaves.VisualSurfaceY(transform.position, waterLevel);
         }
 
         /// <summary>
@@ -85,7 +91,7 @@ namespace MakeGame.Player
         /// </summary>
         private bool IsCurrentlyShaded()
         {
-            if (IsCurrentlyInShade())
+            if (IsCurrentlyInShade() || CaveVolume.IsCovered(transform.position))
                 return true;
 
             return homeRadiusCountsAsShade && Shelter.IsInsideHome(transform.position);

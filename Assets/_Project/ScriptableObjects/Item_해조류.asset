@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 해조류
   description: "해저에서 채집한 미역. 날로 먹어도 탈이 없고, 허기와 갈증을 조금씩 달래 준다."
-  icon: {fileID: 21300000, guid: d2e7c75dbc449dfdaab96ab795aefe59, type: 3}
+  icon: {fileID: 21300000, guid: 3ecfc354e43a5dacd71b00a748e007d7, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 6

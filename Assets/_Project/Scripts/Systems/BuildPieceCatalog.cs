@@ -39,6 +39,26 @@ namespace MakeGame.Systems
         Chest = 6,
     }
 
+    /// <summary>
+    /// 부품을 무엇으로 짓는가. 같은 지붕이라도 고른 재료에 따라 모양이 달라진다.
+    /// Basic은 재료를 고르기 전부터 있던 모양이다(널빤지 부품과 야자잎 지붕).
+    /// **정수값이 세이브에 그대로 들어간다. 바꾸지 말고 끝에만 더할 것.** 옛 세이브에는 값이 없어 0(Basic)으로 읽힌다.
+    /// </summary>
+    public enum BuildPieceStyle
+    {
+        Basic = 0,
+        Bamboo = 1,
+        Log = 2,
+        Leaf = 3,
+        Cloth = 4,
+        Board = 5,
+
+        // 아래 셋은 승급 등급과 같은 모양을 처음부터 짓는다. 값은 나무부터 차례로 올린 만큼 든다.
+        Stone = 6,
+        Steel = 7,
+        Marble = 8,
+    }
+
     /// <summary>부품 하나를 짓는 데 필요한 재료 한 줄. itemName은 ItemData.itemName과 문자 그대로 대조된다.</summary>
     [System.Serializable]
     public struct BuildPieceCost
@@ -61,7 +81,7 @@ namespace MakeGame.Systems
     /// 오타 하나가 "영원히 못 짓는 부품"이 된다. 이름을 고칠 일이 있으면 에셋을 먼저 확인해라.
     ///
     /// 난이도 감각([건축 4티어]에서 신축비를 대폭 내렸다):
-    /// - **신축은 언제나 1티어(나무)** 고, 바닥·벽은 나뭇가지 2개면 놓인다 - 형태를 잡는 비용은 싸게,
+    /// - 재료를 고르지 않은 신축은 1티어(나무)고(재료별 값은 GetCost(type, style)), 바닥·벽은 나뭇가지 3개면 놓인다 - 형태를 잡는 비용은 싸게,
     ///   내구/외관의 값은 티어 승급비(석재/강철/대리석)가 담당한다.
     /// - 문만 결속(노끈)이 붙고(경첩 부위), 문·계단은 부재가 더 들어 벽보다 한 단계 비싸다.
     /// - 비교 기준: 쉼터 Lv2 승급이 나뭇가지6+야자잎4+노끈3+천조각2 (Shelter.cs:118). 부품은 수십 개를
@@ -79,60 +99,62 @@ namespace MakeGame.Systems
         // UI가 매 프레임 폴링하므로 호출마다 new 하지 않는다. 정적 배열을 한 번만 만들어 그대로 돌려준다.
         // (배열이지만 IReadOnlyList로만 노출하므로 호출부가 실수로 갈아끼울 수 없다.)
 
-        // [건축 4티어] 신축은 언제나 1티어(나무)이고 비용을 대폭 내렸다 - 상위 티어는 신축이 아니라
-        // **제자리 승급**(GetPieceUpgradeCost)으로만 도달하므로, 1티어는 "일단 형태를 잡는 값"이면 된다.
+        // [건축 4티어] 기본 신축은 1티어(나무)이고 "일단 형태를 잡는 값"이다. 상위 티어는 **제자리 승급**
+        // (GetPieceUpgradeCost)으로 올리거나, 그 값을 한 번에 내고 바로 짓는다(GetHardCost).
 
         private static readonly BuildPieceCost[] FloorCost =
         {
-            new BuildPieceCost("나뭇가지", 2),
+            new BuildPieceCost("나뭇가지", 3),
         };
 
         private static readonly BuildPieceCost[] WallCost =
         {
-            new BuildPieceCost("나뭇가지", 2),
+            new BuildPieceCost("나뭇가지", 3),
         };
 
         private static readonly BuildPieceCost[] DoorwayCost =
         {
-            new BuildPieceCost("나뭇가지", 3),
+            new BuildPieceCost("나뭇가지", 4),
             new BuildPieceCost("노끈", 1),
         };
 
         private static readonly BuildPieceCost[] WindowCost =
         {
-            new BuildPieceCost("나뭇가지", 2),
+            new BuildPieceCost("나뭇가지", 3),
             new BuildPieceCost("대나무", 1),
         };
 
         private static readonly BuildPieceCost[] StairCost =
         {
-            new BuildPieceCost("나뭇가지", 3),
-            new BuildPieceCost("대나무", 1),
+            new BuildPieceCost("나뭇가지", 4),
+            new BuildPieceCost("대나무", 2),
         };
 
         // 지붕은 이엉으로 덮으므로 야자잎이 들어간다 - 야자잎은 야자나무에서 도구 없이 얻는 가장 흔한
         // 재료라 실질 난이도는 벽과 비슷하다. 집 한 채에 지붕이 여러 장 필요한 물건이라 싸게 유지한다.
         private static readonly BuildPieceCost[] RoofCost =
         {
-            new BuildPieceCost("나뭇가지", 2),
-            new BuildPieceCost("야자잎", 2),
+            new BuildPieceCost("나뭇가지", 3),
+            new BuildPieceCost("야자잎", 3),
         };
 
         // ── 부품 티어 승급표 (건축 4티어: 1 나무 / 2 돌 / 3 강철 / 4 대리석) ─────
         // 재료 이름 "석재"/"강철"/"대리석"은 같은 웨이브의 신규 ItemData 에셋 이름과 문자 그대로
         // 대조된다(카탈로그는 이름 문자열 기반 - BuildPieceCost.itemName 주석 참고).
-        // 가벼운 부품(바닥/벽/창/지붕)은 2개, 무거운 부품(문/계단 - 부재가 더 든다)은 3개.
+        // 돌과 대리석은 가벼운 부품(바닥/벽/창/지붕) 3개, 무거운 부품(문/계단 - 부재가 더 든다) 4개다.
+        // 강철은 2개/3개로 둔다 - 금속조각이 대형 섬 이상에서만 나오고 재생도 느려서(IslandResourceSpawner.
+        // GetRespawnSeconds) 개수까지 올리면 대리석보다 오래 걸린다. 근거 계산: 집 2x2칸 기준 등급별 채집 시간.
         // 4티어 지붕만 마감용 석재 1이 더 붙는다.
 
-        private static readonly BuildPieceCost[] UpgradeStoneLight = { new BuildPieceCost("석재", 2) };
-        private static readonly BuildPieceCost[] UpgradeStoneHeavy = { new BuildPieceCost("석재", 3) };
+        private static readonly BuildPieceCost[] UpgradeStoneLight = { new BuildPieceCost("석재", 3) };
+        private static readonly BuildPieceCost[] UpgradeStoneHeavy = { new BuildPieceCost("석재", 4) };
         private static readonly BuildPieceCost[] UpgradeSteelLight = { new BuildPieceCost("강철", 2) };
         private static readonly BuildPieceCost[] UpgradeSteelHeavy = { new BuildPieceCost("강철", 3) };
-        private static readonly BuildPieceCost[] UpgradeMarbleLight = { new BuildPieceCost("대리석", 2) };
-        private static readonly BuildPieceCost[] UpgradeMarbleHeavy = { new BuildPieceCost("대리석", 3) };
+        private static readonly BuildPieceCost[] UpgradeMarbleLight = { new BuildPieceCost("대리석", 3) };
+        private static readonly BuildPieceCost[] UpgradeMarbleHeavy = { new BuildPieceCost("대리석", 4) };
         private static readonly BuildPieceCost[] UpgradeMarbleRoof =
         {
-            new BuildPieceCost("대리석", 2),
+            new BuildPieceCost("대리석", 3),
             new BuildPieceCost("석재", 1),
         };
 
@@ -141,7 +163,7 @@ namespace MakeGame.Systems
         // (감독이 사용자와 확정). 그래서 GetCost(Chest)는 언제나 소형 설치비를 돌려주고, 승급비는
         // 별도의 GetChestUpgradeCost로만 나간다 - 건축 메뉴가 상자 슬롯에 띄우는 값은 소형 설치비다.
         //
-        // 난이도 감각(비교 기준): 벽 한 장 = 나뭇가지4+노끈1, 쉼터 Lv2 승급 = 나뭇가지6+야자잎4+노끈3+천조각2.
+        // 난이도 감각(비교 기준): 벽 한 장 = 나뭇가지3, 쉼터 Lv2 승급 = 나뭇가지6+야자잎4+노끈3+천조각2.
         // · 소형(50칸)은 쉼터 Lv2와 비슷한 값이다. 인벤토리가 30칸이므로 첫 상자 하나로 숨통이 트여야 한다.
         // · 승급마다 재료가 한 단계씩 상위 계열로 옮겨 간다(나뭇가지 → 대나무 → 금속조각). 금속조각은
         //   경비행기 잔해에서만 나오는 희귀재라, 대형 이상은 확실히 중반 이후 목표가 된다.
@@ -295,6 +317,199 @@ namespace MakeGame.Systems
                 case 2: return ChestUpgradeToHuge;
                 default: return EmptyCost;
             }
+        }
+
+        // ── 재료별 모양 ──────────────────────────────────────────────────────────
+        // 1단계 재료의 값은 모으는 품이 기본과 비슷하게 맞췄다(나뭇가지 3개가 채집 한 번). 성능 차이는 없고 모양만 다르다.
+        // 돌은 나무 뼈대 대신 석재 하나를 더 쓰고, 강철과 대리석은 거기에 승급비를 그대로 얹는다.
+        // 그래서 바로 지어도 차례로 올린 것보다 싸지 않고, 철거 반환도 낸 값의 절반을 넘지 않는다.
+
+        private static readonly BuildPieceStyle[] FloorStyles =
+        {
+            BuildPieceStyle.Basic, BuildPieceStyle.Bamboo, BuildPieceStyle.Log,
+            BuildPieceStyle.Stone, BuildPieceStyle.Steel, BuildPieceStyle.Marble,
+        };
+        private static readonly BuildPieceStyle[] WallStyles =
+        {
+            BuildPieceStyle.Basic, BuildPieceStyle.Bamboo, BuildPieceStyle.Log, BuildPieceStyle.Leaf,
+            BuildPieceStyle.Stone, BuildPieceStyle.Steel, BuildPieceStyle.Marble,
+        };
+        private static readonly BuildPieceStyle[] DoorwayStyles =
+        {
+            BuildPieceStyle.Basic, BuildPieceStyle.Bamboo, BuildPieceStyle.Log, BuildPieceStyle.Leaf, BuildPieceStyle.Cloth,
+            BuildPieceStyle.Stone, BuildPieceStyle.Steel, BuildPieceStyle.Marble,
+        };
+        private static readonly BuildPieceStyle[] RoofStyles =
+        {
+            BuildPieceStyle.Basic, BuildPieceStyle.Bamboo, BuildPieceStyle.Board, BuildPieceStyle.Cloth,
+            BuildPieceStyle.Stone, BuildPieceStyle.Steel, BuildPieceStyle.Marble,
+        };
+        private static readonly BuildPieceStyle[] OnlyBasic = { BuildPieceStyle.Basic };
+
+        /// <summary>이 부품을 지을 수 있는 재료 목록. 메뉴에 이 순서로 나온다. 첫 번째는 언제나 Basic이다.</summary>
+        public static IReadOnlyList<BuildPieceStyle> GetStyles(BuildPieceType type)
+        {
+            switch (type)
+            {
+                case BuildPieceType.Floor:
+                case BuildPieceType.Stair: return FloorStyles;
+                case BuildPieceType.Wall:
+                case BuildPieceType.Window: return WallStyles;
+                case BuildPieceType.Doorway: return DoorwayStyles;
+                case BuildPieceType.Roof: return RoofStyles;
+                default: return OnlyBasic;
+            }
+        }
+
+        /// <summary>저장된 값이나 다른 부품의 재료를 이 부품이 쓸 수 있는 재료로 바꾼다. 없으면 Basic이다.</summary>
+        public static BuildPieceStyle ClampStyle(BuildPieceType type, int style)
+        {
+            IReadOnlyList<BuildPieceStyle> styles = GetStyles(type);
+            for (int i = 0; i < styles.Count; i++)
+            {
+                if ((int)styles[i] == style)
+                    return styles[i];
+            }
+            return BuildPieceStyle.Basic;
+        }
+
+        /// <summary>이 재료로 지었을 때 시작하는 등급(1 나무, 2 돌, 3 강철, 4 대리석).</summary>
+        public static int GetStartTier(BuildPieceStyle style)
+        {
+            switch (style)
+            {
+                case BuildPieceStyle.Stone: return 2;
+                case BuildPieceStyle.Steel: return 3;
+                case BuildPieceStyle.Marble: return 4;
+                default: return 1;
+            }
+        }
+
+        /// <summary>메뉴에 띄우는 재료 이름.</summary>
+        public static string GetStyleDisplayName(BuildPieceType type, BuildPieceStyle style)
+        {
+            switch (style)
+            {
+                case BuildPieceStyle.Bamboo: return "대나무";
+                case BuildPieceStyle.Log: return "통나무";
+                case BuildPieceStyle.Leaf: return "야자잎";
+                case BuildPieceStyle.Cloth: return "돛천";
+                case BuildPieceStyle.Board: return "널빤지";
+                case BuildPieceStyle.Stone: return "돌";
+                case BuildPieceStyle.Steel: return "강철";
+                case BuildPieceStyle.Marble: return "대리석";
+                default: return type == BuildPieceType.Roof ? "야자잎" : "널빤지";
+            }
+        }
+
+        /// <summary>재료 칸에 그릴 아이콘의 itemName. 그 모양을 대표하는 재료다.</summary>
+        public static string GetStyleIconItemName(BuildPieceType type, BuildPieceStyle style)
+        {
+            switch (style)
+            {
+                case BuildPieceStyle.Bamboo: return "대나무";
+                case BuildPieceStyle.Leaf: return "야자잎";
+                case BuildPieceStyle.Cloth: return "천조각";
+                case BuildPieceStyle.Stone: return "석재";
+                case BuildPieceStyle.Steel: return "강철";
+                case BuildPieceStyle.Marble: return "대리석";
+                case BuildPieceStyle.Basic: return type == BuildPieceType.Roof ? "야자잎" : "나뭇가지";
+                default: return "나뭇가지";
+            }
+        }
+
+        private static readonly BuildPieceCost[] FloorBamboo = { new BuildPieceCost("대나무", 3) };
+        private static readonly BuildPieceCost[] FloorLog = { new BuildPieceCost("나뭇가지", 4) };
+        private static readonly BuildPieceCost[] WallBamboo = { new BuildPieceCost("대나무", 3) };
+        private static readonly BuildPieceCost[] WallLog = { new BuildPieceCost("나뭇가지", 4) };
+        private static readonly BuildPieceCost[] WallLeaf = { new BuildPieceCost("나뭇가지", 2), new BuildPieceCost("야자잎", 2) };
+        private static readonly BuildPieceCost[] DoorwayBamboo = { new BuildPieceCost("대나무", 4), new BuildPieceCost("노끈", 1) };
+        private static readonly BuildPieceCost[] DoorwayLog = { new BuildPieceCost("나뭇가지", 5), new BuildPieceCost("노끈", 1) };
+        private static readonly BuildPieceCost[] DoorwayLeaf =
+        {
+            new BuildPieceCost("나뭇가지", 3), new BuildPieceCost("야자잎", 2), new BuildPieceCost("노끈", 1),
+        };
+        private static readonly BuildPieceCost[] DoorwayCloth = { new BuildPieceCost("나뭇가지", 4), new BuildPieceCost("천조각", 1) };
+        private static readonly BuildPieceCost[] WindowBamboo = { new BuildPieceCost("대나무", 4) };
+        private static readonly BuildPieceCost[] WindowLog = { new BuildPieceCost("나뭇가지", 5) };
+        private static readonly BuildPieceCost[] WindowLeaf = { new BuildPieceCost("나뭇가지", 3), new BuildPieceCost("야자잎", 2) };
+        private static readonly BuildPieceCost[] StairBamboo = { new BuildPieceCost("대나무", 6) };
+        private static readonly BuildPieceCost[] StairLog = { new BuildPieceCost("나뭇가지", 7) };
+        private static readonly BuildPieceCost[] RoofBamboo = { new BuildPieceCost("나뭇가지", 2), new BuildPieceCost("대나무", 4) };
+        private static readonly BuildPieceCost[] RoofBoard = { new BuildPieceCost("나뭇가지", 6) };
+        private static readonly BuildPieceCost[] RoofCloth = { new BuildPieceCost("나뭇가지", 3), new BuildPieceCost("천조각", 2) };
+
+        /// <summary>바로 짓는 돌·강철·대리석의 재료표 캐시. 승급표에서 계산하므로 승급비를 고치면 따라 바뀐다.</summary>
+        private static readonly Dictionary<int, BuildPieceCost[]> hardCosts = new Dictionary<int, BuildPieceCost[]>();
+
+        /// <summary>
+        /// 재료를 골라 지을 때의 재료표. 같은 인자에는 같은 배열을 돌려준다(할당 없음).
+        /// 그 부품에 없는 재료를 주면 Basic의 값이다.
+        /// </summary>
+        public static IReadOnlyList<BuildPieceCost> GetCost(BuildPieceType type, BuildPieceStyle style)
+        {
+            style = ClampStyle(type, (int)style);
+            if (GetStartTier(style) > 1)
+                return GetHardCost(type, GetStartTier(style));
+
+            switch (type)
+            {
+                case BuildPieceType.Floor:
+                    if (style == BuildPieceStyle.Bamboo) return FloorBamboo;
+                    if (style == BuildPieceStyle.Log) return FloorLog;
+                    break;
+                case BuildPieceType.Wall:
+                    if (style == BuildPieceStyle.Bamboo) return WallBamboo;
+                    if (style == BuildPieceStyle.Log) return WallLog;
+                    if (style == BuildPieceStyle.Leaf) return WallLeaf;
+                    break;
+                case BuildPieceType.Doorway:
+                    if (style == BuildPieceStyle.Bamboo) return DoorwayBamboo;
+                    if (style == BuildPieceStyle.Log) return DoorwayLog;
+                    if (style == BuildPieceStyle.Leaf) return DoorwayLeaf;
+                    if (style == BuildPieceStyle.Cloth) return DoorwayCloth;
+                    break;
+                case BuildPieceType.Window:
+                    if (style == BuildPieceStyle.Bamboo) return WindowBamboo;
+                    if (style == BuildPieceStyle.Log) return WindowLog;
+                    if (style == BuildPieceStyle.Leaf) return WindowLeaf;
+                    break;
+                case BuildPieceType.Stair:
+                    if (style == BuildPieceStyle.Bamboo) return StairBamboo;
+                    if (style == BuildPieceStyle.Log) return StairLog;
+                    break;
+                case BuildPieceType.Roof:
+                    if (style == BuildPieceStyle.Bamboo) return RoofBamboo;
+                    if (style == BuildPieceStyle.Board) return RoofBoard;
+                    if (style == BuildPieceStyle.Cloth) return RoofCloth;
+                    break;
+            }
+            return GetCost(type);
+        }
+
+        /// <summary>나무 뼈대를 대신하는 석재 1에 startTier까지의 승급비를 모두 더한 값.</summary>
+        private static BuildPieceCost[] GetHardCost(BuildPieceType type, int startTier)
+        {
+            int key = (int)type * 8 + startTier;
+            if (hardCosts.TryGetValue(key, out BuildPieceCost[] cached))
+                return cached;
+
+            var sum = new List<BuildPieceCost> { new BuildPieceCost("석재", 1) };
+            for (int tier = 1; tier < startTier; tier++)
+            {
+                IReadOnlyList<BuildPieceCost> step = GetPieceUpgradeCost(type, tier);
+                for (int i = 0; i < step.Count; i++)
+                {
+                    int at = sum.FindIndex(line => line.itemName == step[i].itemName);
+                    if (at < 0)
+                        sum.Add(step[i]);
+                    else
+                        sum[at] = new BuildPieceCost(step[i].itemName, sum[at].count + step[i].count);
+                }
+            }
+            cached = sum.ToArray();
+            hardCosts.Add(key, cached);
+            return cached;
         }
 
         /// <summary>메뉴/미리보기에 띄우는 한국어 이름.</summary>

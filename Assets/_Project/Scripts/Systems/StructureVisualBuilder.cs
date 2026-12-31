@@ -35,8 +35,8 @@ namespace MakeGame.Systems
         /// </summary>
         public static readonly Color BambooCulm = new Color(0.706f, 0.745f, 0.392f);
 
-        /// <summary>Weathered Stone #808085 — 돌조각·부싯돌 등 석재 계열 전체.</summary>
-        public static readonly Color WeatheredStone = new Color(0.502f, 0.502f, 0.522f);
+        /// <summary>Weathered Stone #958F86 — 돌조각·부싯돌 등 석재 계열 전체.</summary>
+        public static readonly Color WeatheredStone = new Color(0.585f, 0.560f, 0.525f);
 
         /// <summary>Salvage Metal #738094 — 금속조각·엔진부품 등 금속 계열 전체.</summary>
         public static readonly Color SalvageMetal = new Color(0.451f, 0.502f, 0.580f);
@@ -182,6 +182,10 @@ namespace MakeGame.Systems
                 material.mainTextureScale = new Vector2(1.5f, 1.5f);
             }
 
+            // [표면 요철] 알베도와 같은 이름의 노멀맵(<이름>_n)이 있으면 함께 붙인다.
+            // 젖음 등록보다 먼저 해야 할 이유는 없지만, 머티리얼을 다 만든 뒤 등록한다는 규칙을 지킨다.
+            ApplySurfaceNormal(material, resolvedTexture);
+
             // [실사감 E1] 비에 젖는 명부에 올린다. 이 메서드가 이 게임의 모든 프리미티브 시각 파츠가
             // 거치는 단 하나의 길목이므로, 여기 한 줄이면 오두막·바위·통나무·뗏목 갑판이 전부 젖는다.
             //
@@ -191,6 +195,26 @@ namespace MakeGame.Systems
             MakeGame.Systems.SurfaceWetness.Register(material);
 
             return material;
+        }
+
+        /// <summary>
+        /// 표면 텍스처와 짝이 되는 노멀맵(Textures/이름_n)을 머티리얼에 붙인다.
+        /// 노멀맵이 없거나 셰이더에 _BumpMap이 없으면(Standard 폴백 등) 아무것도 하지 않아 예전 모습 그대로다.
+        /// _BumpMap은 _BaseMap과 같은 타일링을 쓰므로(URP Lit 규약) 타일링을 따로 맞출 필요가 없다.
+        /// 빌드에서 _NORMALMAP 배리언트가 제거되지 않게 Resources/Materials의 LitNormalKeeper* 가 붙들고 있다.
+        /// </summary>
+        private static void ApplySurfaceNormal(Material material, string textureName)
+        {
+            if (!material.HasProperty("_BumpMap"))
+                return;
+
+            var normalMap = Resources.Load<Texture2D>($"Textures/{textureName}_n");
+            if (normalMap == null)
+                return;
+
+            material.SetTexture("_BumpMap", normalMap);
+            material.SetFloat("_BumpScale", 1f);
+            material.EnableKeyword("_NORMALMAP");
         }
 
         /// <summary>
@@ -500,6 +524,8 @@ namespace MakeGame.Systems
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+            mesh.RecalculateTangents();
             return mesh;
         }
 

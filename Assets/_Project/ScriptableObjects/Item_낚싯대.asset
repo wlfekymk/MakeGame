@@ -14,6 +14,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 낚싯대
   description: "대나무 대에 노끈 줄을 매고 천조각으로 찌를 단 낚싯대. 물가나 물 위에서 찌를 던져 물고기를 낚는다. 던질 때마다 조금씩 상한다."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: cb87467f889993b50c47599fb2db7986, type: 3}
   maxUses: 40
   blockedFromLargeIslandsByCurrent: 0

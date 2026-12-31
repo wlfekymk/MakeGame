@@ -84,12 +84,14 @@ namespace MakeGame.UI
         private const float SlotSize = 88f;
         private const float SlotSpacing = 8f;
         private const float HintHeight = 16f;
+        private const float StyleHeight = 30f;
 
         // 세로 배치의 기준점은 창 위가 아니라 **본문 왼쪽 위(0,0)**다 - 제목줄·구분선·여백은
         // 골격(UITheme.ChromeTop/ChromeBottom)이 이미 빼 두었다.
         private const float GridTop = 0f;
-        private const float HintTop = GridTop + SlotSize + 10f;
-        private const float BodyHeight = HintTop + HintHeight;                                       // 114
+        private const float StyleTop = GridTop + SlotSize + 8f;
+        private const float HintTop = StyleTop + StyleHeight + 8f;
+        private const float BodyHeight = HintTop + HintHeight;                                       // 150
 
         /// <summary>
         /// 본문 폭은 **칸 수에서 계산한다**(예전에는 5칸을 상수로 박아 뒀다). 부품이 늘 때 배열만 고치면
@@ -100,10 +102,10 @@ namespace MakeGame.UI
             SlotTypes.Length * SlotSize + (SlotTypes.Length - 1) * SlotSpacing;                      // 8칸 = 760
 
         /// <summary>기본 자리 계산에만 쓰는 창 전체 높이(본문 + 골격이 더하는 위아래 여백).</summary>
-        private const float WindowHeight = BodyHeight + UITheme.ChromeTop + UITheme.ChromeBottom;    // 185
+        private const float WindowHeight = BodyHeight + UITheme.ChromeTop + UITheme.ChromeBottom;
 
         // ── 색 (UIBuilder 표준 상수를 그대로 쓴다 - 새로 만들지 않는다) ─────────
-        private static readonly Color DimGray = new Color(0.5f, 0.5f, 0.5f, 1f);
+        private static readonly Color DimGray = new Color(0.62f, 0.62f, 0.62f, 1f);
         private static readonly Color NeutralGray = new Color(0.82f, 0.82f, 0.82f, 1f);
         private static readonly Color HintGray = new Color(1f, 1f, 1f, 0.62f);
 
@@ -125,6 +127,12 @@ namespace MakeGame.UI
         }
 
         private readonly List<BuildSlot> slots = new List<BuildSlot>();
+
+        /// <summary>재료 줄의 칸. 부품을 바꾸면 칸을 다시 만들지 않고 내용만 갈아 끼운다.</summary>
+        private const int MaxStyles = 8;
+        private readonly List<UIBuilder.SlotVisual> styleSlots = new List<UIBuilder.SlotVisual>();
+        private readonly Dictionary<string, ItemData> iconItems = new Dictionary<string, ItemData>();
+        private Text styleEmptyLabel;
 
         private BuildingSystem building;
         private PlayerInventory subscribedInventory;
@@ -269,7 +277,13 @@ namespace MakeGame.UI
             {
                 if (Input.GetKeyDown(SelectKeys[i]))
                 {
-                    SelectEntry(SlotTypes[i]);
+                    // 이미 고른 부품의 숫자키를 한 번 더 누르면 재료가 바뀐다.
+                    // 건축 중에는 커서가 잠겨 있어 재료 칸을 누를 수 없으므로 키보드만으로 고를 수 있어야 한다.
+                    MenuEntry entry = SlotTypes[i];
+                    if (!entry.isRaft && !building.IsRaftPlacementSelected && building.SelectedType == entry.type)
+                        building.CycleStyle();
+                    else
+                        SelectEntry(entry);
                     return;
                 }
             }
@@ -363,7 +377,97 @@ namespace MakeGame.UI
             for (int i = 0; i < SlotTypes.Length; i++)
                 slots.Add(CreateSlot(grid, i, SlotTypes[i]));
 
+            BuildStyleRow();
             BuildHint();
+        }
+
+        /// <summary>고른 부품을 지을 수 있는 재료 줄. 작은 아이콘과 이름만 두고, 값은 위 부품 칸에 나온다.</summary>
+        private void BuildStyleRow()
+        {
+            for (int i = 0; i < MaxStyles; i++)
+            {
+                UIBuilder.SlotVisual chip = UIBuilder.CreateItemSlot(body, $"Style_{i}");
+                chip.rect.anchorMin = chip.rect.anchorMax = new Vector2(0f, 1f);
+                chip.rect.pivot = new Vector2(0f, 1f);
+                chip.rect.sizeDelta = new Vector2(SlotSize, StyleHeight);
+                chip.rect.anchoredPosition = new Vector2(i * (SlotSize + SlotSpacing), -StyleTop);
+
+                RectTransform iconRt = chip.icon.rectTransform;
+                iconRt.anchorMin = Vector2.zero;
+                iconRt.anchorMax = new Vector2(0f, 1f);
+                iconRt.offsetMin = new Vector2(6f, 4f);
+                iconRt.offsetMax = new Vector2(28f, -4f);
+
+                chip.letterLabel.gameObject.SetActive(true);
+                chip.letterLabel.fontSize = UITheme.FontBody;
+                chip.letterLabel.alignment = TextAnchor.MiddleLeft;
+                chip.letterLabel.rectTransform.offsetMin = new Vector2(32f, 0f);
+                chip.letterLabel.rectTransform.offsetMax = new Vector2(-2f, 0f);
+
+                chip.input.index = i;
+                chip.input.onLeftClick = OnStyleLeftClick;
+                styleSlots.Add(chip);
+            }
+
+            styleEmptyLabel = UIBuilder.CreateText(body, "StyleEmpty", "재료를 고를 수 없는 항목", UITheme.FontBody, HintGray, TextAnchor.MiddleCenter);
+            styleEmptyLabel.raycastTarget = false;
+            RectTransform rt = styleEmptyLabel.rectTransform;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.sizeDelta = new Vector2(0f, StyleHeight);
+            rt.anchoredPosition = new Vector2(0f, -StyleTop);
+        }
+
+        /// <summary>재료 줄을 지금 부품에 맞춘다. 재료가 모자란 칸은 빨간 글자다.</summary>
+        private void RefreshStyles()
+        {
+            IReadOnlyList<BuildPieceStyle> styles = BuildPieceCatalog.GetStyles(shownSelected);
+            bool pickable = !shownRaftSelected && styles.Count > 1;
+            styleEmptyLabel.gameObject.SetActive(!pickable);
+
+            for (int i = 0; i < styleSlots.Count; i++)
+            {
+                UIBuilder.SlotVisual chip = styleSlots[i];
+                bool used = pickable && i < styles.Count;
+                if (chip.go.activeSelf != used)
+                    chip.go.SetActive(used);
+                if (!used)
+                    continue;
+
+                BuildPieceStyle style = styles[i];
+                bool selected = style == building.SelectedStyle;
+                chip.outline.enabled = selected;
+                chip.background.color = selected ? UIBuilder.SlotFilledColor : UIBuilder.SlotEmptyColor;
+                chip.letterLabel.text = BuildPieceCatalog.GetStyleDisplayName(shownSelected, style);
+                chip.letterLabel.color = building.HasMaterialsFor(shownSelected, style) ? Color.white : UITheme.DangerText;
+
+                ItemData item = IconItem(BuildPieceCatalog.GetStyleIconItemName(shownSelected, style));
+                chip.icon.sprite = item != null ? item.icon : null;
+                chip.icon.enabled = chip.icon.sprite != null;
+            }
+        }
+
+        /// <summary>재료 아이콘을 이름으로 찾아 기억한다. 못 찾은 것은 기억하지 않아 다음에 다시 찾는다.</summary>
+        private ItemData IconItem(string itemName)
+        {
+            if (iconItems.TryGetValue(itemName, out ItemData item) && item != null)
+                return item;
+
+            item = FindItemData(itemName);
+            if (item != null)
+                iconItems[itemName] = item;
+            return item;
+        }
+
+        private void OnStyleLeftClick(int index)
+        {
+            if (building == null)
+                return;
+
+            IReadOnlyList<BuildPieceStyle> styles = BuildPieceCatalog.GetStyles(building.SelectedType);
+            if (index >= 0 && index < styles.Count)
+                building.SelectStyle(styles[index]);
         }
 
         /// <summary>부품 칸 하나. 공용 CreateItemSlot 위에 이름/재료 글자만 얹는다.</summary>
@@ -448,10 +552,14 @@ namespace MakeGame.UI
                 stripColor.a = 0.35f;
             slot.visual.categoryStrip.color = stripColor;
 
-            if (item.icon == null)
+            // 부품 전용 그림(Resources/Sprites/piece_*)을 먼저 쓰고, 없으면 예전처럼 재료 아이콘을 빌린다.
+            Sprite pieceIcon = Resources.Load<Sprite>($"Sprites/piece_{type}");
+            if (pieceIcon == null)
+                pieceIcon = item.icon;
+            if (pieceIcon == null)
                 return;
 
-            slot.visual.icon.sprite = item.icon;
+            slot.visual.icon.sprite = pieceIcon;
             slot.visual.icon.color = slot.locked ? new Color(1f, 1f, 1f, 0.35f) : Color.white;
             slot.visual.icon.enabled = true;
         }
@@ -501,7 +609,7 @@ namespace MakeGame.UI
             KeyCode rotate = BuildingSystem.Instance != null ? BuildingSystem.Instance.rotateKey : KeyCode.Q;
 
             var hint = UIBuilder.CreateText(body, "Hint",
-                $"[좌클릭] 설치 · [우클릭] 철거(재료 절반 반환) · [휠/{rotate}] 90도 회전 · [1~{SlotTypes.Length}] 부품 · [{exitKey}] 나가기",
+                $"[좌클릭] 설치 · [우클릭] 철거(재료 절반 반환) · [휠/{rotate}] 90도 회전 · [1~{SlotTypes.Length}] 부품, 한 번 더 누르면 재료 · [{exitKey}] 나가기",
                 UITheme.FontBody, HintGray, TextAnchor.MiddleCenter);
             hint.raycastTarget = false;
             hint.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -528,6 +636,14 @@ namespace MakeGame.UI
 
             for (int i = 0; i < slots.Count && i < SlotTypes.Length; i++)
                 RefreshSlot(slots[i], SlotTypes[i]);
+
+            RefreshStyles();
+        }
+
+        /// <summary>그 칸의 부품을 지금 지으면 쓰는 재료. 고른 부품은 지금 재료, 나머지는 골랐을 때 쓸 재료다.</summary>
+        private BuildPieceStyle StyleOf(BuildPieceType type)
+        {
+            return !shownRaftSelected && type == building.SelectedType ? building.SelectedStyle : building.StyleFor(type);
         }
 
         private void RefreshSlot(BuildSlot slot, MenuEntry entry)
@@ -541,7 +657,7 @@ namespace MakeGame.UI
 
             bool affordable = slot.locked || (entry.isRaft
                 ? building.HasMaterialsForRaft()
-                : building.HasMaterialsFor(entry.type));
+                : building.HasMaterialsFor(entry.type, StyleOf(entry.type)));
 
             slot.visual.outline.enabled = selected;
             slot.visual.background.color = slot.locked
@@ -565,7 +681,7 @@ namespace MakeGame.UI
                 slot.shownCost = costText;
                 slot.shownAffordable = affordable;
                 slot.costLabel.text = costText;
-                slot.costLabel.color = affordable ? NeutralGray : UIBuilder.DangerRed;
+                slot.costLabel.color = affordable ? NeutralGray : UITheme.DangerText;
             }
         }
 
@@ -579,7 +695,7 @@ namespace MakeGame.UI
 
             BuildPieceType type = entry.type;
 
-            IReadOnlyList<BuildPieceCost> cost = BuildPieceCatalog.GetCost(type);
+            IReadOnlyList<BuildPieceCost> cost = BuildPieceCatalog.GetCost(type, StyleOf(type));
             if (cost == null || cost.Count == 0)
                 return "재료 없음";
 
@@ -604,9 +720,8 @@ namespace MakeGame.UI
             // 재료가 조용히 더 빠져나가는 일이 없도록 칸에 미리 적어 둔다.
             if (type == BuildPieceType.Stair)
             {
-                if (costBuilder.Length > 0)
-                    costBuilder.Append('\n');
-                costBuilder.Append("+ 참 바닥");
+                // 재료가 세 줄이면 네 번째 줄이 칸을 넘으므로 마지막 줄에 잇는다.
+                costBuilder.Append(cost.Count > 2 ? " +참" : "\n+ 참 바닥");
             }
 
             return costBuilder.Length == 0 ? "재료 없음" : costBuilder.ToString();
@@ -661,6 +776,9 @@ namespace MakeGame.UI
                 ? "뗏목"
                 : BuildPieceCatalog.GetDisplayName(building.SelectedType);
 
+            if (!shownRaftSelected && BuildPieceCatalog.GetStyles(building.SelectedType).Count > 1)
+                what = BuildPieceCatalog.GetStyleDisplayName(building.SelectedType, building.SelectedStyle) + " " + what;
+
             if (shownIncludesLanding)
                 what += " + 참(바닥)";
 
@@ -676,7 +794,7 @@ namespace MakeGame.UI
                 ? $"{where}{what} · 설치 가능"
                 : $"{where}{what} · {why}";
 
-            statusLabel.color = shownCanPlace ? UIBuilder.MedicGreen : UIBuilder.DangerRed;
+            statusLabel.color = shownCanPlace ? UIBuilder.MedicGreen : UITheme.DangerText;
         }
 
         // ────────────────────────────────────────────────────────────────────────

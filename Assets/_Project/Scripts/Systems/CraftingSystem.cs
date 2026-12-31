@@ -79,6 +79,8 @@ namespace MakeGame.Systems
                 { "강철 주괴", CraftStationKind.Furnace },
                 { "노끈 다발", CraftStationKind.Loom },
                 { "천조각", CraftStationKind.Loom },
+                { "화약", CraftStationKind.Workbench },
+                { "다이너마이트", CraftStationKind.Workbench },
             };
 
         /// <summary>

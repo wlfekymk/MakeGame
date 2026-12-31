@@ -175,5 +175,6 @@ Shader "MG/KelpSway"
         }
     }
 
-    Fallback "Universal Render Pipeline/Lit"
+    // Fallback Off: Lit의 DepthNormals 패스가 대신 쓰이면 흔들리지 않는 해초가 깊이에 들어가 어긋난다.
+    Fallback Off
 }

@@ -20,7 +20,7 @@ namespace MakeGame.UI
         public SurvivalStats survivalStats;
 
         [Tooltip("경고 배너 배경색 (반투명 빨강)")]
-        public Color warningColor = new Color(0.6f, 0f, 0f, 0.75f);
+        public Color warningColor = new Color(0.33f, 0.07f, 0.05f, 0.94f);
 
         [Tooltip("경고 텍스트가 깜빡이는 속도")]
         public float pulseSpeed = 2.5f;
@@ -183,7 +183,7 @@ namespace MakeGame.UI
             var panel = UIBuilder.CreatePanel(
                 canvas.transform, "WarningBanner",
                 anchorMin: new Vector2(0.5f, 1f), anchorMax: new Vector2(0.5f, 1f),
-                offsetMin: new Vector2(-450f, -60f), offsetMax: new Vector2(450f, -14f),
+                offsetMin: new Vector2(-360f, -78f), offsetMax: new Vector2(360f, -40f),
                 color: warningColor);
 
             panelRoot = panel.gameObject;
@@ -191,10 +191,17 @@ namespace MakeGame.UI
             // 시작 순간에는 배경색을 그 상태 이상의 색으로 물들여("중독이 시작됐다"를 색으로도 구분),
             // 강조 구간이 끝나면 다시 기본 warningColor로 되돌린다.
             backgroundImage = panelRoot.GetComponent<Image>();
+            UIBuilder.ApplyRounded(backgroundImage);
+            UIBuilder.AddDriftwoodFrame(panel, slim: true);
 
             messageLabel = UIBuilder.CreateText(panel, "Message", "", 16, Color.white, TextAnchor.MiddleCenter);
             messageLabel.fontStyle = FontStyle.Bold;
             messageLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+            // 상태 이상이 여러 개 겹치면 한 줄이 길어진다. 띠를 넓히는 대신 글자를 줄여 담는다.
+            messageLabel.resizeTextForBestFit = true;
+            messageLabel.resizeTextMinSize = 11;
+            messageLabel.resizeTextMaxSize = 16;
+            messageLabel.verticalOverflow = VerticalWrapMode.Truncate;
             var labelRt = messageLabel.rectTransform;
             labelRt.anchorMin = Vector2.zero;
             labelRt.anchorMax = Vector2.one;
@@ -221,15 +228,17 @@ namespace MakeGame.UI
             // 배경색도 새로 만들지 않고, 이미 있는 일사병 색(#E6BF33)을 어둡게 깐다 - 위 onsetColor를
             // 0.55배로 깔던 것과 같은 방식이다. 밝은 금색을 그대로 깔면 흰 글씨가 묻힌다.
             Color background = SunstrokeColor * 0.3f;
-            background.a = 0.8f;
+            background.a = 0.94f;
 
             var panel = UIBuilder.CreatePanel(
                 canvasTransform, "SunsetNoticeBanner",
                 anchorMin: new Vector2(0.5f, 1f), anchorMax: new Vector2(0.5f, 1f),
-                offsetMin: new Vector2(-450f, -112f), offsetMax: new Vector2(450f, -66f),
+                offsetMin: new Vector2(-360f, -122f), offsetMax: new Vector2(360f, -84f),
                 color: background);
 
             sunsetPanelRoot = panel.gameObject;
+            UIBuilder.ApplyRounded(sunsetPanelRoot.GetComponent<Image>());
+            UIBuilder.AddDriftwoodFrame(panel, slim: true);
             sunsetCanvasGroup = sunsetPanelRoot.AddComponent<CanvasGroup>();
 
             var label = UIBuilder.CreateText(panel, "Message", SunsetNoticeText, 16, SunsetNoticeColor, TextAnchor.MiddleCenter);

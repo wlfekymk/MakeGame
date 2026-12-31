@@ -175,7 +175,10 @@ namespace MakeGame.Systems
             // enableInstancing까지 켜 주므로, 같은 메시를 쓰는 초목 수백 개가 실제로 인스턴싱된다
             // (자원 노드가 B28에서 같은 이유로 같은 캐시로 옮겼다 - 그쪽이 원본이다).
             // 색 값은 한 채널도 바꾸지 않았다. 위 B8~B11의 대비 계산은 전부 그대로 유효하다.
-            Material trunkMaterial = ResourceVisualLibrary.GetMaterial(PalmBarkColor, "bark");
+            // [0.6.03] 어두운 붉은 갈색 × 회색 무늬는 푸른 그늘에서 보라색 세로줄로 보였다. 색과 잎 자국 고리를
+            // 함께 가진 껍질 그림으로 바꾸고 흰색을 곱한다. 가로 한 바퀴의 칸 수는 모델이 정하고 세로는 1.1m마다 되풀이된다.
+            Material trunkMaterial = ResourceVisualLibrary.GetMaterial(Color.white, "palm_bark");
+            trunkMaterial.mainTextureScale = new Vector2(1f, 0.5f);
 
             // 잎/덤불/풀을 각각 단색 한 장으로 칠하면 같은 초록이 반지름 200m를 덮어 "한 톤"으로 읽힌다.
             // 프리미티브(=렌더러) 개수를 늘리지 않고 톤만 늘리는 유일한 방법이 머티리얼 장수를 늘려
@@ -186,18 +189,29 @@ namespace MakeGame.Systems
             // 같이 무너지기 때문이다. Frond Green ↔ Meadow Green 사이를 조금 섞어 황록/청록 쪽으로만
             // 흔들고 상대휘도는 147~150으로 유지한다.
             // [B29] 야자잎만 "leaf" → "frond"(잎맥 결) 텍스처로 바꿨다. 색은 그대로다.
+            // [잎 셰이더] 아래 세 묶음은 색·텍스처를 예전 그대로 고른 뒤 MGFoliage로 바꿔 낀다(빛 투과와
+            // 잎끝 흔들림). 뒤의 수치는 잎끝까지의 거리(m) · 흔들림(m) · 투과 세기다. 장수는 늘지 않는다.
             var frondMaterials = new[]
             {
                 ResourceVisualLibrary.GetMaterial(StructureVisualBuilder.FrondGreen, "frond"),
                 ResourceVisualLibrary.GetMaterial(
                     Color.Lerp(StructureVisualBuilder.FrondGreen, StructureVisualBuilder.MeadowGreen, 0.35f), "frond"),
             };
+            for (int i = 0; i < frondMaterials.Length; i++)
+                frondMaterials[i] = GetFoliageMaterial(frondMaterials[i], 2.8f, 0.09f, 0.75f);
+            // 3단계 야자는 잎 아틀라스를 쓴다. 두 장은 같은 잎의 햇빛 받은 쪽과 그늘진 쪽 색이다.
+            frondMaterials[0] = FoliageAtlas.Get("palm0", new Color(1.10f, 1.08f, 0.92f), 3.8f, 0.10f, 0.85f) ?? frondMaterials[0];
+            frondMaterials[1] = FoliageAtlas.Get("palm1", new Color(0.92f, 1.02f, 0.98f), 3.8f, 0.10f, 0.85f) ?? frondMaterials[1];
             var bushMaterials = new[]
             {
                 ResourceVisualLibrary.GetMaterial(Shade(StructureVisualBuilder.FrondGreen, 0.82f), "leaf"),
                 ResourceVisualLibrary.GetMaterial(
                     Shade(Color.Lerp(StructureVisualBuilder.FrondGreen, StructureVisualBuilder.MeadowGreen, 0.40f), 0.90f), "leaf"),
             };
+            for (int i = 0; i < bushMaterials.Length; i++)
+                bushMaterials[i] = GetFoliageMaterial(bushMaterials[i], 0.8f, 0.03f, 0.55f);
+            bushMaterials[0] = FoliageAtlas.Get("bush0", new Color(1.12f, 1.12f, 0.95f), 1.3f, 0.03f, 0.65f) ?? bushMaterials[0];
+            bushMaterials[1] = FoliageAtlas.Get("bush1", new Color(0.94f, 1.04f, 1.00f), 1.3f, 0.03f, 0.65f) ?? bushMaterials[1];
             var tuftMaterials = new[]
             {
                 ResourceVisualLibrary.GetMaterial(Shade(StructureVisualBuilder.MeadowGreen, 0.86f), "leaf"),
@@ -205,6 +219,8 @@ namespace MakeGame.Systems
                 ResourceVisualLibrary.GetMaterial(
                     Shade(Color.Lerp(StructureVisualBuilder.MeadowGreen, StructureVisualBuilder.FrondGreen, 0.35f), 0.90f), "leaf"),
             };
+            for (int i = 0; i < tuftMaterials.Length; i++)
+                tuftMaterials[i] = GetFoliageMaterial(tuftMaterials[i], 0.25f, 0.025f, 0.7f);
 
             // [B29 신규] 바위/표류물 머티리얼도 같은 공유 캐시에서 받는다(월드 전체가 5장을 나눠 쓴다).
             var rockMaterials = new[]
@@ -234,6 +250,7 @@ namespace MakeGame.Systems
             //     BuildRockCap은 **원래 자리(캡 4장 다음)** 에 그대로 두었으므로 root 아래
             //     자식 생성 순서도 예전과 동일하다.
             var archetype = ArchetypeProfileOf(islandObject);
+            bool isStartIsland = TryGetIslandIdentity(islandObject, out _, out int islandId) && islandId == 0;
 
             // [B55 암석 피복] 이 섬의 "암반 지대" 필드(★ rng 소비 0 ★ - 순수 위치 노이즈 +
             // 면적 가중 분위수). 아래 네 곳이 **같은 필드 하나**를 본다:
@@ -242,7 +259,9 @@ namespace MakeGame.Systems
             //   (3) 암층 노두 - PlaceRockforms의 피복 패치가 이 필드 안에서만 중심을 잡는다.
             //   (4) [B56] 잔디 카드 - 같은 core 기준으로 배제하고, 경계 완충대에서만 밀도를 낮춘다.
             // 넷이 같은 함수를 읽으므로 "바위 위에 나무/잔디가 자라는" 어긋남이 원리적으로 없다.
-            var rockField = BuildRockField(islandObject, radius, archetype.rockCoverage);
+            RockField rockField;
+            using (WorldClock.Measure("바위 땅 자리"))
+                rockField = BuildRockField(islandObject, radius, archetype.rockCoverage);
 
             // (1) 지면 색 구분: 정상부 밝은 풀 / 내륙 풀 / 마른 모래 / 젖은 모래의 4단(전부 덮개 메시다 - B11).
             //     난수 소비 2회(풀밭 경계 위상 2개)로 고정.
@@ -253,8 +272,9 @@ namespace MakeGame.Systems
             // 이 파일의 private이고, 그것을 GrassFieldSystem에 복사하면 "같은 판정을 두 곳이 따로
             // 계산하는" 단일 소스 위반이 생긴다(B55가 세 소비자를 한 함수로 묶은 이유와 같다).
             // 델리게이트 1개는 섬 생성 1회당 1회 할당이고 프레임당 비용은 0이다.
-            BuildGroundCaps(root.transform, islandObject, radius, boundaryPhaseA, boundaryPhaseB,
-                MakeRockGrassKeep(rockField));
+            using (WorldClock.Measure("모래와 풀 덮개"))
+                BuildGroundCaps(root.transform, islandObject, radius, boundaryPhaseA, boundaryPhaseB,
+                    MakeRockGrassKeep(rockField));
 
             // (2) 초목 개수: 반지름에 선형 비례시키되 규모별 상한을 두고, 마지막에 섬 전체 상한을 강제한다.
             //     면적 비례(반지름의 제곱)로 잡으면 특대 섬에서 곧바로 수천 개가 되어 쓸 수 없다.
@@ -291,7 +311,8 @@ namespace MakeGame.Systems
             //      달라지지 않는 근거는 그쪽 주석에 있다.)
 
             // 암반 캡은 **원래 자리 그대로** 여기서 만든다(지면 캡 4장 다음 = 자식 순서 불변).
-            BuildRockCap(root.transform, islandObject, radius, rockField, archetype);
+            using (WorldClock.Measure("바위 땅 덮개"))
+                BuildRockCap(root.transform, islandObject, radius, rockField, archetype);
 
             int palmCount = ScaledCount(radius * 0.60f, 20, 80, archetype.palmScale);
             int bushCount = ScaledCount(radius * 0.24f, 12, 48, archetype.bushScale);
@@ -351,6 +372,8 @@ namespace MakeGame.Systems
             // 고목이 더 많은 것은 의도한 결과다. rng 소비 0(위치 해시로만 판정한다).
             float emergentPalmChance = Mathf.InverseLerp(60f, 200f, radius) * MaxEmergentPalmChance;
 
+            ForestField forest = GetForestField(islandObject.transform.position, archetype.archetype, isStartIsland);
+            using (WorldClock.Measure("야자수"))
             for (int i = 0; i < palmCount; i++)
             {
                 // 야자수/덤불의 바깥 한계는 둘 다 0.50R이다(값은 바꾸지 않는다 - 기존 배치 보존).
@@ -370,19 +393,33 @@ namespace MakeGame.Systems
                 Vector3 palmSpot = SnapToLand(spot, islandObject.transform.position, innerClearRadius, radius * 0.50f, VegetationMinGroundY);
                 CreatePalm(root.transform, palmSpot, rng, trunkMaterial, frondMaterials[i % frondMaterials.Length],
                     ShouldSkipSubmergedSpot(palmSpot, VegetationMinGroundY)
-                    || IsRockPatchCore(rockField, palmSpot), // [B55] 암반 지대에는 나무가 서지 않는다
+                    || IsRockPatchCore(rockField, palmSpot)
+                    || IsKeptOpen(forest, islandObject.transform.position, palmSpot, 9f), // [B55] 암반 지대에는 나무가 서지 않는다
                     archetype.archetype, emergentPalmChance); // [B57] 변종 편향 + 거목 당첨 확률
             }
 
+            // 숲의 지붕(활엽수와 야자)을 산비탈까지 채운다. 난수 대신 위치 해시를 쓴다.
+            using (WorldClock.Measure("숲 나무 자리"))
+                PlantForest(islandObject, radius, forest, rockField, trunkMaterial, frondMaterials[0]);
+
+            // 숲 바닥 식물. 여기서는 자리만 등록하고, 실제 심기는 카메라가 다가갔을 때 한다.
+            ForestDecor.Register(islandObject, radius, forest, GrassLineHeight(islandObject),
+                MakeRockGrassKeep(rockField), archetype, isStartIsland);
+            ForestDecor.SetSandLine(islandObject.transform, GrassLineHeight(islandObject), boundaryPhaseA, boundaryPhaseB,
+                archetype.archetype != IslandArchetype.Tropical);
+
+            using (WorldClock.Measure("덤불과 풀포기"))
             for (int i = 0; i < bushCount; i++)
             {
                 Vector3 spot = SampleOnIsland(islandObject.transform.position, rng, innerClearRadius * 0.8f, radius * 0.50f);
                 Vector3 bushSpot = SnapToLand(spot, islandObject.transform.position, innerClearRadius * 0.8f, radius * 0.50f, VegetationMinGroundY);
                 CreateBush(root.transform, bushSpot, rng, bushMaterials[i % bushMaterials.Length],
                     ShouldSkipSubmergedSpot(bushSpot, VegetationMinGroundY)
-                    || IsRockPatchCore(rockField, bushSpot)); // [B55] 암반 지대 배제
+                    || IsRockPatchCore(rockField, bushSpot)
+                    || IsKeptOpen(forest, islandObject.transform.position, bushSpot, 0f)); // [B55] 암반 지대 배제
             }
 
+            using (WorldClock.Measure("덤불과 풀포기"))
             for (int i = 0; i < tuftCount; i++)
             {
                 // 풀포기만 풀밭 경계 밖(모래)까지 나갈 수 있게 둔다 - 해안가에 듬성듬성 난 풀처럼 보여
@@ -404,6 +441,7 @@ namespace MakeGame.Systems
             //     [B54] 아키타입 rockScale을 계수·하한·상한에 같이 곱한다(초목과 같은 규칙).
             //     바위섬 2.2배 / 화산암섬 1.9배 / 절벽섬 1.7배 · 습지섬 0.45배 / 산호섬 0.5배.
             int rockClusterCount = ScaledCount(radius * 0.06f, 3, MaxRockClustersPerIsland, archetype.rockScale);
+            using (WorldClock.Measure("바위 장식"))
             for (int i = 0; i < rockClusterCount; i++)
             {
                 // 풀밭과 마른 모래 양쪽에 걸치게 0.78R까지 내보낸다 - 해변에 반쯤 박힌 바위가
@@ -413,6 +451,13 @@ namespace MakeGame.Systems
                 // 상호작용 대상이 돌덩이에 파묻힌다 - 덤불(폭 2.2m, 0.8×innerClear)보다 위험이 크다.
                 Vector3 spot = SampleOnIsland(islandObject.transform.position, rng, innerClearRadius + 4f, radius * 0.78f);
                 Vector3 rockSpot = SnapToLand(spot, islandObject.transform.position, innerClearRadius + 4f, radius * 0.78f, VegetationMinGroundY);
+                // 시작 섬의 불시착 길과 첫 시야에 걸리면 섬 둘레로 45도씩 돌려 옮긴다(난수를 더 쓰지 않고 개수도 그대로).
+                for (int turn = 1; turn < 8 && StartSpot.KeepsOpen(rockSpot.x, rockSpot.z); turn++)
+                {
+                    Vector3 moved = islandObject.transform.position
+                        + Quaternion.Euler(0f, 45f * turn, 0f) * (spot - islandObject.transform.position);
+                    rockSpot = SnapToLand(moved, islandObject.transform.position, innerClearRadius + 4f, radius * 0.78f, VegetationMinGroundY);
+                }
                 CreateRockCluster(root.transform, rockSpot, rng, rockMaterials, i,
                     ShouldSkipSubmergedSpot(rockSpot, VegetationMinGroundY));
             }
@@ -426,6 +471,7 @@ namespace MakeGame.Systems
             //     난수 소비는 그대로 SampleOnIsland 2회뿐이다(탐색은 rng를 쓰지 않는다).
             //     [B54] 아키타입 driftScale(백사장섬 1.8 / 산호섬 1.3 / 정글·화산 0.8).
             int driftCount = ScaledCount(radius * 0.05f, 2, MaxDriftItemsPerIsland, archetype.driftScale);
+            using (WorldClock.Measure("바위 장식"))
             for (int i = 0; i < driftCount; i++)
             {
                 Vector3 spot = SampleOnIsland(islandObject.transform.position, rng, radius * 0.845f, radius * 0.925f);
@@ -448,15 +494,17 @@ namespace MakeGame.Systems
             // 이격을 검사해 "절벽 안에 첨탑이 박히는" 겹침을 구조적으로 막는다.
             var placedStoneSpots = new List<Vector3>();
             var placedStoneSpacing = new List<float>();
-            PlaceLargeStones(root.transform, islandObject, radius, rng, innerClearRadius, rockMaterials,
-                archetype.rockScale, placedStoneSpots, placedStoneSpacing);
+            using (WorldClock.Measure("바위 장식"))
+                PlaceLargeStones(root.transform, islandObject, radius, rng, innerClearRadius, rockMaterials,
+                    archetype.rockScale, placedStoneSpots, placedStoneSpacing);
 
             // ── [B55] 육상 암층 12종(rockform_a~l). **격리 rng 스트림**을 쓴다 ──
             // 위 배치들과 달리 인자 rng를 한 번도 건드리지 않는다(스트림 salt 0x0B0CCA - 기존
             // 0x5EABED/0xC1A0/0xCA7E와 겹치지 않는다). 꼬리에 덧붙이는 것만으로도 재현성은 지켜지지만,
             // 격리 스트림이면 나중에 이 배치의 draw 수가 바뀌어도 **기존 배치가 원리적으로 밀릴 수 없다**.
-            PlaceRockforms(root.transform, islandObject, radius, innerClearRadius, rockMaterials,
-                archetype, rockField, placedStoneSpots, placedStoneSpacing);
+            using (WorldClock.Measure("바위 장식"))
+                PlaceRockforms(root.transform, islandObject, radius, innerClearRadius, rockMaterials,
+                    archetype, rockField, placedStoneSpots, placedStoneSpacing);
 
             // 위 루프들이 바위 큰 덩어리·야자수 줄기에 차단 콜라이더를 새로 달았다.
             // Physics.autoSyncTransforms는 기본 false라(AGENT_BRIEF 4장 — 초목이 전부 해수면에 깔렸던
@@ -520,7 +568,7 @@ namespace MakeGame.Systems
             // [B52] cliff_b(凹 굽은 단애)만 convex 헐을 쓰지 않는다. convex는 정의상 오목부를 채우므로
             // 굽은 벽이 만드는 공터(명세 "凹면이 공터를 만든다")가 보이지 않는 벽으로 불룩하게 막혔다
             // (배치부의 "convex 헐이 메워지지만" 주석으로 보고돼 있던 한계). 박스 2개 조합으로 교체.
-            if (sourceMesh.name.StartsWith("rock_cliff_b"))
+            if (RockLook.ModelOf(sourceMesh) == "rock_cliff_b")
             {
                 AddCliffBWingColliders(part);
                 return;
@@ -667,6 +715,8 @@ namespace MakeGame.Systems
                     Quaternion.Euler(0f, mainSpin, 0f),
                     materials[index % materials.Length]);
                 AddRockCollider(mainPart, mainModelMesh);
+                if (modelHeight - modelSink <= LooseRocks.MaxExposedHeight)
+                    LooseRocks.Add(mainPart);
             }
             else if (!skipSubmerged)
             {
@@ -703,11 +753,12 @@ namespace MakeGame.Systems
                 Quaternion tilt = Quaternion.AngleAxis(lean, Vector3.Cross(direction, Vector3.up))
                     * Quaternion.Euler(0f, satelliteSpin, 0f);
 
-                CreatePart(clusterTransform, $"Deco_RockChip{i}",
+                var chip = CreatePart(clusterTransform, $"Deco_RockChip{i}",
                     GetBoulderMesh(index * 3 + i + 1, false),
                     direction * distance + new Vector3(0f, height * 0.5f - sink, 0f),
                     new Vector3(width, height, width * satelliteDepthScale),
                     tilt, materials[(index + i + 1) % materials.Length]);
+                LooseRocks.Add(chip);
             }
         }
 
@@ -789,6 +840,7 @@ namespace MakeGame.Systems
                     Vector3.zero, Vector3.one * scale, rotation, material);
                 modelPart.transform.position = groundPosition
                     + Vector3.up * (horizontalHalf * Mathf.Abs(Mathf.Sin(modelRadians)) - modelSink);
+                LooseRocks.Add(modelPart);
                 return;
             }
 
@@ -804,6 +856,7 @@ namespace MakeGame.Systems
             var part = CreatePart(parent, "Deco_Drift" + (index % 3), mesh,
                 Vector3.zero, size, rotation, material);
             part.transform.position = groundPosition + Vector3.up * (verticalHalf - sink);
+            LooseRocks.Add(part);
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -811,7 +864,7 @@ namespace MakeGame.Systems
         // ─────────────────────────────────────────────────────────────────────────
 
         /// <summary>규모별(소/중/대/특대) 개수 하한. 열 순서: 거암 합산 / 잔해 합산 / 겹바위 / 절벽 합산.
-        /// 제작 담당 명세표의 검증값 그대로다. 규모 판정은 반지름(50/90/140/200)의 중간값 경계로 한다.</summary>
+        /// 제작 담당 명세표의 검증값 그대로다. 규모 판정은 반지름(80/110/150/200)의 중간값 경계로 한다.</summary>
         private static readonly int[] StoneMegaMin = { 1, 2, 4, 6 };
         private static readonly int[] StoneMegaMax = { 2, 4, 6, 8 };
         private static readonly int[] StoneRubbleMin = { 2, 4, 8, 12 };
@@ -874,9 +927,9 @@ namespace MakeGame.Systems
             // 이격을 더하지 않는다 - 큰 섬의 내륙 배치 다양성을 공짜로 깎을 이유가 없다.
             bool startIsland = islandObject.name.StartsWith("Island_0_");
 
-            // 규모 판정: 반지름 50/90/140/200(IslandSizeMetrics)의 중간값 경계. 반지름 공식이 바뀌어도
+            // 규모 판정: 반지름 80/110/150/200(IslandSizeMetrics)의 중간값 경계. 반지름 공식이 바뀌어도
             // 가장 가까운 규모로 떨어지게 하는 방어이지, 현재 값에서는 정확히 4단으로 갈린다.
-            int bracket = radius <= 70f ? 0 : radius <= 115f ? 1 : radius <= 170f ? 2 : 3;
+            int bracket = (int)IslandArchetypes.SizeFromRadius(radius);
 
             // [B54] 네 번의 draw는 배율과 무관하게 항상 여기서 일어난다(위 rockScale 인자 주석).
             float stoneScale = Mathf.Max(0.05f, rockScale);
@@ -976,6 +1029,9 @@ namespace MakeGame.Systems
             float cliffMinR = Mathf.Max(radius * 0.40f, innerClearRadius + 6f,
                 startIsland ? StartIslandFixturesReach + 20f : 0f);
             float cliffMaxR = Mathf.Max(cliffMinR + 6f, radius * 0.70f);
+            // 실제 절벽 면에는 CragLayout이 바위벽을 붙인다. 평지에 홀로 서는 절벽은 어색해서 두지 않는다.
+            if (IslandTerrainForms.HasCrags(center))
+                cliffCount = 0;
             for (int i = 0; i < cliffCount; i++)
             {
                 Mesh mesh; Vector3 size;
@@ -1044,6 +1100,7 @@ namespace MakeGame.Systems
                     Vector3.zero, Vector3.one * scale, Quaternion.Euler(0f, yaw, 0f),
                     materials[(i + 2) % materials.Length]);
                 part.transform.position = spot + Vector3.down * StoneRubbleSink;
+                LooseRocks.Add(part);
                 // 콜라이더 없음(명세 "밟고 지나감") - CreatePart는 콜라이더가 애초에 안 생기는 경로다.
             }
         }
@@ -1063,6 +1120,8 @@ namespace MakeGame.Systems
                     center, minRadius, maxRadius, VegetationMinGroundY);
                 if (candidate.y <= VegetationMinGroundY)
                     continue; // SnapToLand가 육지를 못 찾고 원래 스냅을 돌려준 경우(물속)
+                if (StartSpot.KeepsOpen(candidate.x, candidate.z))
+                    continue; // 시작 섬의 불시착 길과 첫 시야. 다른 섬은 수백 m 밖이라 걸리지 않는다
 
                 bool blocked = false;
                 for (int i = 0; i < placed.Count; i++)
@@ -1357,10 +1416,12 @@ namespace MakeGame.Systems
             Color rockBase = Color.Lerp(StructureVisualBuilder.WeatheredStone, archetype.groundColor, 0.28f);
 
             BuildCapLayer(surfaceRoot, source, radius, "RockCap", rockBase,
-                RockCapYOffset, radius * 1.10f, "rock",
+                RockCapYOffset, radius * 1.10f, "rocktop",
                 (centroid, distance, angle) =>
                     centroid.y >= RockCapMinGroundY && RockNoise(local, centroid.x, centroid.z) < local.threshold,
-                2, 0.20f, Shade(StructureVisualBuilder.WeatheredStone, 0.76f));
+                2, 0.20f, Shade(StructureVisualBuilder.WeatheredStone, 0.76f),
+                // 경계를 삼각형 변이 아니라 픽셀 단위로 녹인다(MG/GroundPatch).
+                softField: v => RockPatchField(local, v));
         }
 
         /// <summary>월드 좌표가 암반 지대(캡이 덮은 자리) 위인가. ★ rng 소비 0 ★</summary>
@@ -1561,7 +1622,7 @@ namespace MakeGame.Systems
 
             Vector3 center = islandObject.transform.position;
             bool startIsland = islandObject.name.StartsWith("Island_0_");
-            int bracket = radius <= 70f ? 0 : radius <= 115f ? 1 : radius <= 170f ? 2 : 3;
+            int bracket = (int)IslandArchetypes.SizeFromRadius(radius);
             int archetypeRow = (int)archetype.archetype;
             if ((uint)archetypeRow >= (uint)IslandArchetypes.Count)
                 archetypeRow = 0;
@@ -1650,7 +1711,8 @@ namespace MakeGame.Systems
                     {
                         Vector3 candidate = SnapToLand(SampleOnIsland(center, rng, patchMinR, patchMaxR),
                             center, patchMinR, patchMaxR, VegetationMinGroundY);
-                        if (candidate.y <= VegetationMinGroundY || !IsRockGround(field, candidate))
+                        if (candidate.y <= VegetationMinGroundY || !IsRockGround(field, candidate)
+                            || StartSpot.KeepsOpen(candidate.x, candidate.z))
                             continue;
 
                         // 이번 섬에서 이미 놓인 것(대형 석재 · 암층 랜드마크/특징물 · 앞선 패치)과의 이격.
@@ -1688,7 +1750,7 @@ namespace MakeGame.Systems
                         Vector3 spot = SnapToLand(patchCenter + new Vector3(jitter.x, 0f, jitter.y),
                             center, patchMinR, patchMaxR, VegetationMinGroundY);
                         int kind = PickRockformKind(RockformCoverKinds, archetypeRow, rng);
-                        if (spot.y <= VegetationMinGroundY)
+                        if (spot.y <= VegetationMinGroundY || StartSpot.KeepsOpen(spot.x, spot.z))
                         {
                             // 물속 - 배치하지 않는다. 이 계층은 격리 스트림이라 건너뛰어도 다른 배치가
                             // 밀리지 않지만, 아래 SpawnRockform의 draw는 소비해 스트림을 본 경로와 맞춘다.
@@ -1760,6 +1822,8 @@ namespace MakeGame.Systems
 
             if (RockformNeedsCollider[kind])
                 AddRockformCollider(part, mesh);
+            if (size.y * scale * (1f - RockformSinkFraction[kind]) <= LooseRocks.MaxExposedHeight)
+                LooseRocks.Add(part);
             return true;
         }
 
@@ -1856,7 +1920,7 @@ namespace MakeGame.Systems
             float minGroundY, float maxGroundY = float.MaxValue)
         {
             Vector3 snapped = TerrainSampler.SnapToGround(spot);
-            if (snapped.y > minGroundY && snapped.y <= maxGroundY)
+            if (snapped.y > minGroundY && snapped.y <= maxGroundY && IslandTerrainForms.IsGentle(snapped))
                 return snapped;
 
             float flatX = spot.x - islandCenter.x;
@@ -1877,7 +1941,7 @@ namespace MakeGame.Systems
                     float r = Mathf.Clamp(distance + sign * delta, minRadius, maxRadius);
                     var candidate = new Vector3(islandCenter.x + dirX * r, spot.y, islandCenter.z + dirZ * r);
                     Vector3 hit = TerrainSampler.SnapToGround(candidate);
-                    if (hit.y > minGroundY && hit.y <= maxGroundY)
+                    if (hit.y > minGroundY && hit.y <= maxGroundY && IslandTerrainForms.IsGentle(hit))
                         return hit;
                 }
             }
@@ -1921,14 +1985,14 @@ namespace MakeGame.Systems
         private const float MaxEmergentPalmChance = 0.08f;
 
         /// <summary>[B57] 거목의 목표 높이 하한(m). 일반 상한 7.6m보다 확실히 커야 층이 갈린다.</summary>
-        private const float EmergentPalmMinHeight = 8.4f;
+        private const float EmergentPalmMinHeight = 12.8f;
 
         /// <summary>[B57] 거목의 목표 높이 상한(m). 최장 모델 palm_l의 실측 높이와 같게 두어,
         /// 밴드가 l을 후보로 받아들이면서도 fit이 1을 넘지 않게(=늘려 붙이지 않게) 한다.</summary>
-        private const float EmergentPalmMaxHeight = 10.4f;
+        private const float EmergentPalmMaxHeight = 16.0f;
 
         /// <summary>[B57] 줄기 차단 캡슐 반지름 = baseRadius × 이 값. 근거는 CreatePalm의 캡슐 주석.</summary>
-        private const float TrunkBlockerRadiusScale = 0.75f;
+        private const float TrunkBlockerRadiusScale = 0.60f;
 
         /// <summary>
         /// 야자수 줄기 프리즘의 각 수. 내장 Cylinder(20각, 마디당 80삼각형)를 대체한다.
@@ -1993,7 +2057,9 @@ namespace MakeGame.Systems
             // (참고: 6각이었다면 보정이 4.3%로 인지 한계에 걸린다 - 8각을 고른 또 하나의 이유다.)
             // 난수 소비는 그대로 1회다. NextFloat(min,max)는 범위와 무관하게 스트림을 한 번만 당기므로
             // 상·하한을 바꿔도 같은 worldSeed에서 이후 배치가 밀리지 않는다(파일 상단 [결정성] 전제 유지).
-            float height = rng.NextFloat(4.6f, 7.6f);
+            // 3단계: 잎 끝까지의 높이로 5.4~12.4m. 낮은 나무가 조금 더 많게 해서 높이 차이가 크게 보이게 한다.
+            float heightRoll = rng.NextFloat(0f, 1f);
+            float height = Mathf.Lerp(5.4f, 12.4f, heightRoll * (0.55f + 0.45f * heightRoll));
 
             // ── [B57] 거목(emergent) 승급 ────────────────────────────────────────────
             // 위 4.6~7.6m 범위는 변종 밴드(±35%)와 곱해져 **모델 높이 10.26m가 실질 상한**이 된다.
@@ -2038,6 +2104,12 @@ namespace MakeGame.Systems
             // 뿌리는 yaw만. 휨은 아래 마디 누적이 만들기 때문에 밑동은 항상 지면에 수직으로 박힌다.
             palm.transform.rotation = Quaternion.Euler(0f, leanDirection, 0f);
 
+            // 물가 야자는 바다 쪽으로 기운다(모델은 +Z로 휜다). 숲 안쪽 나무는 사방으로 휜다.
+            Vector3 outward = groundPosition - parent.position;
+            if (groundPosition.y < 3.2f && (outward.x != 0f || outward.z != 0f))
+                palm.transform.rotation = Quaternion.Euler(0f,
+                    Mathf.Atan2(outward.x, outward.z) * Mathf.Rad2Deg + (leanDirection - 180f) * 0.25f, 0f);
+
             // [실사감] 바람에 흔들린다. 뿌리가 밑동에 있고 자식이 전부 로컬 원점에서 쌓이므로,
             // **이 트랜스폼을 기울이면 나무가 밑동에서 휘어진다** - 야자수가 실제로 흔들리는 방식이다.
             // 컴포넌트는 명부에만 올라가고 자기 Update는 없다(WindSystem이 근처 것만 골라 흔든다).
@@ -2046,7 +2118,7 @@ namespace MakeGame.Systems
             // 움직여 고무나무처럼 보인다. 4.6m 3.2도 → 10.4m 1.8도.
             // rng를 쓰지 않는다(위상은 위치 해시) - 새 draw를 끼우면 이후 배치가 통째로 밀린다.
             var sway = palm.AddComponent<FoliageSway>();
-            sway.swayDegrees = Mathf.Lerp(3.2f, 1.8f, Mathf.InverseLerp(4.6f, 10.4f, height));
+            sway.swayDegrees = Mathf.Lerp(3.2f, 1.8f, Mathf.InverseLerp(5.4f, 16f, height));
 
             // [줄기 차단 캡슐 — 파일 상단 [콜라이더 정책] 주석] 플레이어가 나무를 통과해 걷지 않게
             // 뿌리에 수직 캡슐 하나를 단다. 잎(크라운)은 통과 유지 — 콜라이더 없음.
@@ -2084,31 +2156,17 @@ namespace MakeGame.Systems
             //  · ★ 난수 ★ 변종 선택에 rng를 쓰지 않는다. 위에서 이미 뽑아 둔 height와 이미 확정된
             //    groundPosition(위치 해시 - [B50] 2단계 선택, TryGetPalmModel 주석)으로 고른다. 그리고
             //    아래 잎 루프의 draw는 **모델 경로에서도 전부 그대로 뽑는다**(파일 상단 [결정성] 주석).
-            Mesh palmTrunkMesh, palmCrownMesh;
+            Mesh palmTrunkMesh, palmCrownMesh, palmFarTrunk, palmFarCrown;
             float palmModelHeight;
             bool useModel = TryGetPalmModel(height, groundPosition, archetype,
-                out palmTrunkMesh, out palmCrownMesh, out palmModelHeight);
+                out palmTrunkMesh, out palmCrownMesh, out palmFarTrunk, out palmFarCrown, out palmModelHeight);
             if (useModel)
             {
                 float fit = height / Mathf.Max(0.01f, palmModelHeight);
                 var modelScale = new Vector3(fit, fit, fit);
 
-                var trunkPart = CreatePart(palm.transform, "Veg_PalmTrunk", palmTrunkMesh,
-                    Vector3.zero, modelScale, Quaternion.identity, trunkMaterial);
-
-                if (palmCrownMesh != null)
-                {
-                    CreatePart(palm.transform, "Veg_PalmCrown", palmCrownMesh,
-                        Vector3.zero, modelScale, Quaternion.identity, frondMaterial);
-                }
-                else if (palmTrunkMesh.subMeshCount >= 2)
-                {
-                    // 임포터가 `o` 2개를 한 메시의 서브메시로 합쳐 온 경우. 렌더러 하나에 머티리얼 두 장을
-                    // 주면 서브메시 0(줄기)/1(잎)이 각각 칠해진다 - 메시를 새로 만들지 않는 유일한 방법이다.
-                    var renderer = trunkPart != null ? trunkPart.GetComponent<MeshRenderer>() : null;
-                    if (renderer != null)
-                        renderer.sharedMaterials = new[] { trunkMaterial, frondMaterial };
-                }
+                AttachTreeParts(palm, "Veg_Palm", palmTrunkMesh, palmCrownMesh, palmFarTrunk, palmFarCrown,
+                    modelScale, trunkMaterial, frondMaterial, height);
             }
 
             float segmentLength = height / PalmTrunkSegments;
@@ -2178,6 +2236,62 @@ namespace MakeGame.Systems
             }
         }
 
+        // ── 잎 셰이더(MGFoliage) ─────────────────────────────────────────────────────
+        /// <summary>SurfaceWetness.WetDarken(비공개)과 같은 값. 젖은 원본을 마른 색으로 되돌릴 때만 쓴다.</summary>
+        private const float SurfaceWetnessDarken = 0.70f;
+
+        private static readonly System.Collections.Generic.Dictionary<Material, Material> foliageMaterials =
+            new System.Collections.Generic.Dictionary<Material, Material>();
+
+        /// <summary>도메인 리로드를 끈 플레이 모드에서 이전 실행의 머티리얼이 남지 않게 비운다.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetFoliageMaterials()
+        {
+            foliageMaterials.Clear();
+        }
+
+        /// <summary>
+        /// URP Lit 잎 머티리얼을 MGFoliage 판으로 바꿔 돌려준다. 원본 한 장당 한 장만 만들어 월드가 공유한다.
+        /// 원본은 자원 노드 등 다른 곳도 쓰므로 고치지 않고 복사한다. 셰이더가 없으면 원본을 그대로 쓴다.
+        /// </summary>
+        private static Material GetFoliageMaterial(Material source, float flutterRadius, float flutterAmplitude,
+            float translucency)
+        {
+            if (source == null)
+                return null;
+
+            if (foliageMaterials.TryGetValue(source, out Material cached) && cached != null)
+                return cached;
+
+            var shader = Resources.Load<Shader>("Shaders/MGFoliage");
+            if (shader == null)
+                return source;
+
+            // 복사 생성자가 색·텍스처·노멀맵·타일링을 옮기고, 셰이더를 바꿔도 이름이 같은 값은 남는다.
+            var material = new Material(source) { shader = shader, enableInstancing = true };
+            material.SetFloat("_FlutterRadius", flutterRadius);
+            material.SetFloat("_FlutterAmplitude", flutterAmplitude);
+            material.SetFloat("_Translucency", translucency);
+            // 잎맥 요철이 1이면 해를 비스듬히 받을 때 빗금무늬가 심하다.
+            material.SetFloat("_BumpScale", 0.35f);
+
+            // 비 오는 중에 처음 만들면 원본은 이미 젖은 값이다. 어두워진 만큼 되돌려 마른 값으로 등록한다
+            // (계수는 SurfaceWetness.WetDarken과 같은 식 - 원본의 매끄러움은 기본값으로 되돌린다).
+            float wetness = SurfaceWetness.AppliedWetness;
+            if (wetness > 0f)
+            {
+                Color wet = material.color;
+                float undo = 1f / Mathf.Lerp(1f, SurfaceWetnessDarken, wetness);
+                material.color = new Color(wet.r * undo, wet.g * undo, wet.b * undo, wet.a);
+                material.SetFloat("_Smoothness", StructureVisualBuilder.DefaultSmoothness);
+            }
+            foliageMaterials[source] = material;
+
+            // 비 젖음 명부는 값을 다 정한 뒤에 올린다(등록 시점의 값이 "마른 값"이 된다).
+            SurfaceWetness.Register(material);
+            return material;
+        }
+
         /// <summary>
         /// 덤불 한 개(포기 전체가 메시 한 장, 렌더러 1개). [B50] 실물 모델(bush_a 470 / bush_b 566삼각형)이
         /// 있으면 모델을, 없으면 절차 메시(92삼각형)를 쓴다. 야자수보다 낮아 시야를 막지 않는다.
@@ -2200,7 +2314,7 @@ namespace MakeGame.Systems
         private static void CreateBush(Transform parent, Vector3 groundPosition, System.Random rng, Material material,
             bool skipSubmerged = false)
         {
-            float width = rng.NextFloat(1.3f, 2.2f);
+            float width = rng.NextFloat(1.9f, 3.4f);
             float height = rng.NextFloat(0.6f, 1.0f); // 폭 대비 확실히 낮게 - 납작한 비례가 돌과의 1차 구분
             float yaw = rng.NextFloat(0f, 360f);
 

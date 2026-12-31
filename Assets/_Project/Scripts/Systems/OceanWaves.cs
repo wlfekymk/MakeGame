@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using MakeGame.Data;
 
 namespace MakeGame.Systems
 {
@@ -35,6 +36,7 @@ namespace MakeGame.Systems
     /// 넣는 _MG_WaveTime(= Time.time)이고, 이 클래스도 같은 Time.time을 쓴다. Time.time은
     /// Time.timeScale = 0에서 멈추므로 **타이틀 화면에서 바다가 정지하는 계약이 그대로 유지**된다.
     /// (_MG_WaveTime은 머티리얼 프로퍼티라 전역으로 덮어쓸 수 없다 - 그 경로는 손대지 않았다.)
+    /// 큰 파도의 위상은 시계에 각속도를 곱하지 않고 매 프레임 적분한 _MG_WavePhase를 쓴다(wavePhase 주석 참고).
     ///
     /// ── 두 개의 "수면" (v5에서 갈라졌다) ──────────────────────────────────────────
     ///  · SampleHeight / SampleWaveOffset(x, z, t) = **원 파형**. 셰이더가 그리는 것과 같다.
@@ -103,10 +105,14 @@ namespace MakeGame.Systems
         public float stormAmplitudeScale = 2.9f;
 
         [Tooltip("거칠기 1(비/폭풍)에서 각속도(파도가 지나가는 속도)에 곱하는 배율.")]
-        public float stormSpeedScale = 1.45f;
+        // 심해파의 속도는 파장이 정한다. 파장은 그대로인데 크게 올리면 바다가 빨리 감은 영상처럼 보인다.
+        public float stormSpeedScale = 1.12f;
 
         [Tooltip("거칠기 변화를 따라가는 시간 상수(초). WeatherSystem 쪽 보간에 더해 한 겹 더 완만하게 만든다.")]
-        public float roughnessFollowSeconds = 6f;
+        public float roughnessFollowSeconds = 25f;
+
+        /// <summary>오프닝처럼 날씨를 연출로 붙잡아 둔 동안(WeatherSystem이 꺼져 있을 때)의 시간 상수(초).</summary>
+        private const float HeldRoughnessFollowSeconds = 6f;
 
         /// <summary>
         /// 파도 방향이 바람 방위를 따라가는 속도(초당 도).
@@ -116,17 +122,97 @@ namespace MakeGame.Systems
         ///  · 뗏목 부력이 이 파도를 딛고 서 있다. 파도 방향이 홱 돌면 뗏목이 이유 없이 출렁인다.
         /// 기본값 1.2도/초는 90도 전환에 75초가 걸리는 속도다.
         /// </summary>
-        public float bearingFollowDegreesPerSecond = 1.2f;
+        public float bearingFollowDegreesPerSecond = 0.35f;
 
         // ── 셰이더 전역 프로퍼티 ID ──────────────────────────────────────────────
         // MGOcean.shader는 이 여섯 개를 CBUFFER(UnityPerMaterial) **밖**에서 선언한다.
         // Properties 블록에 넣으면 머티리얼 프로퍼티가 되어 전역 설정이 무시되므로 절대 넣지 않는다.
         private static readonly int AmpProperty = Shader.PropertyToID("_MG_WaveAmp");
         private static readonly int WaveNumberProperty = Shader.PropertyToID("_MG_WaveK");
-        private static readonly int OmegaProperty = Shader.PropertyToID("_MG_WaveOmega");
+        private static readonly int PhaseProperty = Shader.PropertyToID("_MG_WavePhase");
         private static readonly int DirXProperty = Shader.PropertyToID("_MG_WaveDirX");
         private static readonly int DirZProperty = Shader.PropertyToID("_MG_WaveDirZ");
         private static readonly int SeaStateProperty = Shader.PropertyToID("_MG_SeaState");
+
+        // ── [파도 v6] 보이는 파도의 섬 근처 감쇠 ─────────────────────────────────
+        // MGOcean의 MG_OCEAN_ISLANDS와 같은 수여야 한다. 섬 간 최근접 거리가 1km를 넘어 8칸이면 넉넉하다.
+        private const int VisualIslandSlots = 8;
+        private const float VisualIslandRange = 1500f;
+        private static readonly int IslandsProperty = Shader.PropertyToID("_MG_OceanIslands");
+        private static readonly Vector4[] visualIslands = new Vector4[VisualIslandSlots];
+        private Camera viewCamera;
+
+        /// <summary>
+        /// 수면 메시가 실제로 오르내리는가. WorldMapManager.CreateOcean이 셰이더 경로를 정하며 넣는다.
+        /// 폴백(평평한 바다)이면 false라 아래 VisualSurfaceY가 평균 해수면을 돌려준다.
+        /// </summary>
+        public static bool VisualWavesEnabled { get; set; }
+
+        /// <summary>
+        /// 화면에 그려지는 파고의 배율(0~1). 섬 물가에서 0, 반지름 1.5배 밖에서 1이다.
+        /// ★ MGOcean.shader의 MGWaveMask와 같은 식이다. 한쪽만 고치면 수중 판정이 수면과 어긋난다.
+        /// </summary>
+        public static float VisualWaveMask(float x, float z)
+        {
+            float mask = 1f;
+            for (int i = 0; i < VisualIslandSlots; i++)
+            {
+                Vector4 island = visualIslands[i];
+                if (island.w < 0.5f)
+                    continue;
+
+                float dx = x - island.x;
+                float dz = z - island.y;
+                float ratio = Mathf.Sqrt(dx * dx + dz * dz) / Mathf.Max(island.z, 1f);
+                mask = Mathf.Min(mask, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.02f, 1.50f, ratio)));
+            }
+            return mask;
+        }
+
+        /// <summary>
+        /// 그 지점에서 **눈에 보이는** 수면 높이(m). 카메라가 물속인지 가리는 연출(안개·기포·카우스틱)용이다.
+        /// 산소·수영 같은 게임 판정은 예전 함수(SampleWaveOffset)를 그대로 쓴다.
+        /// </summary>
+        public static float VisualSurfaceY(Vector3 worldPos, float seaLevel)
+        {
+            if (!VisualWavesEnabled)
+                return seaLevel;
+
+            return seaLevel + SampleWaveOffset(worldPos.x, worldPos.z, WaveTime)
+                * VisualWaveMask(worldPos.x, worldPos.z);
+        }
+
+        /// <summary>카메라 근처 섬을 골라 셰이더에 민다. 여덟 칸을 매번 전부 채운다(프레임당 할당 0).</summary>
+        private void PushVisualIslands()
+        {
+            if (viewCamera == null)
+                viewCamera = Camera.main;
+
+            int count = 0;
+            if (viewCamera != null && worldMap != null)
+            {
+                Vector3 cam = viewCamera.transform.position;
+                for (int i = 0; i < worldMap.islands.Count && count < VisualIslandSlots; i++)
+                {
+                    var island = worldMap.islands[i];
+                    if (island == null)
+                        continue;
+
+                    float radius = IslandSizeMetrics.GetTerrainRadius(island.size);
+                    float dx = island.mapPosition.x - cam.x;
+                    float dz = island.mapPosition.z - cam.z;
+                    float range = VisualIslandRange + radius;
+                    if (dx * dx + dz * dz > range * range)
+                        continue;
+
+                    visualIslands[count++] = new Vector4(island.mapPosition.x, island.mapPosition.z, radius, 1f);
+                }
+            }
+            for (int i = count; i < VisualIslandSlots; i++)
+                visualIslands[i] = Vector4.zero;
+
+            Shader.SetGlobalVectorArray(IslandsProperty, visualIslands);
+        }
 
         // ── 정적 캐시 (샘플러가 읽는 값) ─────────────────────────────────────────
         // 성분 i의 값이 각 Vector4의 i번째 채널에 들어간다(x,y,z,w = 성분 0,1,2,3).
@@ -134,6 +220,16 @@ namespace MakeGame.Systems
         private static Vector4 waveAmp;
         private static Vector4 waveK;
         private static Vector4 waveOmega;
+
+        /// <summary>
+        /// 성분별 누적 위상(rad). ω × (게임 시작부터의 시간)으로 구하면 안 된다. 비가 와서 ω가 조금만 바뀌어도
+        /// 지나온 시간 전체에 곱해져, 거칠기가 바뀌는 몇 초 동안 파도가 수십 배 속도로 질주한다. 그래서 매 프레임
+        /// ω × dt를 더한다. 파도 방향이 돌 때의 보정도 여기에 더한다(AdvancePhase).
+        /// </summary>
+        private static Vector4 wavePhase;
+
+        /// <summary>wavePhase를 마지막으로 더한 시각(Time.time). 샘플러는 이 시각부터의 차이만 ω로 잇는다.</summary>
+        private static float phaseClock;
         private static Vector4 waveDirX;
         private static Vector4 waveDirZ;
 
@@ -198,10 +294,10 @@ namespace MakeGame.Systems
         public static float Roughness01 => roughness01;
 
         /// <summary>
-        /// 파도 시계(초). 셰이더에 들어가는 _MG_WaveTime(WorldMapManager.Update가 넣는 Time.time)과
-        /// **같은 값**이어야 물리와 시각의 위상이 맞는다. Time.timeScale = 0에서 멈춘다(타이틀 정지 계약).
+        /// 파도 시계(초). 셰이더에 들어가는 _MG_WaveTime(WorldMapManager.Update가 넣는 VisualClock.Now)과
+        /// **같은 값**이어야 물리와 시각의 위상이 맞는다. Time.timeScale = 0에서 멈추고(타이틀 정지 계약), 엔딩 장면에서만 따로 흐른다.
         /// </summary>
-        public static float WaveTime => Time.time;
+        public static float WaveTime => VisualClock.Now;
 
         /// <summary>
         /// 그 지점에서 **부유체가 타고 오르내리는** 수면의 절대 높이(m). 뗏목 흔들림이 쓰는 값이다.
@@ -328,11 +424,12 @@ namespace MakeGame.Systems
         /// </summary>
         public static float SampleWaveOffset(float x, float z, float time)
         {
+            float ahead = time - phaseClock;
             float h = 0f;
-            h += waveAmp.x * Mathf.Sin(waveK.x * (waveDirX.x * x + waveDirZ.x * z) + waveOmega.x * time);
-            h += waveAmp.y * Mathf.Sin(waveK.y * (waveDirX.y * x + waveDirZ.y * z) + waveOmega.y * time);
-            h += waveAmp.z * Mathf.Sin(waveK.z * (waveDirX.z * x + waveDirZ.z * z) + waveOmega.z * time);
-            h += waveAmp.w * Mathf.Sin(waveK.w * (waveDirX.w * x + waveDirZ.w * z) + waveOmega.w * time);
+            h += waveAmp.x * Mathf.Sin(waveK.x * (waveDirX.x * x + waveDirZ.x * z) + wavePhase.x + waveOmega.x * ahead);
+            h += waveAmp.y * Mathf.Sin(waveK.y * (waveDirX.y * x + waveDirZ.y * z) + wavePhase.y + waveOmega.y * ahead);
+            h += waveAmp.z * Mathf.Sin(waveK.z * (waveDirX.z * x + waveDirZ.z * z) + wavePhase.z + waveOmega.z * ahead);
+            h += waveAmp.w * Mathf.Sin(waveK.w * (waveDirX.w * x + waveDirZ.w * z) + wavePhase.w + waveOmega.w * ahead);
             return h;
         }
 
@@ -358,20 +455,21 @@ namespace MakeGame.Systems
         /// </summary>
         public static void SampleSlope(float x, float z, float time, out float slopeX, out float slopeZ)
         {
+            float ahead = time - phaseClock;
             float c;
             slopeX = 0f;
             slopeZ = 0f;
 
-            c = waveAmp.x * waveK.x * Mathf.Cos(waveK.x * (waveDirX.x * x + waveDirZ.x * z) + waveOmega.x * time);
+            c = waveAmp.x * waveK.x * Mathf.Cos(waveK.x * (waveDirX.x * x + waveDirZ.x * z) + wavePhase.x + waveOmega.x * ahead);
             slopeX += waveDirX.x * c; slopeZ += waveDirZ.x * c;
 
-            c = waveAmp.y * waveK.y * Mathf.Cos(waveK.y * (waveDirX.y * x + waveDirZ.y * z) + waveOmega.y * time);
+            c = waveAmp.y * waveK.y * Mathf.Cos(waveK.y * (waveDirX.y * x + waveDirZ.y * z) + wavePhase.y + waveOmega.y * ahead);
             slopeX += waveDirX.y * c; slopeZ += waveDirZ.y * c;
 
-            c = waveAmp.z * waveK.z * Mathf.Cos(waveK.z * (waveDirX.z * x + waveDirZ.z * z) + waveOmega.z * time);
+            c = waveAmp.z * waveK.z * Mathf.Cos(waveK.z * (waveDirX.z * x + waveDirZ.z * z) + wavePhase.z + waveOmega.z * ahead);
             slopeX += waveDirX.z * c; slopeZ += waveDirZ.z * c;
 
-            c = waveAmp.w * waveK.w * Mathf.Cos(waveK.w * (waveDirX.w * x + waveDirZ.w * z) + waveOmega.w * time);
+            c = waveAmp.w * waveK.w * Mathf.Cos(waveK.w * (waveDirX.w * x + waveDirZ.w * z) + wavePhase.w + waveOmega.w * ahead);
             slopeX += waveDirX.w * c; slopeZ += waveDirZ.w * c;
         }
 
@@ -390,6 +488,11 @@ namespace MakeGame.Systems
             seaLevelY = 0f;
             roughness01 = 0f;
             waveBearing = BaseBearingDegrees;
+            wavePhase = Vector4.zero;
+            phaseClock = 0f;
+            VisualWavesEnabled = false;
+            System.Array.Clear(visualIslands, 0, VisualIslandSlots);
+            Shader.SetGlobalVectorArray(IslandsProperty, visualIslands);
             depthCacheCursor = 0;
             for (int i = 0; i < DepthCacheSlots; i++)
             {
@@ -398,7 +501,7 @@ namespace MakeGame.Systems
                 depthCacheDepth[i] = DeepWaterDepth;
                 depthCacheStamp[i] = float.NegativeInfinity; // 전부 만료 상태로 시작한다
             }
-            RecomputeWaves(0f, 2.9f, 1.45f, 0f);
+            RecomputeWaves(0f, 2.9f, 1.12f, 0f);
             PushToShader();
 
             SceneManager.sceneLoaded += (scene, mode) =>
@@ -440,8 +543,11 @@ namespace MakeGame.Systems
             // 거칠기 보간은 unscaledDeltaTime을 쓴다(엔딩/사망으로 timeScale이 0이 되어도 진행 중이던
             // 보간이 굳지 않게 - 프로젝트 관례, WeatherSystem.Update와 동일한 이유).
             float target = ReadWeatherRoughness();
-            float smoothed = roughnessFollowSeconds > 0f
-                ? Mathf.MoveTowards(roughness01, target, Time.unscaledDeltaTime / roughnessFollowSeconds)
+            float followSeconds = weather != null && !weather.enabled
+                ? Mathf.Min(roughnessFollowSeconds, HeldRoughnessFollowSeconds)
+                : roughnessFollowSeconds;
+            float smoothed = followSeconds > 0f && !VisualClock.JustChanged
+                ? Mathf.MoveTowards(roughness01, target, Time.unscaledDeltaTime / followSeconds)
                 : target;
 
             // 파도 방향은 전역 바람(WindSystem)을 느리게 따라간다. 바람 시스템이 없으면 기준 방위에
@@ -453,7 +559,8 @@ namespace MakeGame.Systems
             waveBearing = Mathf.MoveTowardsAngle(waveBearing, targetBearing,
                 Mathf.Max(0f, bearingFollowDegreesPerSecond) * Time.unscaledDeltaTime);
 
-            ApplyRoughness(smoothed);
+            AdvancePhase(smoothed);
+            PushVisualIslands();
         }
 
         /// <summary>WorldMapManager(해수면)와 WeatherSystem(거칠기) 참조를 확보한다. 둘 다 없어도 동작한다.</summary>
@@ -496,6 +603,42 @@ namespace MakeGame.Systems
         /// C#(부력)과 셰이더(그림)가 **같은 값**을 쓰는 것이 이 클래스의 전제이므로, 회전도
         /// 여기 한 곳에서만 일어나고 PushToShader가 그 결과를 그대로 내보낸다 - 둘이 갈릴 자리가 없다.
         /// </summary>
+        /// <summary>
+        /// 위상을 한 프레임 진행시키고 새 거칠기와 방위를 적용한다.
+        /// 방향은 월드 원점을 축으로 돌기 때문에 원점에서 먼 섬일수록 파도가 옆으로 쓸려 간다. 카메라 자리의 위상이
+        /// 그대로 남도록 회전이 만든 차이를 빼서, 보는 사람을 축으로 돌게 한다.
+        /// </summary>
+        private void AdvancePhase(float roughness)
+        {
+            if (viewCamera == null)
+                viewCamera = Camera.main;
+            Vector3 pivot = viewCamera != null ? viewCamera.transform.position : Vector3.zero;
+
+            float now = WaveTime;
+            Vector4 before = SpatialPhase(pivot.x, pivot.z) + waveOmega * Mathf.Max(0f, now - phaseClock);
+            phaseClock = now;
+
+            // 새 방위를 먼저 정한 뒤 위상을 맞추고 셰이더로 넘긴다.
+            roughness01 = Mathf.Clamp01(roughness);
+            RecomputeWaves(roughness01,
+                Mathf.Max(1f, stormAmplitudeScale),
+                Mathf.Max(1f, stormSpeedScale),
+                Mathf.DeltaAngle(BaseBearingDegrees, waveBearing));
+            Vector4 next = wavePhase + before - SpatialPhase(pivot.x, pivot.z);
+
+            // float 정밀도가 떨어지지 않도록 한 바퀴 안으로 접는다.
+            const float turn = 2f * Mathf.PI;
+            wavePhase = new Vector4(Mathf.Repeat(next.x, turn), Mathf.Repeat(next.y, turn),
+                Mathf.Repeat(next.z, turn), Mathf.Repeat(next.w, turn));
+            PushToShader();
+        }
+
+        /// <summary>성분별 k·dot(D, p). 위상에서 위치가 정하는 몫이다.</summary>
+        private static Vector4 SpatialPhase(float x, float z)
+        {
+            return Vector4.Scale(waveK, waveDirX * x + waveDirZ * z);
+        }
+
         private static void RecomputeWaves(float rough, float ampScaleAtStorm, float speedScaleAtStorm,
             float bearingOffsetDegrees)
         {
@@ -544,7 +687,7 @@ namespace MakeGame.Systems
         {
             Shader.SetGlobalVector(AmpProperty, waveAmp);
             Shader.SetGlobalVector(WaveNumberProperty, waveK);
-            Shader.SetGlobalVector(OmegaProperty, waveOmega);
+            Shader.SetGlobalVector(PhaseProperty, wavePhase);
             Shader.SetGlobalVector(DirXProperty, waveDirX);
             Shader.SetGlobalVector(DirZProperty, waveDirZ);
             Shader.SetGlobalVector(SeaStateProperty, new Vector4(roughness01, seaLevelY, 0f, 0f));

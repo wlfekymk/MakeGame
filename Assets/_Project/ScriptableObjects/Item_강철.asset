@@ -14,6 +14,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 강철
   description: "금속조각을 불에 달궈 벼린 강철. 강철 건축의 기본재다."
-  icon: {fileID: 21300000, guid: dc9c6e7f88f66ef9103721d98615b979, type: 3}
+  icon: {fileID: 21300000, guid: 804464ff9d626e8563ac961d0fc9233f, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0

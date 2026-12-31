@@ -109,16 +109,16 @@ namespace MakeGame.UI
         // 색맹·야간 대응을 위해 상태를 색상으로 나누지 않는다. 채도까지 같이 죽으면 어두운 배경 앞에서
         // 검게 뭉치므로(ArtDirection 1.1b의 Shade 주의), 미탐사는 아예 검정으로 확정하고 윤곽선으로만
         // 존재를 알린다.
-        private static readonly Color LandCurrent = IslandSand;
-        private static readonly Color LandKnown = new Color(0.548f, 0.503f, 0.361f, 1f);
-        private static readonly Color LandUnknown = new Color(0.046f, 0.042f, 0.030f, 1f);
+        private static readonly Color LandCurrent = new Color(0.30f, 0.42f, 0.22f, 1f);
+        private static readonly Color LandKnown = new Color(0.47f, 0.42f, 0.25f, 1f);
+        private static readonly Color LandUnknown = new Color(0.50f, 0.41f, 0.28f, 1f);
 
-        private static readonly Color RingCurrent = new Color(1f, 1f, 1f, 0.95f);
-        private static readonly Color RingKnown = new Color(0.761f, 0.698f, 0.502f, 0.55f);
-        private static readonly Color RingUnknown = new Color(0.761f, 0.698f, 0.502f, 0.26f);
+        private static readonly Color RingCurrent = new Color(0.07f, 0.26f, 0.42f, 1f);
+        private static readonly Color RingKnown = new Color(0.16f, 0.10f, 0.06f, 0.90f);
+        private static readonly Color RingUnknown = new Color(0.16f, 0.10f, 0.06f, 0.55f);
 
         /// <summary>미니맵 바닥. 상시 표시 HUD라 알파 0.55(ArtDirection 4.3).</summary>
-        private static readonly Color MinimapBackground = new Color(0.018f, 0.030f, 0.040f, 0.55f);
+        private static readonly Color MinimapBackground = new Color(1f, 1f, 1f, 0.96f);
 
         // ────────────────────────────────────────────────────────────────────────
         // 내부 자료구조
@@ -500,7 +500,8 @@ namespace MakeGame.UI
                 anchorMin: new Vector2(1f, 1f), anchorMax: new Vector2(1f, 1f),
                 offsetMin: new Vector2(-radarPanelSize - 20f, -radarPanelSize - 20f),
                 offsetMax: new Vector2(-20f, -20f),
-                color: MinimapBackground, addTopBorder: true);
+                color: MinimapBackground);
+            UIBuilder.ApplyChartPaper(panel.GetComponent<Image>());
 
             // 지도 그림 영역. RectMask2D가 영역 밖으로 나가는 표식을 잘라낸다.
             // 아래쪽 MinimapCaptionHeight 만큼은 정보 띠 자리라 지도에서 뺀다 - 겹쳐 두면 정보 띠가
@@ -522,7 +523,7 @@ namespace MakeGame.UI
             radarContent.sizeDelta = Vector2.zero;
 
             // 방위 표시. 지도가 고정이므로 N은 영원히 위쪽에 있다 - 그것이 이 표시의 의미다.
-            var north = UIBuilder.CreateText(viewRt, "North", "N", 12, new Color(1f, 1f, 1f, 0.75f), TextAnchor.UpperCenter);
+            var north = UIBuilder.CreateText(viewRt, "North", "N", 13, UITheme.ChartInk, TextAnchor.UpperCenter);
             north.raycastTarget = false;
             north.rectTransform.anchorMin = new Vector2(0.5f, 1f);
             north.rectTransform.anchorMax = new Vector2(0.5f, 1f);
@@ -540,7 +541,7 @@ namespace MakeGame.UI
             playerArrowRt.anchoredPosition = Vector2.zero;
             playerArrowRt.sizeDelta = new Vector2(14f, 14f);
             var arrowImage = arrowGo.GetComponent<Image>();
-            arrowImage.color = Color.white;
+            arrowImage.color = PlayerInk;
             arrowImage.raycastTarget = false;
             if (arrowSprite != null)
             {
@@ -555,7 +556,9 @@ namespace MakeGame.UI
                 panel, "Caption",
                 anchorMin: new Vector2(0f, 0f), anchorMax: new Vector2(1f, 0f),
                 offsetMin: new Vector2(0f, 0f), offsetMax: new Vector2(0f, MinimapCaptionHeight),
-                color: new Color(0f, 0f, 0f, 0.35f));
+                color: new Color(0.085f, 0.068f, 0.052f, 1f));
+            UIBuilder.AddChartEdge(viewRt, 4f);
+            UIBuilder.AddDriftwoodFrame(panel, slim: true);
 
             zoomLabel = UIBuilder.CreateText(caption, "Zoom", "", 11, NeutralGray, TextAnchor.MiddleCenter);
             zoomLabel.raycastTarget = false;
@@ -563,7 +566,7 @@ namespace MakeGame.UI
             zoomLabel.rectTransform.anchorMin = new Vector2(0f, 1f);
             zoomLabel.rectTransform.anchorMax = new Vector2(1f, 1f);
             zoomLabel.rectTransform.pivot = new Vector2(0.5f, 1f);
-            zoomLabel.rectTransform.anchoredPosition = new Vector2(0f, -1f);
+            zoomLabel.rectTransform.anchoredPosition = Vector2.zero;
             zoomLabel.rectTransform.sizeDelta = new Vector2(0f, 15f);
 
             // 이 줄은 게임에서 **항상 화면에 떠 있는 유일한 키 안내**다. Esc(조작 설정) 입구도 여기 얹는다.
@@ -572,8 +575,8 @@ namespace MakeGame.UI
             KeyCode settingsKey = settingsMenu != null ? settingsMenu.toggleKey : KeyCode.Escape;
 
             var hint = UIBuilder.CreateText(caption, "Hint",
-                $"[{toggleKey}] 지도 · [+/-] 줌 · [{settingsKey}] 조작", 11,
-                new Color(1f, 1f, 1f, 0.62f), TextAnchor.MiddleCenter);
+                $"{toggleKey} 지도 · +/- 줌 · {(settingsKey == KeyCode.Escape ? "Esc" : settingsKey.ToString())} 설정", 11,
+                UITheme.TextPrimary, TextAnchor.MiddleCenter);
             hint.raycastTarget = false;
             // 한 줄에 다 들어가지 않아도 두 번째 줄은 verticalOverflow 기본값 Truncate로 통째로 사라진다.
             // 가로로 넘치게 두는 편이 안전하다(우상단이라 가운데 정렬 기준 좌우로 몇 px 삐져나올 뿐이다).
@@ -581,7 +584,7 @@ namespace MakeGame.UI
             hint.rectTransform.anchorMin = new Vector2(0f, 0f);
             hint.rectTransform.anchorMax = new Vector2(1f, 0f);
             hint.rectTransform.pivot = new Vector2(0.5f, 0f);
-            hint.rectTransform.anchoredPosition = new Vector2(0f, 1f);
+            hint.rectTransform.anchoredPosition = new Vector2(0f, 3f); // 아래 테에 가리지 않게
             hint.rectTransform.sizeDelta = new Vector2(0f, 15f);
 
             UpdateZoomLabel();
@@ -698,6 +701,15 @@ namespace MakeGame.UI
             return Mathf.Clamp(Mathf.Max(trueDiameter, floor), 4f, maxDiameter);
         }
 
+        /// <summary>지도 위 플레이어 화살표. 붉은 잉크.</summary>
+        private static readonly Color PlayerInk = new Color(0.62f, 0.10f, 0.06f, 1f);
+
+        /// <summary>어두운 창용 표식 색을 밝은 종이 위에서 읽히는 진한 잉크로 바꾼다.</summary>
+        private static Color InkTone(Color color)
+        {
+            return new Color(color.r * 0.62f, color.g * 0.55f, color.b * 0.55f, 1f);
+        }
+
         /// <summary>표식의 크기·색·윤곽을 상태에 맞춰 적용한다(오브젝트를 만들지 않는다).</summary>
         private void ApplyMarkerVisual(IslandMarker marker, IslandInstance island, bool revealed, float diameter, bool offscreen)
         {
@@ -712,10 +724,10 @@ namespace MakeGame.UI
             // 미탐사 섬에는 칠하지 않는다(표식을 남기려면 먼저 가 봐야 한다 - 정보 누출 금지).
             IslandMark mark = revealed ? GetIslandMark(island.islandId) : IslandMark.None;
             if (mark != IslandMark.None)
-                ringColor = GetIslandMarkColor(mark);
+                ringColor = InkTone(GetIslandMarkColor(mark));
 
             if (isSelected)
-                ringColor = MedicGreen; // 선택 표시는 인벤토리 선택 테두리와 같은 색·같은 의미로 통일
+                ringColor = new Color(0.05f, 0.42f, 0.26f, 1f); // 종이 위라 한 단계 진하다. 선택 표시는 인벤토리 선택 테두리와 같은 색·같은 의미로 통일
 
             // 시야 밖 섬은 "속이 빈 작은 링"으로 형태를 바꾼다. 색이 아니라 형태로 구분하므로
             // 야간·색맹 조건에서도 "저건 방향 표시지 섬 크기가 아니다"가 읽힌다.
@@ -732,7 +744,7 @@ namespace MakeGame.UI
             if (marker.label != null)
             {
                 marker.label.rectTransform.anchoredPosition = new Vector2(0f, -(diameter * 0.5f + 2f));
-                marker.label.color = revealed ? new Color(1f, 1f, 1f, 0.9f) : new Color(1f, 1f, 1f, 0.4f);
+                marker.label.color = revealed ? UITheme.ChartInk : new Color(0.16f, 0.10f, 0.06f, 0.9f);
             }
         }
 
@@ -788,7 +800,7 @@ namespace MakeGame.UI
                 marker.label.rectTransform.pivot = new Vector2(0.5f, 1f);
                 marker.label.rectTransform.sizeDelta = new Vector2(150f, 16f);
                 var labelShadow = marker.label.gameObject.AddComponent<Shadow>();
-                labelShadow.effectColor = new Color(0f, 0f, 0f, 0.9f);
+                labelShadow.effectColor = UITheme.ChartGlow;
                 labelShadow.effectDistance = new Vector2(1f, -1f);
 
                 // 표식이 6px까지 작아질 수 있으므로 클릭 판정은 눈에 보이는 원이 아니라 고정 크기의

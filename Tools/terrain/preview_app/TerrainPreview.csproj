@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Assets/_Project/Scripts/Systems/IslandTerrainShape.cs" />
+    <Compile Include="../../../Assets/_Project/Scripts/Systems/IslandCaveSites.cs" />
+    <Compile Include="../../../Assets/_Project/Scripts/Utils/IslandSize.cs" />
+    <Compile Include="../../../Assets/_Project/Scripts/Utils/IslandArchetype.cs" />
+    <Compile Include="../../../Assets/_Project/Scripts/Utils/MaldivesLayout.cs" />
+    <Compile Include="../../../Assets/_Project/Scripts/Systems/ForestField.cs" />
+  </ItemGroup>
+</Project>

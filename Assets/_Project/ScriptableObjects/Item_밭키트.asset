@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Item_밭키트
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 밭키트
-  description: "나뭇가지로 테를 짜고 야자잎을 깔아 흙을 채운 밭 설치 키트. 설치한 뒤 씨앗을 들고 상호작용하면 작물을 심을 수 있다."
-  icon: {fileID: 0}
+  description: "나뭇가지로 테를 짜고 야자잎을 깔아 흙을 채운 밭 설치 키트. G로 놓고 E로 씨앗을 심는다. 물을 주면 더 빨리 자라고 해조류를 거름으로 주면 더 많이 난다."
+  icon: {fileID: 21300000, guid: 5ff1f8a97ee80b7c15d36a292a90a8d5, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

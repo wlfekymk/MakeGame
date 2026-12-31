@@ -93,6 +93,9 @@ namespace MakeGame.UI
         /// <summary>띠에 동시에 찍을 수 있는 섬 표식 수(가까운 순).</summary>
         private const int MaxIslandPips = 6;
 
+        /// <summary>정면 도수 판의 반폭.</summary>
+        private const float HeadingPlateHalfWidth = 34f;
+
         /// <summary>섬 표식 대상을 다시 고르는 간격(초). 매 프레임 거리 정렬을 하지 않기 위함.</summary>
         private const float PipRetargetInterval = 0.5f;
 
@@ -105,7 +108,7 @@ namespace MakeGame.UI
 
         /// <summary>띠 바닥. 미니맵 바닥(MinimapUI.MinimapBackground)과 같은 값이라 상시 HUD 두 개의
         /// 바탕 밝기가 정확히 일치한다.</summary>
-        private static readonly Color StripBackground = new Color(0.018f, 0.030f, 0.040f, 0.55f);
+        private static readonly Color StripBackground = new Color(0.085f, 0.068f, 0.052f, 0.90f);
 
         /// <summary>Island Sand #C2B280 - 방위 글자/눈금의 기본색(지도의 "육지"와 같은 색 계열).</summary>
         private static readonly Color TickColor = new Color(0.761f, 0.698f, 0.502f, 0.75f);
@@ -298,6 +301,11 @@ namespace MakeGame.UI
                 offsetMax: new Vector2(StripWidth * 0.5f, 0f),
                 color: StripBackground);
 
+            // 양 끝이 사라지는 띠. 상자로 잘린 느낌 없이 하늘에 얹힌다.
+            var stripImage = strip.GetComponent<Image>();
+            stripImage.sprite = UIBuilder.FadeBoth;
+            stripImage.raycastTarget = false;
+
             stripRoot = strip.gameObject;
 
             // 마스크 영역: 띠 밖으로 나가는 눈금/글자를 잘라낸다(미니맵 레이더와 같은 RectMask2D 방식).
@@ -400,6 +408,7 @@ namespace MakeGame.UI
                 anchorMin: new Vector2(0.5f, 0f), anchorMax: new Vector2(0.5f, 1f),
                 offsetMin: Vector2.zero, offsetMax: Vector2.zero,
                 color: IndexColor);
+            index.anchorMax = new Vector2(0.5f, 0.4f); // 위쪽은 도수 글자 자리
             index.sizeDelta = new Vector2(2f, 0f);
             index.anchoredPosition = Vector2.zero;
 
@@ -409,11 +418,11 @@ namespace MakeGame.UI
             var plate = UIBuilder.CreatePanel(
                 strip, "HeadingPlate",
                 anchorMin: new Vector2(0.5f, 1f), anchorMax: new Vector2(0.5f, 1f),
-                offsetMin: new Vector2(-24f, -16f), offsetMax: new Vector2(24f, 0f),
-                color: new Color(0.018f, 0.030f, 0.040f, 0.85f));
+                offsetMin: new Vector2(-HeadingPlateHalfWidth, -18f), offsetMax: new Vector2(HeadingPlateHalfWidth, 0f),
+                color: new Color(0.085f, 0.068f, 0.052f, 0.96f));
             plate.gameObject.name = "HeadingPlate";
 
-            headingLabel = UIBuilder.CreateText(strip, "Heading", "000", 12, IndexColor, TextAnchor.UpperCenter);
+            headingLabel = UIBuilder.CreateText(strip, "Heading", "000", 13, IndexColor, TextAnchor.UpperCenter);
             headingLabel.fontStyle = FontStyle.Bold;
             headingLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
 
@@ -421,7 +430,7 @@ namespace MakeGame.UI
             rt.anchorMin = new Vector2(0.5f, 1f);
             rt.anchorMax = new Vector2(0.5f, 1f);
             rt.pivot = new Vector2(0.5f, 1f);
-            rt.sizeDelta = new Vector2(50f, 14f);
+            rt.sizeDelta = new Vector2(HeadingPlateHalfWidth * 2f, 16f);
             rt.anchoredPosition = new Vector2(0f, -1f);
 
             var shadow = headingLabel.gameObject.AddComponent<Shadow>();
@@ -464,7 +473,13 @@ namespace MakeGame.UI
                 if (rt == null)
                     continue;
                 float delta = Mathf.DeltaAngle(heading, i * 45f);
-                rt.anchoredPosition = new Vector2(delta * pixelsPerDegree, 1f);
+                float x = delta * pixelsPerDegree;
+                rt.anchoredPosition = new Vector2(x, 1f);
+
+                // 정면 방위는 도수 옆에 함께 적히므로, 지시선과 겹치는 글자는 숨긴다.
+                bool clear = Mathf.Abs(x) > HeadingPlateHalfWidth;
+                if (rt.gameObject.activeSelf != clear)
+                    rt.gameObject.SetActive(clear);
             }
 
             RefreshIslandPips(heading);
@@ -621,7 +636,7 @@ namespace MakeGame.UI
 
             degreeStrings = new string[360];
             for (int i = 0; i < 360; i++)
-                degreeStrings[i] = i.ToString("000") + "°";
+                degreeStrings[i] = i + "° " + CardinalLabels[Mathf.RoundToInt(i / 45f) % CardinalCount];
         }
 
         /// <summary>

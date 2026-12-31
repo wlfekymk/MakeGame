@@ -40,6 +40,7 @@ namespace MakeGame.Systems
         private const string InvertLookYKey = "MakeGame_InvertLookY";
         private const string DifficultyKey = "MakeGame_Difficulty";
         private const string SaveSlotKey = "MakeGame_SaveSlot";
+        private const string GraphicsKey = "MakeGame_Graphics";
 
         /// <summary>감도 슬라이더의 하한. 0에 닿으면 시야가 아예 안 돌아 "고장"으로 보이므로 0으로 두지 않는다.</summary>
         public const float MinMouseSensitivity = 0.3f;
@@ -66,6 +67,7 @@ namespace MakeGame.Systems
         private static bool invertLookY;
         private static GameDifficulty difficulty = GameDifficulty.Normal;
         private static int saveSlot = 1;
+        private static GraphicsQuality graphics = GraphicsQuality.High;
 
         /// <summary>
         /// [R1 규약] 도메인 리로드를 끈 에디터에서 이전 플레이 세션의 캐시/구독자가 남지 않게 리셋한다.
@@ -79,6 +81,7 @@ namespace MakeGame.Systems
             invertLookY = false;
             difficulty = GameDifficulty.Normal;
             saveSlot = 1;
+            graphics = GraphicsQuality.High;
             Changed = null;
         }
 
@@ -104,6 +107,9 @@ namespace MakeGame.Systems
 
             if (PlayerPrefs.HasKey(SaveSlotKey))
                 saveSlot = ClampSlot(PlayerPrefs.GetInt(SaveSlotKey));
+
+            if (PlayerPrefs.GetInt(GraphicsKey, 0) == (int)GraphicsQuality.Low)
+                graphics = GraphicsQuality.Low;
         }
 
         /// <summary>
@@ -198,6 +204,27 @@ namespace MakeGame.Systems
 
                 saveSlot = clamped;
                 PlayerPrefs.SetInt(SaveSlotKey, clamped);
+                PlayerPrefs.Save();
+                Changed?.Invoke();
+            }
+        }
+
+        /// <summary>그래픽 단계(높음/낮음). 실제 적용은 GraphicsLevel이 Changed를 받아 한다.</summary>
+        public static GraphicsQuality Graphics
+        {
+            get
+            {
+                EnsureLoaded();
+                return graphics;
+            }
+            set
+            {
+                EnsureLoaded();
+                if (graphics == value)
+                    return;
+
+                graphics = value;
+                PlayerPrefs.SetInt(GraphicsKey, (int)value);
                 PlayerPrefs.Save();
                 Changed?.Invoke();
             }

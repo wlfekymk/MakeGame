@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: "제작대키트"
   description: "나뭇가지와 노끈, 돌조각으로 만든 제작대 설치 키트. 설치한 제작대 근처에서만 정제 도구를 만들 수 있다."
-  icon: {fileID: 21300000, guid: f54a78ed0b778b89cf6277b19a131433, type: 3}
+  icon: {fileID: 21300000, guid: f0a3d5690e33a481d3d46f2ce392d20a, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

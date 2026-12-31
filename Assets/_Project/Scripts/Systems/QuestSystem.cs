@@ -15,7 +15,7 @@ namespace MakeGame.Systems
         /// <summary>생존 - 물·음식·체온. 한 번 끝나는 목표가 아니라 **지금 안전한가**를 보는 유지 목표다.</summary>
         Survival = 0,
 
-        /// <summary>정착 - 쉼터/집 Lv1→Lv3, 모닥불, 물 증류기. 한 번 달성하면 되돌아가지 않는 마일스톤.</summary>
+        /// <summary>정착 - 도구, 모닥불, 쉼터, 첫 탐험, 내 집으로 이어지는 길. 한 번 달성하면 되돌아가지 않는 마일스톤.</summary>
         Settlement = 1,
 
         /// <summary>항해 - 뗏목 건조 단계와 경비행기 수리. 맨 아래에 둔다.</summary>
@@ -48,6 +48,9 @@ namespace MakeGame.Systems
 
         /// <summary>아직 앞 단계가 안 끝나 손댈 수 없는 상태인가(더 흐리게, 강조하지 않는다).</summary>
         public bool locked;
+
+        /// <summary>선택 목표인가. 할 일 창에만 보이고 HUD의 "현재 할 일"로는 고르지 않는다.</summary>
+        public bool optional;
     }
 
     /// <summary>
@@ -65,7 +68,7 @@ namespace MakeGame.Systems
     /// 4. **문자열은 값이 바뀔 때만 만든다.** 매 갱신마다 조립하되, 실제로 달라진 항목이 하나도 없으면
     ///    Changed 이벤트를 쏘지 않아 UI가 라벨을 다시 대입하지 않는다.
     ///
-    /// 완료 래치: 정착·항해 마일스톤은 한 번 달성하면 그 세션 동안 완료로 남는다(재료를 써버려서
+    /// 완료 래치: 정착·항해 마일스톤은 한 번 달성하면 완료로 남고 저장 파일에도 기록된다(재료를 써버려서
     /// 조건식이 다시 false가 되어도 체크가 풀리지 않는다). 생존은 래치하지 않는다 - 물·음식·체온은
     /// 한 번 끝나는 목표가 아니라 "지금 안전한가"이기 때문이다.
     /// </summary>
@@ -92,27 +95,72 @@ namespace MakeGame.Systems
         private const string ShelterKitName = "쉼터키트";
         private const string CampfireKitName = "모닥불키트";
         private const string WaterStillKitName = "물증류기키트";
+        private const string BranchName = "나뭇가지";
+        private const string StoneName = "돌조각";
+
+        // 손도끼 제작 재료(Recipe_손도끼.asset)와 물 증류기 키트의 제작 레벨(Recipe_물증류기키트.asset).
+        // 두 제작법은 Resources 밖에 있어 여기서 읽을 수 없으므로, 에셋을 바꾸면 이 값도 함께 바꾼다.
+        private const int HatchetBranchCount = 1;
+        private const int HatchetStoneCount = 2;
+        private const int WaterStillCraftingLevel = 2;
+
+        // ── 긴급 안내 기준 ── 켜짐과 꺼짐의 값이 다른 것은 경계에서 문구가 깜빡이지 않게 하려는 것이다.
+        private const float UrgentNeedOn = 30f;
+        private const float UrgentNeedOff = 40f;
+        private const float UrgentHeatOn = 70f;
+        private const float UrgentHeatOff = 50f;
+
+        // 정착 목표의 id. 저장 파일(SaveData.completedQuestIds)에 그대로 적히므로 바꾸지 않는다.
+        public const string WreckQuestId = "quest.wreck";
+        private const string HatchetQuestId = "quest.hatchet";
+        private const string CampfireQuestId = "quest.campfire";
+        private const string ShelterQuestId = "quest.shelter1";
+        private const string ExploreQuestId = "quest.explore";
+        public const string HouseQuestId = "quest.house";
+        public const string WaterStillQuestId = "quest.waterstill";
+        private const string BigIslandQuestId = "quest.bigisland";
+        private const string ShelterUpQuestId = "quest.shelterup";
+
+        /// <summary>하나라도 끝났으면 손도끼와 모닥불도 거쳤다고 보는 목표들(완료 기록이 없는 저장의 보정용).</summary>
+        private static readonly string[] LaterSettlementQuestIds =
+        {
+            ShelterQuestId, ExploreQuestId, HouseQuestId, WaterStillQuestId, BigIslandQuestId, ShelterUpQuestId,
+        };
 
         private PlayerInventory playerInventory;
         private SurvivalStats survivalStats;
         private RaftStructure raft;
         private AircraftRepairSystem aircraftRepair;
+        private WorldMapManager worldMap;
+        private PlayerSkills playerSkills;
 
         private readonly List<QuestEntry> quests = new List<QuestEntry>();
 
-        /// <summary>완료 래치. id가 여기 들어가면 그 세션 동안 계속 완료로 표시된다.</summary>
+        /// <summary>완료 래치. id가 여기 들어가면 계속 완료로 표시된다. 저장 파일에 함께 기록된다.</summary>
         private readonly HashSet<string> latchedComplete = new HashSet<string>();
 
         private float refreshTimer = 0f;
         private int writeIndex = 0;
         private bool dirty = false;
 
+        // 긴급 안내가 지금 켜져 있는지(켜짐/꺼짐 기준이 달라 상태를 기억해야 한다).
+        private bool urgentThirst;
+        private bool urgentHunger;
+        private bool urgentHeat;
+
+        /// <summary>저장을 불러온 프레임 번호. 그 프레임에는 판정하지 않는다(RestoreCompleted 주석 참고).</summary>
+        private int restoredFrame = -1;
+
+        /// <summary>완료 기록이 없는 저장을 불러온 뒤, 첫 판정에서 1·2번 목표를 보정해야 하는지.</summary>
+        private bool backfillPending;
+
         /// <summary>표시용 퀘스트 목록(읽기 전용). 순서는 생존 → 정착 → 항해로 고정이다.</summary>
         public IReadOnlyList<QuestEntry> Quests => quests;
 
         /// <summary>
-        /// HUD 한 줄에 쓸 "현재 할 일". 완료되지 않고 잠기지도 않은 첫 퀘스트의 **제목**이다
-        /// (진행도 문구는 붙이지 않는다 - HUD는 한 줄만 남긴다).
+        /// HUD 한 줄에 쓸 "현재 할 일". 긴급 안내(갈증·허기·일사병)가 켜져 있으면 그 문구이고, 아니면
+        /// 정착 → 항해 순서에서 완료되지도 잠기지도 않은 첫 목표의 **제목**이다. 생존 묶음과 선택 목표는
+        /// 고르지 않는다(진행도 문구도 붙이지 않는다 - HUD는 한 줄만 남긴다).
         /// </summary>
         public string CurrentObjective { get; private set; } = "";
 
@@ -136,10 +184,17 @@ namespace MakeGame.Systems
             };
         }
 
-        private void Start()
+        /// <summary>
+        /// 자신을 등록한다. Start가 아니라 여기서 하는 이유: 씬 로드 직후의 불러오기가 완료 기록을
+        /// 넘길 때 이 시스템을 반드시 찾을 수 있어야 한다.
+        /// </summary>
+        private void Awake()
         {
             Instance = this;
+        }
 
+        private void Start()
+        {
             playerInventory = FindAnyObjectByType<PlayerInventory>();
             survivalStats = FindAnyObjectByType<SurvivalStats>();
             raft = RaftStructure.Active;
@@ -176,11 +231,65 @@ namespace MakeGame.Systems
         }
 
         // ────────────────────────────────────────────────────────────────────────
+        // 저장
+        // ────────────────────────────────────────────────────────────────────────
+
+        /// <summary>그 목표를 끝낸 기록이 있는지 여부(한 번 끝내면 유지되는 목표만 해당한다).</summary>
+        public bool IsCompleted(string questId)
+        {
+            return latchedComplete.Contains(questId);
+        }
+
+        /// <summary>완료 기록을 저장 목록에 적는다(SaveLoadController가 저장할 때 부른다).</summary>
+        public void WriteCompletedTo(List<string> target)
+        {
+            if (target == null)
+                return;
+
+            target.Clear();
+            target.AddRange(latchedComplete);
+        }
+
+        /// <summary>
+        /// 저장된 완료 기록으로 되돌린다. 지금 기록을 먼저 비우므로, 과거 저장을 불러오면 그 뒤에 한
+        /// 완료는 사라진다. 비어 있으면(이 기능 이전의 저장) 현재 상태로 다시 판정하며 앞 단계를 보정한다.
+        ///
+        /// **판정은 다음 프레임부터 한다.** 불러오기가 지운 옛 쉼터·모닥불은 프레임이 끝나야 사라지므로,
+        /// 같은 프레임에 판정하면 저장에 없는 구조물이 완료로 굳는다.
+        /// </summary>
+        public void RestoreCompleted(List<string> saved)
+        {
+            latchedComplete.Clear();
+            if (saved != null)
+            {
+                for (int i = 0; i < saved.Count; i++)
+                {
+                    if (!string.IsNullOrEmpty(saved[i]))
+                        latchedComplete.Add(saved[i]);
+                }
+            }
+
+            backfillPending = latchedComplete.Count == 0;
+            urgentThirst = false;
+            urgentHunger = false;
+            urgentHeat = false;
+            restoredFrame = Time.frameCount;
+            refreshTimer = 0f;
+        }
+
+        // ────────────────────────────────────────────────────────────────────────
         // 판정
         // ────────────────────────────────────────────────────────────────────────
 
         private void Rebuild()
         {
+            // 불러온 프레임에는 옛 구조물이 아직 남아 있다. 다음 프레임에 바로 판정한다.
+            if (restoredFrame == Time.frameCount)
+            {
+                refreshTimer = 0f;
+                return;
+            }
+
             // 참조가 씬 로드 순서 때문에 첫 Start에서 비어 있었을 수 있다(런타임 생성 컴포넌트와
             // 씬 컴포넌트의 실행 순서는 지정돼 있지 않다 - AGENT_BRIEF 4장). 비어 있을 때만 다시 찾는다.
             if (playerInventory == null)
@@ -190,12 +299,28 @@ namespace MakeGame.Systems
             raft = RaftStructure.Active;   // 가장 완성된 뗏목. 여러 대면 바뀔 수 있다.
             if (aircraftRepair == null)
                 aircraftRepair = FindAnyObjectByType<AircraftRepairSystem>();
+            if (worldMap == null)
+                worldMap = FindAnyObjectByType<WorldMapManager>();
+            if (playerSkills == null)
+                playerSkills = FindAnyObjectByType<PlayerSkills>();
 
             writeIndex = 0;
             dirty = false;
 
             BuildSurvivalQuests();
+
+            int settlementStart = writeIndex;
             BuildSettlementQuests();
+            if (backfillPending)
+            {
+                backfillPending = false;
+                if (BackfillEarlyQuests())
+                {
+                    writeIndex = settlementStart;
+                    BuildSettlementQuests();
+                }
+            }
+
             BuildVoyageQuests();
 
             // 이번 판정에서 쓰이지 않은 잉여 항목은 없다(항목 수가 고정이다). 혹시 줄어들면 잘라낸다.
@@ -206,7 +331,9 @@ namespace MakeGame.Systems
             }
 
             int completed = 0;
-            string objective = null;
+            string objective = UpdateUrgentObjective();
+            // [섬에 남는 결말] 남기로 한 뒤에는 뗏목을 HUD 목표로 권하지 않는다. 할 일 창에는 그대로 보인다.
+            bool choseStay = EndingChecker.Active != null && EndingChecker.Active.HasSeenEnding(EndingKind.Stay);
             for (int i = 0; i < quests.Count; i++)
             {
                 var quest = quests[i];
@@ -216,11 +343,14 @@ namespace MakeGame.Systems
                     continue;
                 }
 
-                // 잠긴 항목(앞 단계 미완료)은 "지금 할 일"이 될 수 없다.
+                // 잠긴 항목(앞 단계 미완료)과 선택 목표는 "지금 할 일"이 될 수 없다. 생존 묶음도 뺀다 -
+                // 물을 마실 때마다 목표가 "마실 물을 확보한다"로 돌아가던 원인이다. 급할 때만 긴급 안내로 알린다.
                 // **제목만 쓴다.** HUD에 남기는 것은 한 줄뿐이고(감독 지시), 좌상단 HUD 패널의 글자
                 // 폭은 256px(패널 280 - 좌우 여백 24)이라 진행도 문구까지 붙이면 세 줄로 접혀
                 // 아래 체력 막대를 덮는다. 진행도는 퀘스트 창(J)이 보여준다.
-                if (objective == null && !quest.locked)
+                if (objective == null && !quest.locked && !quest.optional
+                    && quest.category != QuestCategory.Survival
+                    && !(choseStay && quest.category == QuestCategory.Voyage))
                     objective = quest.title;
             }
 
@@ -230,7 +360,9 @@ namespace MakeGame.Systems
                 dirty = true;
             }
 
-            objective = objective ?? "모든 할 일을 끝냈다 — 섬에서 지내보자";
+            objective = objective ?? (CanChooseStay()
+                ? "섬에 남을지 정한다 (쉼터에서 Shift+E)"
+                : "모든 할 일을 끝냈다 — 섬에서 지내보자");
             if (objective != CurrentObjective)
             {
                 CurrentObjective = objective;
@@ -239,6 +371,31 @@ namespace MakeGame.Systems
 
             if (dirty)
                 Changed?.Invoke();
+        }
+
+        /// <summary>
+        /// 갈증·허기·일사병이 급한지 갱신하고, 급하면 HUD에 띄울 문구를 돌려준다. 급한 것이 없으면 null.
+        /// 우선순위는 갈증 → 허기 → 일사병이다.
+        /// </summary>
+        private string UpdateUrgentObjective()
+        {
+            if (survivalStats == null)
+                return null;
+
+            urgentThirst = survivalStats.thirst <= UrgentNeedOn
+                || (urgentThirst && survivalStats.thirst < UrgentNeedOff);
+            urgentHunger = survivalStats.hunger <= UrgentNeedOn
+                || (urgentHunger && survivalStats.hunger < UrgentNeedOff);
+            urgentHeat = survivalStats.sunstroke >= UrgentHeatOn
+                || (urgentHeat && survivalStats.sunstroke > UrgentHeatOff);
+
+            if (urgentThirst)
+                return "목이 마르다 - 마실 것을 섭취한다 (C)";
+            if (urgentHunger)
+                return "배가 고프다 - 음식을 섭취한다 (C)";
+            if (urgentHeat)
+                return "더위를 먹었다 - 그늘에서 쉰다";
+            return null;
         }
 
         // ── 생존 ────────────────────────────────────────────────────────────────
@@ -332,19 +489,30 @@ namespace MakeGame.Systems
         // ── 정착 ────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 쉼터 → 모닥불 → 물 증류기 → 집 Lv2 → 집 Lv3. 전부 래치한다(재료를 소모해도 체크가 풀리지 않는다).
+        /// 비행기 잔해 → 손도끼 → 모닥불 → 쉼터 → 다른 섬 → 벽과 지붕이 있는 집 → 물 증류기 → 대형 섬 → 쉼터 Lv3.
+        /// 이 순서가 곧 HUD 안내 순서다. 전부 래치하며, 순서를 건너뛰어 먼저 해도 완료로 인정한다.
         /// </summary>
         private void BuildSettlementQuests()
         {
             Shelter shelter = FindPrimaryShelter();
 
-            // 1) 쉼터를 세운다(Lv1). 세우기 전에는 쉼터키트 보유가 곧 진행도다.
-            bool hasShelter = shelter != null;
-            int shelterKit = ProgressionTracker.CountByName(playerInventory, ShelterKitName);
-            Write(QuestCategory.Settlement, "quest.shelter1", "쉼터를 세운다 (집 Lv1)",
-                hasShelter ? "설치 완료" : $"{ShelterKitName} {Mathf.Min(shelterKit, 1)}/1 · 제작(V) 후 설치(G)",
-                hasShelter ? 1f : Mathf.Clamp01(shelterKit),
-                completed: hasShelter, locked: false, latch: true);
+            // 0) 비행기 잔해에서 칼을 찾는다. 맨손으로 시작한 뒤의 첫 할 일이다.
+            //    이 완료 기록이 잔해에 칼이 남아 있는지도 정한다(WreckKnife).
+            bool hasKnife = WreckKnife.IsCarrying(playerInventory);
+            Write(QuestCategory.Settlement, WreckQuestId, "비행기 잔해를 살펴본다 (E)",
+                hasKnife ? "칼을 찾았다" : "연기 나는 잔해에서 칼을 찾는다",
+                hasKnife ? 1f : 0f,
+                completed: hasKnife, locked: false, latch: true);
+
+            // 1) 손도끼. 정제 손도끼는 손도끼를 재료로 쓰므로 함께 인정한다.
+            bool hasHatchet = ProgressionTracker.CountByName(playerInventory, CombatSystem.HatchetItemName) > 0
+                || ProgressionTracker.CountByName(playerInventory, CombatSystem.RefinedHatchetItemName) > 0;
+            int branches = Mathf.Min(ProgressionTracker.CountByName(playerInventory, BranchName), HatchetBranchCount);
+            int stones = Mathf.Min(ProgressionTracker.CountByName(playerInventory, StoneName), HatchetStoneCount);
+            Write(QuestCategory.Settlement, HatchetQuestId, "손도끼를 만든다 (제작 V)",
+                $"{BranchName} {branches}/{HatchetBranchCount} · {StoneName} {stones}/{HatchetStoneCount}",
+                (float)(branches + stones) / (HatchetBranchCount + HatchetStoneCount),
+                completed: hasHatchet, locked: false, latch: true);
 
             // 2) 모닥불. 설치만으로는 완료가 아니다 - 불이 붙어야 체온·조리가 열린다.
             bool campfirePlaced = Campfire.Active.Count > 0;
@@ -355,22 +523,95 @@ namespace MakeGame.Systems
                 : (campfirePlaced
                     ? "설치됨 · 점화 필요 (파이어스타터/라이터)"
                     : $"{CampfireKitName} {Mathf.Min(campfireKit, 1)}/1 · 제작(V) 후 설치(G)");
-            Write(QuestCategory.Settlement, "quest.campfire", "모닥불을 피운다",
+            Write(QuestCategory.Settlement, CampfireQuestId, "모닥불을 피운다",
                 campfireProgress,
                 campfireLit ? 1f : (campfirePlaced ? 0.5f : Mathf.Clamp01(campfireKit) * 0.5f),
                 completed: campfireLit, locked: false, latch: true);
 
-            // 3) 물 증류기. 설치하면 물 걱정이 구조적으로 줄어든다.
+            // 3) 쉼터를 세운다(Lv1). 세우기 전에는 쉼터키트 보유가 곧 진행도다.
+            bool hasShelter = shelter != null;
+            int shelterKit = ProgressionTracker.CountByName(playerInventory, ShelterKitName);
+            Write(QuestCategory.Settlement, ShelterQuestId, "쉼터를 세운다",
+                hasShelter ? "설치 완료" : $"{ShelterKitName} {Mathf.Min(shelterKit, 1)}/1 · 제작(V) 후 설치(G)",
+                hasShelter ? 1f : Mathf.Clamp01(shelterKit),
+                completed: hasShelter, locked: false, latch: true);
+
+            // 4) 첫 탐험. 저장되는 isDiscovered만 본다 - 디버그 전체 지도(F10)로는 완료되지 않는다.
+            CountDiscoveredIslands(out int exploredIslands, out int bigIslands);
+            Write(QuestCategory.Settlement, ExploreQuestId, "다른 섬에 가 본다 (지도 M)",
+                $"고무보트로 이동 · 탐사한 섬 {exploredIslands}곳",
+                exploredIslands > 0 ? 1f : 0f,
+                completed: exploredIslands > 0, locked: false, latch: true);
+
+            // 5) 내 집. 쉼터 반경까지 집으로 치는 Shelter.IsInsideHome이 아니라 직접 지은 방만 인정한다.
+            //    한 번 완료하면 다시 볼 필요가 없으므로 방 탐색을 건너뛴다.
+            bool insideHouse = !latchedComplete.Contains(HouseQuestId) && playerInventory != null
+                && BuildingSystem.IsInsideEnclosedStructure(playerInventory.transform.position);
+            Write(QuestCategory.Settlement, HouseQuestId, "벽과 지붕을 갖춘 집을 짓는다 (건축 B)",
+                "바닥·벽·문·지붕을 짓고 안에 들어간다", 0f,
+                completed: insideHouse, locked: false, latch: true);
+
+            // 6) 물 증류기. 설치하면 물 걱정이 구조적으로 줄어든다.
             bool stillPlaced = WaterStill.Active.Count > 0;
             int stillKit = ProgressionTracker.CountByName(playerInventory, WaterStillKitName);
-            Write(QuestCategory.Settlement, "quest.waterstill", "물 증류기를 설치한다",
-                stillPlaced ? "설치 완료" : $"{WaterStillKitName} {Mathf.Min(stillKit, 1)}/1 · 제작(V) 후 설치(G)",
+            bool needsCraftingLevel = stillKit == 0 && playerSkills != null
+                && playerSkills.GetLevel(SkillType.Craftsmanship) < WaterStillCraftingLevel;
+            string stillProgress = needsCraftingLevel
+                ? $"{WaterStillKitName} 0/1 · 제작 Lv{WaterStillCraftingLevel} 필요"
+                : $"{WaterStillKitName} {Mathf.Min(stillKit, 1)}/1 · 제작(V) 후 설치(G)";
+            Write(QuestCategory.Settlement, WaterStillQuestId, "물 증류기를 설치한다",
+                stillPlaced ? "설치 완료" : stillProgress,
                 stillPlaced ? 1f : Mathf.Clamp01(stillKit),
                 completed: stillPlaced, locked: false, latch: true);
 
-            // 4~5) 집 Lv2 / Lv3 승급.
-            WriteShelterUpgradeQuest(shelter, 2, "quest.shelter2", "쉼터를 오두막으로 올린다 (Lv2)");
-            WriteShelterUpgradeQuest(shelter, 3, "quest.shelter3", "오두막을 집으로 올린다 (Lv3)");
+            // 7) 희귀 재료가 나오는 대형 섬.
+            Write(QuestCategory.Settlement, BigIslandQuestId, "대형 섬을 찾아간다 (지도 M)",
+                "금속조각과 부력통이 있다 · 손도끼를 챙긴다",
+                bigIslands > 0 ? 1f : 0f,
+                completed: bigIslands > 0, locked: false, latch: true);
+
+            // 8) 쉼터 Lv3까지의 승급.
+            WriteShelterUpgradeQuest(shelter);
+        }
+
+        /// <summary>발견한 섬 수(시작 섬 제외)와 그중 대형·특대 섬 수를 센다.</summary>
+        private void CountDiscoveredIslands(out int explored, out int big)
+        {
+            explored = 0;
+            big = 0;
+            if (worldMap == null || worldMap.islands == null)
+                return;
+
+            var islands = worldMap.islands;
+            for (int i = 0; i < islands.Count; i++)
+            {
+                var island = islands[i];
+                if (island == null || !island.isDiscovered || island.isStartingIsland)
+                    continue;
+
+                explored++;
+                if (island.size == IslandSize.Large || island.size == IslandSize.ExtraLarge)
+                    big++;
+            }
+        }
+
+        /// <summary>
+        /// 완료 기록이 없는 저장에서, 뒤쪽 정착 목표가 하나라도 끝나 있으면 잔해, 손도끼, 모닥불도 완료로 본다.
+        /// 손도끼가 닳았거나 불이 꺼진 저장이 첫 단계로 돌아가지 않게 하는 보정이다. 바뀐 것이 있으면 true.
+        /// </summary>
+        private bool BackfillEarlyQuests()
+        {
+            for (int i = 0; i < LaterSettlementQuestIds.Length; i++)
+            {
+                if (!latchedComplete.Contains(LaterSettlementQuestIds[i]))
+                    continue;
+
+                bool changed = latchedComplete.Add(WreckQuestId);
+                changed |= latchedComplete.Add(HatchetQuestId);
+                changed |= latchedComplete.Add(CampfireQuestId);
+                return changed;
+            }
+            return false;
         }
 
         /// <summary>
@@ -392,46 +633,68 @@ namespace MakeGame.Systems
             return best;
         }
 
+        /// <summary>섬에 남는 결말을 지금 고를 수 있고 아직 고르지 않았는지 여부.</summary>
+        private static bool CanChooseStay()
+        {
+            var ending = EndingChecker.Active;
+            return ending != null && !ending.HasSeenEnding(EndingKind.Stay)
+                && ending.GetStayBlocker(FindPrimaryShelter()) == null;
+        }
+
         /// <summary>
-        /// 집 승급 퀘스트 한 줄. 진행도는 Shelter가 이미 들고 있는 승급 재료 목록
+        /// 쉼터 Lv3를 끝낸 줄의 진행 문구. 섬에 남는 결말까지 무엇이 남았는지 이어서 알려준다
+        /// (할 일 창의 줄 수가 화면 높이 한계에 가까워 새 줄을 더하지 않는다).
+        /// </summary>
+        private static string DescribeStay(Shelter shelter)
+        {
+            string reached = $"Lv{shelter.level} 도달";
+            var ending = EndingChecker.Active;
+            if (ending == null)
+                return reached;
+            if (ending.HasSeenEnding(EndingKind.Stay))
+                return $"{reached} · 섬에 남기로 했다";
+
+            string blocker = ending.GetStayBlocker(shelter);
+            return blocker == null
+                ? $"{reached} · 섬에 남을 수 있다 (쉼터에서 Shift+E)"
+                : $"{reached} · 섬에 남으려면: {blocker}";
+        }
+
+        /// <summary>
+        /// 쉼터 승급(Lv2 → Lv3) 목표 한 줄. 진행도는 Shelter가 이미 들고 있는 승급 재료 목록
         /// (level2Requirements / level3Requirements)과 소지품 개수를 대조해 만든다 - 재료 표를
         /// 이 파일에 다시 적지 않는다(적으면 Shelter가 바뀔 때 조용히 어긋난다).
-        /// 지금 바로 지을 수 있는 단계(shelter.level + 1)일 때는 Shelter.DescribeNextBuildAction이
-        /// 만든 문구를 그대로 쓴다 - 상호작용 프롬프트와 퀘스트 창이 다른 말을 하지 않게 하려는 것이다.
+        /// 문구는 Shelter.DescribeNextBuildAction이 만든 것을 그대로 쓴다 - 상호작용 프롬프트와
+        /// 퀘스트 창이 다른 말을 하지 않게 하려는 것이다.
         /// </summary>
-        private void WriteShelterUpgradeQuest(Shelter shelter, int targetLevel, string id, string title)
+        private void WriteShelterUpgradeQuest(Shelter shelter)
         {
+            const string Title = "쉼터를 집으로 키운다 (Lv3)";
+            const int TargetLevel = 3;
+
             if (shelter == null)
             {
-                Write(QuestCategory.Settlement, id, title, "쉼터를 먼저 세워야 한다", 0f,
+                Write(QuestCategory.Settlement, ShelterUpQuestId, Title, "쉼터를 먼저 세워야 한다", 0f,
                     completed: false, locked: true, latch: true);
                 return;
             }
 
-            if (shelter.level >= targetLevel)
+            if (shelter.level >= TargetLevel)
             {
-                Write(QuestCategory.Settlement, id, title, $"Lv{shelter.level} 도달", 1f,
+                Write(QuestCategory.Settlement, ShelterUpQuestId, Title, DescribeStay(shelter), 1f,
                     completed: true, locked: false, latch: true);
                 return;
             }
 
-            var requirements = targetLevel == 2 ? shelter.level2Requirements : shelter.level3Requirements;
-            float fraction = MaterialFraction(requirements);
-
-            // 아직 앞 레벨이 안 끝났으면 이 줄은 "대기"다. 재료 문구까지 띄우면 지금 모아야 할 것과
-            // 나중에 모아야 할 것이 섞여 읽힌다.
-            if (shelter.level + 1 != targetLevel)
-            {
-                Write(QuestCategory.Settlement, id, title, $"Lv{targetLevel - 1} 먼저", fraction,
-                    completed: false, locked: true, latch: true);
-                return;
-            }
+            // 막대는 Lv1 = 0에서 Lv3 = 1까지다. 지금 올릴 단계의 재료 충족률이 그 안을 채운다.
+            var requirements = shelter.level <= 1 ? shelter.level2Requirements : shelter.level3Requirements;
+            float fraction = (Mathf.Max(0, shelter.level - 1) + MaterialFraction(requirements)) / (TargetLevel - 1);
 
             string detail = shelter.DescribeNextBuildAction(playerInventory);
             if (string.IsNullOrEmpty(detail))
                 detail = DescribeMissingMaterials(requirements);
 
-            Write(QuestCategory.Settlement, id, title, detail, fraction,
+            Write(QuestCategory.Settlement, ShelterUpQuestId, Title, detail, fraction,
                 completed: false, locked: false, latch: true);
         }
 
@@ -495,8 +758,7 @@ namespace MakeGame.Systems
         ///
         /// [퀘스트 id 교체] 예전 3줄(quest.boat1/2/3)은 3단계 도면-작업대 시스템의 단계였다.
         /// 그 시스템이 사라졌으므로 뗏목 기반 3줄(quest.raft.tiles / quest.raft.rig / quest.raft.supply)로
-        /// 바꿨다. **세이브 영향 없음** - 완료 래치(latchedComplete)는 이 컴포넌트의 메모리에만 있고
-        /// SaveData에 퀘스트 필드가 하나도 없다(확인 완료). 옛 id는 그냥 다시 등장하지 않을 뿐이다.
+        /// 바꿨다. 지금은 완료 래치가 저장되므로(SaveData.completedQuestIds) 이 id들을 바꾸지 않는다.
         /// </summary>
         private void BuildVoyageQuests()
         {
@@ -518,42 +780,47 @@ namespace MakeGame.Systems
                     : oceanRoute ? $"재료 {aircraftPercent}%"
                     : "먼저 특대 섬 항로를 연다 - 대양 규격 뗏목 + 모터",
                 aircraftPercent / 100f,
-                completed: aircraftDone, locked: aircraftRepair == null || !oceanRoute, latch: true);
+                completed: aircraftDone, locked: aircraftRepair == null || !oceanRoute, latch: true, optional: true);
 
-            BuildBossQuests();
+            BuildBossQuest();
         }
 
         /// <summary>
-        /// [엔드게임 보스] 보스 3종 체크리스트. 항해 묶음의 맨 아래에 둔다 - 이 셋은 탈출의
+        /// [엔드게임 보스] 보스 3종의 전리품을 한 줄로 보여 준다. 항해 묶음의 맨 아래에 둔다 - 탈출의
         /// **전제**가 아니라 탈출에 얹는 선택 목표이고(세 번째 엔딩 "정복"의 조건),
-        /// 뗏목/경비행기보다 먼저 손댈 일이 없기 때문이다.
+        /// 뗏목/경비행기보다 먼저 손댈 일이 없기 때문이다. 한 줄로 묶은 것은 할 일 창에 스크롤이 없어서다.
         ///
         /// 진행도 문구가 곧 공략 힌트다("섬에서 먼 외해" 등) - 이 게임에는 보스를 안내하는 다른
         /// 수단이 없고(미니맵에 표시하지 않는다), 바다는 40km²라 힌트가 없으면 찾을 방법이 없다.
+        /// 그래서 아직 전리품을 못 얻은 첫 보스의 이름과 위치를 적는다.
         ///
         /// **래치하지 않는다**(latch: false). 보스 진행도는 이미 영구 상태(BossCreature의 static +
         /// 세이브 필드)라 래치가 더 줄 것이 없고, 오히려 F9 불러오기로 진행도가 되감겼을 때
         /// 래치가 남아 "잡지 않은 보스가 완료로 표시되는" 거짓말이 된다.
         /// </summary>
-        private void BuildBossQuests()
+        private void BuildBossQuest()
         {
+            int trophies = 0;
+            int next = -1;
             for (int kind = 0; kind < BossCreature.KindCount; kind++)
             {
-                bool defeated = BossCreature.IsDefeated(kind);
-                bool hasTrophy = BossCreature.HasTrophy(kind);
-
-                string progress = hasTrophy
-                    ? "전리품 확보"
-                    : (defeated
-                        ? $"처치 완료 · {BossCreature.GetTrophyName(kind)} 수거 전"
-                        : BossLocationHints[kind]);
-
-                Write(QuestCategory.Voyage, "quest.boss." + kind,
-                    $"{BossCreature.GetDisplayName(kind)}를 물리치고 전리품을 얻는다 (선택)",
-                    progress,
-                    hasTrophy ? 1f : (defeated ? 0.5f : 0f),
-                    completed: hasTrophy, locked: false, latch: false);
+                if (BossCreature.HasTrophy(kind))
+                    trophies++;
+                else if (next < 0)
+                    next = kind;
             }
+
+            string progress = $"전리품 {trophies}/{BossCreature.KindCount}";
+            if (next >= 0)
+            {
+                progress += BossCreature.IsDefeated(next)
+                    ? $" · {BossCreature.GetDisplayName(next)} - 처치 완료, {BossCreature.GetTrophyName(next)} 수거 전"
+                    : $" · {BossCreature.GetDisplayName(next)} - {BossLocationHints[next]}";
+            }
+
+            Write(QuestCategory.Voyage, "quest.bosses", "수중 보스의 전리품을 모은다 (선택)",
+                progress, (float)trophies / BossCreature.KindCount,
+                completed: next < 0, locked: false, latch: false, optional: true);
         }
 
         /// <summary>보스가 어디에 있는지 알려 주는 한 줄(배치 규칙은 BossSpawner가 정한다).</summary>
@@ -649,8 +916,8 @@ namespace MakeGame.Systems
             // 모터 문구를 여기 붙이는 이유: 대양 규격은 귀환 엔딩 자격일 뿐이고, 특대 섬 해류는
             // 거기에 모터까지 달려야 뚫린다(IslandTravel). 두 조건이 다르다는 것을 이 줄에서 알린다.
             string doneDetail = raft.HasPart(RaftPart.Motor)
-                ? "출항 준비 완료 — 비축 물자를 채워라"
-                : "출항 준비 완료 — 비축 물자를 채워라 (특대 섬으로 가려면 모터가 더 필요하다)";
+                ? "비축 물자를 채우고 뗏목에서 Shift+E로 출항"
+                : "비축 물자를 채우고 뗏목에서 Shift+E로 출항 (특대 섬은 모터 필요)";
 
             Write(QuestCategory.Voyage, Id, title,
                 done ? doneDetail : $"바닥판 {tiles}/{target}칸 · {raft.DescribeState()}",
@@ -685,7 +952,7 @@ namespace MakeGame.Systems
         /// 화면상 아무 차이도 만들지 않는다(SurvivalHudUI가 쓰는 것과 같은 절약 규칙).
         /// </summary>
         private void Write(QuestCategory category, string id, string title, string progress, float fraction,
-            bool completed, bool locked, bool latch)
+            bool completed, bool locked, bool latch, bool optional = false)
         {
             if (latch)
             {
@@ -727,6 +994,7 @@ namespace MakeGame.Systems
             entry.fraction = fraction;
             entry.completed = completed;
             entry.locked = locked;
+            entry.optional = optional;
         }
     }
 }

@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc03dbb5ea3a2a44ea5624a49b0aa223, type: 3}
+  m_Name: Recipe_다이너마이트
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
+  recipeName: 다이너마이트
+  description: "모아 둔 화약을 야자잎으로 감싸 던질 수 있게 만든다. (제작대 필요)"
+  requiredMaterials:
+  - item: {fileID: 11400000, guid: d5f5f8a22170c2d68a2711e69f6dc25f, type: 2}
+    quantity: 3
+  - item: {fileID: 11400000, guid: 3f55ff4a55f7414b891a323c5e7c303a, type: 2}
+    quantity: 2
+  resultItem: {fileID: 11400000, guid: a15d61228e9c6c687b891c4f3df8adab, type: 2}
+  resultQuantity: 1
+  requiredSkill: 1
+  requiredSkillLevel: 3
+  experienceReward: 24

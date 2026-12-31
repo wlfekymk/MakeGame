@@ -23,10 +23,10 @@ namespace MakeGame.Systems
         /// </summary>
         private static readonly string[] PartMeshNames =
         {
-            "airliner_hull",   // 흰 동체·날개·꼬리
-            "airliner_dark",   // 엔진·파편·절단면
-            "airliner_stripe", // 빨간 리버리
-            "airliner_window", // 창
+            "airliner_hull",   // 겉면 전부(그림 airliner_skin)
+            "airliner_dark",   // 바닥·엔진 속·부러진 쇠
+            "airliner_inner",  // 안쪽 벽·뼈대·짐칸
+            "airliner_window", // 유리
             "airliner_soot",   // 지면 그을음
         };
 
@@ -66,15 +66,25 @@ namespace MakeGame.Systems
             probeFrame = -1;
             probeAttempts = 0;
             probeWarned = false;
+            skin = null;
+            Side = -1f;
         }
 
         /// <summary>
         /// 콜라이더/연기 위치의 정렬 오프셋. 모델 빌드 단계에서 파츠 배치 좌표(로컬)를 최종 메시
         /// 좌표로 옮기며 생긴 값이라, 명세의 로컬 center에 이 값을 더해야 메시와 정확히 겹친다.
-        /// v2 모델(실물급 37×9.6×39m) 재제작으로 값이 갱신됐다 - 메시를 다시 구우면 이 값과
+        /// v2 모델(실물급 37×9.6×39m, v3도 같은 오프셋을 상수로 지킨다) 재제작으로 값이 갱신됐다 - 메시를 다시 구우면 이 값과
         /// 콜라이더 표도 같이 갱신해야 한다.
         /// </summary>
         private static readonly Vector3 AlignOffset = new Vector3(2.8246f, 0f, -2.8362f);
+
+        /// <summary>
+        /// 화면에 보이는 잔해의 좌우. 아래 표의 좌표는 모델 파일 기준인데 Unity의 OBJ 임포터는 X를 뒤집으므로,
+        /// 뒤집혔으면 -1이고 충돌 상자, 수거 지점, 연기의 X를 함께 뒤집는다. 예전에는 뒤집지 않아서 보이는 동체와
+        /// 충돌 상자가 5.6m 어긋나, 동체를 뚫고 지나가고 빈 땅에서 막혔다.
+        /// 떨어져 나간 왼쪽 날개 때문에 파일의 잔해는 -X로 치우쳐 있다(OpeningSequence와 같은 판정).
+        /// </summary>
+        public static float Side { get; private set; } = -1f;
 
         /// <summary>시각+콜라이더+연기를 이미 만들었는지(1회 빌드 가드). 시각 전용이라 세이브와 무관하다.</summary>
         private bool built = false;
@@ -109,6 +119,8 @@ namespace MakeGame.Systems
 
             built = true;
             enabled = false;
+            Mesh whole = mergedMesh != null ? mergedMesh : partMeshes[0];
+            Side = whole.bounds.center.x <= 0f ? 1f : -1f;
 
             var root = new GameObject("AirlinerWreckVisual");
             root.transform.SetParent(transform, false);
@@ -188,28 +200,43 @@ namespace MakeGame.Systems
             return complete;
         }
 
+        private static Material skin;
+
+        /// <summary>모델 파일의 좌표를 화면에 보이는 쪽에 맞춘다.</summary>
+        private static Vector3 Place(Vector3 fileLocal)
+        {
+            Vector3 p = fileLocal + AlignOffset;
+            return new Vector3(p.x * Side, p.y, p.z);
+        }
+
+        /// <summary>좌우가 뒤집히면 앞뒤축과 위축 둘레의 회전도 반대가 된다.</summary>
+        private static Quaternion Turn(Quaternion fileRotation)
+        {
+            return Side > 0f ? fileRotation : new Quaternion(fileRotation.x, -fileRotation.y, -fileRotation.z, fileRotation.w);
+        }
+
         private static void BuildVisualParts(Transform root)
         {
-            // [사용자 피드백 "회색이다"] 팔레트 명도 변주(SalvageMetal 기반)를 버리고 명시 색으로 -
-            // 흰 동체 + 빨간 리버리가 여객기의 정체성이라 다른 잔해와의 팔레트 통일보다 우선한다.
-            Color hull = new Color(0.92f, 0.93f, 0.94f);   // 흰 동체
+            // 흰 동체, 빨간 띠, 창틀, 그을음은 겉면 그림 한 장에 있다(Tools/textures/make_airliner.py).
+            if (skin == null)
+                skin = BuildPieceVisualBuilder.CreateSurfaceMaterial(Color.white, "airliner_skin", Vector2.one, 0f, 0.28f);
             Color dark = new Color(0.24f, 0.26f, 0.28f);   // 엔진·파편·절단면
-            Color stripe = new Color(0.68f, 0.13f, 0.11f); // 빨간 리버리
+            Color inner = new Color(0.50f, 0.51f, 0.43f);  // 안쪽 벽과 뼈대의 바탕칠
             Color window = new Color(0.08f, 0.10f, 0.13f); // 창
             Color soot = new Color(0.05f, 0.05f, 0.05f);   // 지면 그을음
 
-            // 머티리얼은 전부 월드 공유 캐시에서 받는다(여기서 새로 만들지 않는다 - CreateMeshPart 주석).
+            // 겉면 말고는 월드 공유 캐시에서 받는다(여기서 새로 만들지 않는다 - CreateMeshPart 주석).
             Material[] materials =
             {
-                ResourceVisualLibrary.GetMaterial(hull, "metal"),
+                skin,
                 ResourceVisualLibrary.GetMaterial(dark, "metal"),
-                ResourceVisualLibrary.GetMaterial(stripe, "metal"),
+                ResourceVisualLibrary.GetMaterial(inner, "metal"),
                 ResourceVisualLibrary.GetMaterial(window, "noise"),
                 ResourceVisualLibrary.GetMaterial(soot, "noise"),
             };
 
             // 병합 임포트 경로면 렌더러 하나 + 머티리얼 배열, 아니면 파트별 렌더러 하나씩.
-            // 서브메시 순서는 OBJ의 `o` 순서(hull, dark, stripe, window, soot)를 따른다 -
+            // 서브메시 순서는 OBJ의 `o` 순서(hull, dark, inner, window, soot)를 따른다 -
             // airliner.py의 objs 순서가 그 근거다.
             ResourceVisualLibrary.BuildMultiPartVisual(root, "airliner_body", mergedMesh,
                 PartMeshNames, partMeshes, materials);
@@ -237,8 +264,8 @@ namespace MakeGame.Systems
                 new Vector3(0.4f, 2.9f, 14.4f), Quaternion.identity);
             AddBoxCollider(root, "cabin_ceiling_front", new Vector3(0f, 4.05f, 9.4f),
                 new Vector3(3.2f, 0.5f, 14.4f), Quaternion.identity);
-            AddBoxCollider(root, "nose_block", new Vector3(0f, 1.35f, 19.3f),
-                new Vector3(2.6f, 2.6f, 3.6f), Quaternion.identity);
+            AddBoxCollider(root, "nose_block", new Vector3(0f, 1.75f, 19.0f),
+                new Vector3(2.6f, 2.9f, 3.6f), Quaternion.identity);
 
             // 후방 객실(yaw 24도로 꺾여 나뒹군 동체): 같은 바닥/벽/천장 구성 + 꼬리 막음 + 수직 꼬리날개.
             AddBoxCollider(root, "cabin_floor_rear", new Vector3(-6.93f, 0.43f, -6.12f),
@@ -272,8 +299,8 @@ namespace MakeGame.Systems
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = localCenter + AlignOffset;
-            go.transform.localRotation = localRotation;
+            go.transform.localPosition = Place(localCenter);
+            go.transform.localRotation = Turn(localRotation);
             go.transform.localScale = Vector3.one;
 
             var box = go.AddComponent<BoxCollider>();
@@ -406,8 +433,8 @@ namespace MakeGame.Systems
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = localCenter + AlignOffset;
-            go.transform.localRotation = localRotation;
+            go.transform.localPosition = Place(localCenter);
+            go.transform.localRotation = Turn(localRotation);
             go.transform.localScale = Vector3.one;
 
             var box = go.AddComponent<BoxCollider>();
@@ -434,9 +461,10 @@ namespace MakeGame.Systems
             AddSmoke(root, new Vector3(-3.4f, 1.7f, 4.6f));   // 뜯긴 엔진
         }
 
+        /// <summary>연기 하나. 좌표는 콜라이더와 같은 파일 기준 값이다.</summary>
         private static void AddSmoke(Transform root, Vector3 localPosition)
         {
-            var smoke = EffectBuilder.CreateWreckSmoke(root, localPosition + AlignOffset);
+            var smoke = EffectBuilder.CreateWreckSmoke(root, Place(localPosition));
             if (smoke != null)
                 smoke.Play();
         }
@@ -447,7 +475,7 @@ namespace MakeGame.Systems
 
         /// <summary>
         /// 수색 지급표: (레지스트리 itemName, 개수). 이름은 전부 ItemDataRegistry에 실재하는
-        /// 에셋으로 확인했다(Item_천조각/Item_금속조각/Item_비상식량/Item_생수.asset).
+        /// 에셋으로 확인했다(천조각/금속조각/비상식량/생수/옥수수씨앗/토마토씨앗).
         /// 표 형식은 내부 수거 지점(AirlinerSalvagePoint.LootEntry)과 공용이다.
         /// </summary>
         private static readonly AirlinerSalvagePoint.LootEntry[] SalvageTable =
@@ -456,6 +484,9 @@ namespace MakeGame.Systems
             new AirlinerSalvagePoint.LootEntry("금속조각", 3),
             new AirlinerSalvagePoint.LootEntry("비상식량", 2),
             new AirlinerSalvagePoint.LootEntry("생수", 2),
+            // 승객의 짐에서 나온 씨앗 봉투. 섬에 없는 작물이라 여기서만 처음 얻고, 그 뒤로는 거둔 것에서 받는다.
+            new AirlinerSalvagePoint.LootEntry("옥수수씨앗", 2),
+            new AirlinerSalvagePoint.LootEntry("토마토씨앗", 2),
         };
 
         /// <summary>

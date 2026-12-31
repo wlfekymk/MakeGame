@@ -53,13 +53,14 @@ namespace MakeGame.UI
         private Text invertYLabel;
         private Button difficultyButton;
         private Text difficultyLabel;
+        private Text graphicsLabel;
 
         // 세이브 슬롯 선택(플레이 중 F5/F9가 어느 슬롯에 걸리는지를 여기서 바꾼다).
         private Button[] slotButtons;
         private Text[] slotButtonLabels;
 
-        private static readonly Color SlotIdleColor = new Color(0.20f, 0.26f, 0.24f, 1f);
-        private static readonly Color SlotSelectedColor = new Color(0.25f, 0.55f, 0.3f, 1f);
+        private static readonly Color SlotIdleColor = UITheme.ButtonIdle;
+        private static readonly Color SlotSelectedColor = UITheme.SlotInUse;
 
         // ── 조작키 안내 ────────────────────────────────────────────────────────────────────────
         // [game-designer 지적] 이 게임의 키는 9개가 넘는데(E/R/C/G/Tab/V/M/F/LCtrl/Space/Esc)
@@ -182,7 +183,9 @@ namespace MakeGame.UI
                 backdrop, "SettingsBox",
                 anchorMin: new Vector2(0.5f, 0.5f), anchorMax: new Vector2(0.5f, 0.5f),
                 offsetMin: new Vector2(-280f, -350f), offsetMax: new Vector2(280f, 350f),
-                color: new Color(0f, 0f, 0f, 0.85f));
+                color: UIBuilder.WindowBackgroundColor);
+            UIBuilder.ApplyRounded(box.GetComponent<Image>());
+            UIBuilder.ApplyDriftwoodPanel(box.GetComponent<Image>(), slim: false);
 
             var vlg = box.gameObject.AddComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(24, 24, 20, 20);
@@ -198,9 +201,9 @@ namespace MakeGame.UI
             sfxValueLabel.gameObject.AddComponent<LayoutElement>().minHeight = 22f;
 
             sfxSlider = UIBuilder.CreateSlider(box, "SfxSlider", 0f, 1f, 0f,
-                trackColor: new Color(1f, 1f, 1f, 0.15f),
-                fillColor: new Color(0.35f, 0.65f, 0.4f, 1f),
-                handleColor: Color.white);
+                trackColor: UITheme.SliderTrack,
+                fillColor: UITheme.SliderFill,
+                handleColor: UITheme.TextPrimary);
             sfxSlider.gameObject.AddComponent<LayoutElement>().minHeight = 24f;
             sfxSlider.onValueChanged.AddListener(OnSfxSliderChanged);
 
@@ -208,9 +211,9 @@ namespace MakeGame.UI
             bgmValueLabel.gameObject.AddComponent<LayoutElement>().minHeight = 22f;
 
             bgmSlider = UIBuilder.CreateSlider(box, "BgmSlider", 0f, 1f, 0f,
-                trackColor: new Color(1f, 1f, 1f, 0.15f),
-                fillColor: new Color(0.35f, 0.65f, 0.4f, 1f),
-                handleColor: Color.white);
+                trackColor: UITheme.SliderTrack,
+                fillColor: UITheme.SliderFill,
+                handleColor: UITheme.TextPrimary);
             bgmSlider.gameObject.AddComponent<LayoutElement>().minHeight = 24f;
             bgmSlider.onValueChanged.AddListener(OnBgmSliderChanged);
 
@@ -223,13 +226,13 @@ namespace MakeGame.UI
             sensitivitySlider = UIBuilder.CreateSlider(box, "SensitivitySlider",
                 GameSettings.MinMouseSensitivity, GameSettings.MaxMouseSensitivity,
                 GameSettings.DefaultMouseSensitivity,
-                trackColor: new Color(1f, 1f, 1f, 0.15f),
-                fillColor: new Color(0.35f, 0.65f, 0.4f, 1f),
-                handleColor: Color.white);
+                trackColor: UITheme.SliderTrack,
+                fillColor: UITheme.SliderFill,
+                handleColor: UITheme.TextPrimary);
             sensitivitySlider.gameObject.AddComponent<LayoutElement>().minHeight = 24f;
             sensitivitySlider.onValueChanged.AddListener(OnSensitivitySliderChanged);
 
-            // ── Y축 반전 · 난이도 (버튼 두 개를 한 줄에) ─────────────────────────────────────
+            // ── Y축 반전 · 난이도 · 그래픽 (버튼 세 개를 한 줄에) ─────────────────────────────────────
             var optionRow = CreateRow(box, "OptionRow", 34f);
 
             invertYButton = UIBuilder.CreateButton(optionRow, "InvertYButton", "", ToggleInvertY);
@@ -241,6 +244,10 @@ namespace MakeGame.UI
             difficultyLabel = difficultyButton.GetComponentInChildren<Text>();
             if (difficultyLabel != null)
                 difficultyLabel.fontSize = 14;
+
+            graphicsLabel = UIBuilder.CreateButton(optionRow, "GraphicsButton", "", ToggleGraphics).GetComponentInChildren<Text>();
+            if (graphicsLabel != null)
+                graphicsLabel.fontSize = 14;
 
             // ── 세이브 슬롯 ────────────────────────────────────────────────────────────────
             // 플레이 중에도 바꿀 수 있어야 한다 - F5/F9가 어느 슬롯에 걸리는지가 이 값이다.
@@ -273,7 +280,7 @@ namespace MakeGame.UI
 
             controlsLabel = UIBuilder.CreateText(box, "ControlsBody", "", 12,
                 new Color(0.85f, 0.85f, 0.85f, 1f), TextAnchor.UpperLeft);
-            controlsLabel.lineSpacing = 1.25f;
+            controlsLabel.lineSpacing = 1.1f; // 한글 글꼴의 줄 높이가 커서 1.25면 아래 버튼을 덮는다
             controlsLabel.gameObject.AddComponent<LayoutElement>().minHeight = 235f;
 
             var closeButton = UIBuilder.CreateButton(box, "CloseButton", "닫기", Close);
@@ -339,7 +346,14 @@ namespace MakeGame.UI
             RefreshOptionLabels();
         }
 
-        /// <summary>Y축 반전/난이도 버튼의 글자를 현재 값으로 다시 쓴다.</summary>
+        /// <summary>그래픽 단계를 높음과 낮음 사이에서 바꾼다. 다시 시작하지 않아도 바로 적용된다.</summary>
+        private void ToggleGraphics()
+        {
+            GameSettings.Graphics = GameSettings.Graphics == GraphicsQuality.Low ? GraphicsQuality.High : GraphicsQuality.Low;
+            RefreshOptionLabels();
+        }
+
+        /// <summary>Y축 반전/난이도/그래픽 버튼의 글자를 현재 값으로 다시 쓴다.</summary>
         private void RefreshOptionLabels()
         {
             if (invertYLabel != null)
@@ -347,6 +361,9 @@ namespace MakeGame.UI
 
             if (difficultyLabel != null)
                 difficultyLabel.text = "난이도: " + GameSettings.DifficultyLabel(GameSettings.Difficulty);
+
+            if (graphicsLabel != null)
+                graphicsLabel.text = GameSettings.Graphics == GraphicsQuality.Low ? "그래픽: 낮음" : "그래픽: 높음";
         }
 
         /// <summary>
@@ -362,7 +379,7 @@ namespace MakeGame.UI
 
         /// <summary>
         /// 슬롯 버튼 3개의 글자(슬롯 번호 + 저장 유무)와 선택 표시를 다시 그린다.
-        /// 파일 존재 검사만 하므로(요약을 읽지 않는다) 창을 열 때와 슬롯을 바꿀 때만 도는 이 경로에서는 충분히 싸다.
+        /// 이어할 수 있는지 알려고 저장 파일을 읽으므로, 창을 열 때와 슬롯을 바꿀 때만 부른다.
         /// </summary>
         private void RefreshSlotButtons()
         {
@@ -376,7 +393,7 @@ namespace MakeGame.UI
                 bool hasSave = SaveLoadController.SlotHasSave(slot);
 
                 if (slotButtonLabels[i] != null)
-                    slotButtonLabels[i].text = $"슬롯 {slot}\n{(hasSave ? "저장됨" : "비었음")}";
+                    slotButtonLabels[i].text = $"슬롯 {slot}\n{(!hasSave ? "비었음" : SaveLoadController.SlotCanLoad(slot) ? "저장됨" : "이어하기 불가")}";
 
                 var background = slotButtons[i] != null ? slotButtons[i].GetComponent<Image>() : null;
                 if (background != null)
@@ -455,15 +472,16 @@ namespace MakeGame.UI
             KeyCode fishing = playerController != null ? playerController.fishingKey : KeyCode.Z;
 
             controlsBuilder.Clear();
-            controlsBuilder.Append("이동 WASD · 시점 마우스 · 점프 Space\n");
-            controlsBuilder.Append('[').Append(interact.ToString()).Append("] 상호작용 / 공격(무기 필요)\n");
+            controlsBuilder.Append("이동 WASD · 달리기: 이동 중 왼쪽 Shift · 시점 마우스 · 점프 Space\n");
+            controlsBuilder.Append('[').Append(interact.ToString()).Append("] 상호작용    [좌클릭] 공격 (길게 눌러 세게)    [휠] 무기 바꾸기\n");
             // [전투 확장] 회피와 투척은 상호작용/공격 바로 아래에 둔다 - 셋 다 "곰을 만났을 때 쓰는 것"이라
             // 한 덩어리로 읽혀야 한다. 투척은 마우스 버튼이 주력이고 T는 보조라 마우스를 먼저 적는다
             // (throwMouseButton이 음수면 마우스 투척이 꺼진 상태이므로 보조 키만 적는다).
-            controlsBuilder.Append('[').Append(dodge.ToString()).Append("] 회피 구르기    ");
+            controlsBuilder.Append('[').Append(dodge.ToString()).Append("] 회피 (잠수 중에는 대시)    ");
             if (throwMouse >= 0)
                 controlsBuilder.Append('[').Append(DescribeMouseButton(throwMouse)).Append("]/");
-            controlsBuilder.Append('[').Append(throwAlt.ToString()).Append("] 창 투척(창 필요)\n");
+            controlsBuilder.Append('[').Append(throwAlt.ToString()).Append("] 창 투척(창 필요)    [")
+                .Append(DynamiteSystem.ThrowKey.ToString()).Append("] 다이너마이트 투척\n");
             controlsBuilder.Append('[').Append(consume.ToString()).Append("] 섭취 · 치료    [")
                 .Append(cook.ToString()).Append("] 조리    [").Append(place.ToString()).Append("] 설치\n");
             // [낚시] 한 키로 "던지기 → 입질 때 챔질" 두 단계를 다 하므로 그 사실까지 한 줄에 적는다.
@@ -476,14 +494,17 @@ namespace MakeGame.UI
             // [B24] 퀘스트 창. 지도 설명도 함께 고쳤다 - 배치 21에서 섬 목록 패널이 전체 지도로 흡수돼
             // "섬 목록 / 이동"은 더 이상 존재하지 않는 창을 가리키고 있었다.
             controlsBuilder.Append('[').Append(quest.ToString()).Append("] 퀘스트 (할 일)    [")
-                .Append(build.ToString()).Append("] 건축\n");
+                .Append(build.ToString()).Append("] 건축");
+            if (PetSystem.Instance != null)
+                controlsBuilder.Append("    [").Append(PetSystem.Instance.feedKey.ToString()).Append("] 동물에게 먹이 (누르고 있기)");
+            controlsBuilder.Append('\n');
             // [B25] 건축 모드는 조작이 따로 놀아서 한 줄을 더 준다.
-            controlsBuilder.Append("건축 중 — 1~4 부품 · 휠/[Q] 회전 · 좌클릭 설치 · 우클릭 철거\n");
+            controlsBuilder.Append("건축 중 — 1~8 부품 · 휠/[Q] 회전 · 좌클릭 설치 · 우클릭 철거\n");
             // 수영은 지상 조작과 키가 겹쳐(Space) 따로 묶어주지 않으면 오해를 산다.
             // [0.2.22] 보조 잠수 키 병기 - "잠수 키가 안 된다" 보고의 견고책(PlayerController 주석).
             KeyCode diveAlt = playerController != null ? playerController.diveKeyAlt : KeyCode.LeftShift;
             controlsBuilder.Append("수영 중 — Space 떠오르기 · [").Append(dive.ToString())
-                .Append("]/[").Append(diveAlt.ToString()).Append("] 잠수\n");
+                .Append("]/[").Append(diveAlt.ToString()).Append("] 잠수 · 물속에서는 보는 쪽으로\n");
 
             // [슬롯 3개] 저장/불러오기가 **어느 슬롯에 걸리는지**까지 같이 적는다 - 슬롯이 생기고 나서
             // 가장 위험한 오해가 "F5를 눌렀는데 다른 판에 덮어썼다"이기 때문이다.

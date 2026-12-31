@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 약초
   description: "밭에서 기른 쓴 잎. 그대로 먹을 수는 없지만 짓이겨 천에 싸면 독을 빨아내는 약이 된다."
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: 16ccd3633fb42d4e11ecb3352b1140db, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

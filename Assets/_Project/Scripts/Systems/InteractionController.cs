@@ -87,7 +87,11 @@ namespace MakeGame.Systems
         private void InteractWithTarget()
         {
             if (!TryGetLookTarget(out GameObject target))
+            {
+                // 적의 몸 안에 들어와 있으면 조준선이 아무것도 맞히지 못한다. 가까운 적이 있으면 친다.
+                PlayerCombat.Active?.AttackIfEnemyNear();
                 return;
+            }
 
             // 보관 상자: 조준하고 누르면 보관 창(ChestUI)이 열린다. 자식 파츠(뚜껑·손잡이 등)에 레이가
             // 맞아도 같은 상자로 이어지도록 GetComponentInParent를 쓴다(자식 파츠에 콜라이더가 붙는 구성 대응).
@@ -109,6 +113,15 @@ namespace MakeGame.Systems
             if (creature != null)
             {
                 creature.TryHunt(inventory, skills);
+                return;
+            }
+
+            // 내 애완동물: 따라오기와 기다리기를 바꾼다. 먹이 주기는 PetSystem이 따로 맡는다.
+            var pet = target.GetComponent<PetCompanion>();
+            if (pet != null)
+            {
+                pet.SetFollowing(!pet.Following);
+                AudioManager.Instance?.PlayPickup();
                 return;
             }
 
@@ -148,6 +161,15 @@ namespace MakeGame.Systems
                 return;
             }
 
+            // 잔해 어디를 뒤지든 아직 못 찾은 칼이 함께 나온다. 칼이 꽂힌 가방이면 거기서 끝낸다.
+            var wreckKnife = target.GetComponentInParent<WreckKnife>();
+            if (wreckKnife != null)
+            {
+                wreckKnife.TryTake(inventory);
+                if (wreckKnife.IsCase(target))
+                    return;
+            }
+
             // 여객기 내부 부품 수거 지점: 1회 한정 부품 수거. **반드시 AirlinerWreck 분기보다 먼저**
             // 검사해야 한다 - 수거 지점은 잔해 시각 루트의 자식이라, 아래 AirlinerWreck의
             // GetComponentInParent가 먼저 돌면 지점 콜라이더를 조준해도 부모 잔해 수색으로 흡수돼
@@ -171,7 +193,7 @@ namespace MakeGame.Systems
             var hazard = target.GetComponent<HazardSource>();
             if (hazard != null)
             {
-                hazard.TryAttack(inventory, skills);
+                PlayerCombat.Active?.Attack();
                 return;
             }
 
@@ -182,6 +204,10 @@ namespace MakeGame.Systems
             var shelter = target.GetComponent<Shelter>();
             if (shelter != null)
             {
+                // [섬에 남는 결말] Shift를 함께 누르고 조건이 찼을 때만 가로챈다. 아니면 아래 기존 동작 그대로다.
+                if (EndingChecker.Active != null && EndingChecker.Active.TryStayFromInput(shelter))
+                    return;
+
                 if (!shelter.TrySleep(survivalClock, survivalStats))
                     shelter.TryBuildNext(inventory);
                 return;
@@ -200,6 +226,12 @@ namespace MakeGame.Systems
                 building.TryUpgradePiece(target.transform, inventory);
                 return;
             }
+
+            // [출항] 뗏목(조타 자리 포함)을 보고 Shift+E면 배 엔딩을 고른 것이다. 조건이 모자라면
+            // 아래의 원래 동작(조종·제작 창)으로 이어진다.
+            var raft = target.GetComponentInParent<RaftStructure>();
+            if (raft != null && EndingChecker.Active != null && EndingChecker.Active.TryDepartFromInput(raft))
+                return;
 
             // [뗏목 항해] 조타 자리(고물 뒤편 트리거 상자)를 조준한 E는 **조종 시작**이다.
             // 반드시 바로 아래 뗏목 제작 분기보다 **먼저** 와야 한다 - 조타 자리도 뗏목의 자손이라
@@ -222,7 +254,6 @@ namespace MakeGame.Systems
             //  · InParent를 쓰는 이유는 뗏목 본체에 콜라이더가 하나가 아니기 때문이다(선체는 루트,
             //    갑판 윗면은 DeckRoot의 자식, 승선 발판은 RaftVisual의 자식).
             // 제작 판정·재료 소모는 전부 RaftBuildCatalog가 하고 여기서는 창만 연다.
-            var raft = target.GetComponentInParent<RaftStructure>();
             if (raft != null)
             {
                 MakeGame.UI.RaftBuildUI.OpenFor(raft);
@@ -248,7 +279,10 @@ namespace MakeGame.Systems
             if (campfire == null || inventory == null)
                 return;
 
-            ItemData firstRawFood = FindFirstRawFoodInInventory();
+            // 훈연기에는 생고기와 생선만 걸고, 모닥불에서는 열매도 굽는다.
+            ItemData firstRawFood = campfire.GetComponent<Smoker>() != null
+                ? FindFirstRawFoodInInventory()
+                : Campfire.FindCookable(inventory);
             if (firstRawFood != null)
                 campfire.CookItem(inventory, skills, firstRawFood);
         }

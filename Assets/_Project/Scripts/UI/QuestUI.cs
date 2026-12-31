@@ -35,21 +35,27 @@ namespace MakeGame.UI
         private const float BodyWidth = 412f;
         private const float HintHeight = 16f;
         private const float HeaderHeight = 24f;
-        private const float RowHeight = 46f;
+        private const float RowHeight = 43f;
         private const float RowSpacing = 4f;
         private const float GroupSpacing = 10f;
 
         /// <summary>본문 아래쪽에 힌트 줄이 쓰는 자리(힌트 높이 + 목록과의 간격).</summary>
         private const float ContentBottom = HintHeight + 8f;
 
+        // 창은 화면 높이를 넘지 않는다. 할 일이 늘어 다 못 담으면 목록만 스크롤되고 안내 줄과 아래 틀은 늘 보인다.
+        private const float ScreenTopGap = 60f;     // 나침반 자리
+        private const float ScreenBottomGap = 24f;  // 창 밖으로 나오는 표류목 틀까지 보이는 여유
+        private const float MinListHeight = 160f;
+        private const float ScrollBarWidth = 5f;
+
         // ── 색 (새로 만들지 않는다 - 이미 프로젝트에서 쓰는 값 그대로) ───────────
         private static readonly Color MedicGreen = new Color(0.31f, 0.659f, 0.478f, 1f);  // #4FA87A
-        private static readonly Color LockedGray = new Color(0.4f, 0.4f, 0.4f, 1f);
+        private static readonly Color LockedGray = new Color(0.62f, 0.62f, 0.62f, 1f);
         private static readonly Color ObjectiveGold = new Color(1f, 0.9f, 0.4f, 1f);      // 목표 문구와 같은 옅은 금색
 
-        private static readonly Color RowActiveBackground = new Color(1f, 1f, 1f, 0.07f);
-        private static readonly Color RowDoneBackground = new Color(1f, 1f, 1f, 0.02f);
-        private static readonly Color BarTrack = new Color(1f, 1f, 1f, 0.12f);
+        private static readonly Color RowActiveBackground = UIBuilder.SlotFilledColor;
+        private static readonly Color RowDoneBackground = UIBuilder.SlotEmptyColor;
+        private static readonly Color BarTrack = new Color(0.33f, 0.28f, 0.22f, 1f);
 
         /// <summary>묶음 표시 이름. QuestCategory의 정수값 순서와 반드시 일치해야 한다.</summary>
         private static readonly string[] CategoryNames = { "생존", "정착", "항해" };
@@ -68,6 +74,8 @@ namespace MakeGame.UI
         private GameObject panelRoot;
         private RectTransform bodyRt;
         private RectTransform contentRt;
+        private RectTransform listRt;
+        private float listContentHeight;
         private UIDragHandle dragHandle;
         private Text statusLabel;
         private Text hintLabel;
@@ -194,6 +202,9 @@ namespace MakeGame.UI
                 questSystem.RefreshNow();
 
             Refresh();
+
+            // 닫혀 있는 동안 해상도가 바뀌었을 수 있으므로 열 때마다 화면에 다시 맞춘다.
+            FitToScreen();
         }
 
         /// <summary>처음 열 때의 자리: 화면 가운데 위. 좌측은 생존 HUD·인벤토리, 우측은 제작 창이 쓴다.</summary>
@@ -202,7 +213,7 @@ namespace MakeGame.UI
             if (canvasRect == null)
                 return Vector2.zero;
 
-            return new Vector2(0f, canvasRect.rect.height * 0.5f - 60f);
+            return new Vector2(0f, canvasRect.rect.height * 0.5f - ScreenTopGap);
         }
 
         // ────────────────────────────────────────────────────────────────────────
@@ -236,8 +247,29 @@ namespace MakeGame.UI
                 };
             }
 
+            BuildList();
+            BuildHint();
+        }
+
+        /// <summary>할 일 목록 영역. 평소에는 전부 보이고, 화면보다 길어졌을 때만 스크롤된다.</summary>
+        private void BuildList()
+        {
+            var listGo = new GameObject("QuestList", typeof(RectTransform), typeof(ScrollRect));
+            listGo.transform.SetParent(bodyRt, false);
+            listRt = listGo.GetComponent<RectTransform>();
+            listRt.anchorMin = new Vector2(0f, 1f);
+            listRt.anchorMax = new Vector2(0f, 1f);
+            listRt.pivot = new Vector2(0f, 1f);
+            listRt.anchoredPosition = Vector2.zero;
+            listRt.sizeDelta = new Vector2(BodyWidth, MinListHeight);
+
+            // 투명하지만 클릭은 받는다. 그래야 줄 사이 빈 곳에서도 휠과 끌기가 먹는다.
+            var viewport = UIBuilder.CreatePanel(listRt, "Viewport", Vector2.zero, Vector2.one,
+                Vector2.zero, Vector2.zero, Color.clear);
+            viewport.gameObject.AddComponent<RectMask2D>();
+
             var contentGo = new GameObject("Content", typeof(RectTransform));
-            contentGo.transform.SetParent(bodyRt, false);
+            contentGo.transform.SetParent(viewport, false);
             contentRt = contentGo.GetComponent<RectTransform>();
             contentRt.anchorMin = new Vector2(0f, 1f);
             contentRt.anchorMax = new Vector2(0f, 1f);
@@ -245,7 +277,26 @@ namespace MakeGame.UI
             contentRt.anchoredPosition = Vector2.zero;
             contentRt.sizeDelta = new Vector2(BodyWidth, 0f);
 
-            BuildHint();
+            // 막대는 본문 오른쪽 여백에 선다. 목록이 다 보이면 저절로 숨는다.
+            var track = UIBuilder.CreatePanel(listRt, "ScrollBar", new Vector2(1f, 0f), Vector2.one,
+                new Vector2(2f, 0f), new Vector2(2f + ScrollBarWidth, 0f), BarTrack);
+            var handle = UIBuilder.CreatePanel(track, "Handle", Vector2.zero, Vector2.one,
+                Vector2.zero, Vector2.zero, ObjectiveGold);
+            var scrollbar = track.gameObject.AddComponent<Scrollbar>();
+            scrollbar.handleRect = handle;
+            scrollbar.targetGraphic = handle.GetComponent<Image>();
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            scrollbar.navigation = new Navigation { mode = Navigation.Mode.None };
+
+            var scroll = listGo.GetComponent<ScrollRect>();
+            scroll.viewport = viewport;
+            scroll.content = contentRt;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = RowHeight + RowSpacing; // 휠 한 칸 = 한 줄
+            scroll.verticalScrollbar = scrollbar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
         }
 
         /// <summary>하단 단축키 힌트 줄(미니맵의 "[M] 지도 · [+/-] 줌"과 같은 형식).</summary>
@@ -317,7 +368,7 @@ namespace MakeGame.UI
             titleRt.anchorMax = new Vector2(0f, 1f);
             titleRt.pivot = new Vector2(0f, 1f);
             titleRt.sizeDelta = new Vector2(contentWidth - 24f - 74f, 20f);
-            titleRt.anchoredPosition = new Vector2(24f, -3f);
+            titleRt.anchoredPosition = new Vector2(24f, -2f);
 
             row.status = UIBuilder.CreateText(bg, "Status", "", UITheme.FontBody, UITheme.TextDim, TextAnchor.UpperRight);
             row.status.raycastTarget = false;
@@ -337,15 +388,15 @@ namespace MakeGame.UI
             progressRt.anchorMax = new Vector2(0f, 1f);
             progressRt.pivot = new Vector2(0f, 1f);
             progressRt.sizeDelta = new Vector2(contentWidth - 24f - 6f, 16f);
-            progressRt.anchoredPosition = new Vector2(24f, -24f);
+            progressRt.anchoredPosition = new Vector2(24f, -21f);
 
             row.barFill = UIBuilder.CreateProgressBar(bg, "Bar", BarTrack, MedicGreen);
             var barBgRt = row.barFill.transform.parent.GetComponent<RectTransform>();
             barBgRt.anchorMin = new Vector2(0f, 1f);
             barBgRt.anchorMax = new Vector2(0f, 1f);
             barBgRt.pivot = new Vector2(0f, 1f);
-            barBgRt.sizeDelta = new Vector2(contentWidth - 24f - 6f, 5f);
-            barBgRt.anchoredPosition = new Vector2(24f, -40f);
+            barBgRt.sizeDelta = new Vector2(contentWidth - 24f - 6f, 4f);
+            barBgRt.anchoredPosition = new Vector2(24f, -37f);
 
             return row;
         }
@@ -460,15 +511,38 @@ namespace MakeGame.UI
                     headers[i].gameObject.SetActive(false);
             }
 
-            float contentHeight = -y;
-            contentRt.sizeDelta = new Vector2(BodyWidth, contentHeight);
-            windowRt.sizeDelta = new Vector2(
-                BodyWidth + UITheme.ChromeWidth,
-                contentHeight + ContentBottom + UITheme.ChromeTop + UITheme.ChromeBottom);
+            listContentHeight = Mathf.Max(0f, -y - RowSpacing);
+            contentRt.sizeDelta = new Vector2(BodyWidth, listContentHeight);
+            FitToScreen();
+        }
 
-            // 높이가 바뀌면 화면 아래로 삐져나올 수 있으므로 다시 클램프한다.
+        /// <summary>창 높이를 내용과 화면 가운데 작은 쪽에 맞추고, 아래가 화면 밖이면 그만큼 끌어올린다.</summary>
+        private void FitToScreen()
+        {
+            if (canvasRect == null || listRt == null || listContentHeight <= 0f)
+                return;
+
+            const float chrome = ContentBottom + UITheme.ChromeTop + UITheme.ChromeBottom;
+            float canvasHeight = canvasRect.rect.height;
+            float maxList = Mathf.Max(MinListHeight, canvasHeight - ScreenTopGap - ScreenBottomGap - chrome);
+            float listHeight = Mathf.Min(listContentHeight, maxList);
+            float windowHeight = listHeight + chrome;
+
+            listRt.sizeDelta = new Vector2(BodyWidth, listHeight);
+            windowRt.sizeDelta = new Vector2(BodyWidth + UITheme.ChromeWidth, windowHeight);
+
+            float lowestTop = -canvasHeight * 0.5f + ScreenBottomGap + windowHeight;
+            Vector2 position = windowRt.anchoredPosition;
+            if (position.y < lowestTop)
+                windowRt.anchoredPosition = new Vector2(position.x, lowestTop);
+
             if (dragHandle != null)
                 dragHandle.ClampNow();
+
+            if (hintLabel != null)
+                hintLabel.text = listContentHeight > listHeight + 0.5f
+                    ? $"[{toggleKey}] 퀘스트 · 휠로 목록 넘기기 · 제목 표시줄을 끌어 창 이동"
+                    : $"[{toggleKey}] 퀘스트 · 제목 표시줄을 끌어 창 이동 · [X] 닫기";
         }
 
         /// <summary>

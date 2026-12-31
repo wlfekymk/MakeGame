@@ -12,7 +12,7 @@ namespace MakeGame.UI
     /// 씬에 미리 배치하지 않고 Start()에서 UIBuilder로 캔버스/창/격자를 직접 생성한다.
     ///
     /// 목록형 → 격자형 재작성(B24). 인벤토리(B19)가 세운 창 UI 표준을 그대로 따른다:
-    ///   1) 알파 0.93 어두운 패널(UIBuilder.WindowBackgroundColor) - 뒤의 HUD 글자가 비치면 안 된다
+    ///   1) 알파 0.97 어두운 패널(UIBuilder.WindowBackgroundColor) - 뒤의 HUD 글자가 비치면 안 된다
     ///   2) 제목 표시줄 + 마우스로 누르는 빨간 X 닫기 버튼
     ///   3) UIDragHandle로 창을 마우스로 옮길 수 있다
     ///   4) 제작법은 결과물 아이콘으로 보여주고, 한 번에 2개 이상 나오면 우하단에 숫자
@@ -957,7 +957,7 @@ namespace MakeGame.UI
 
                 case 3:
                     selectionLabel.text = $"{lead}: {entry.displayName} - 재료가 부족하다";
-                    selectionLabel.color = UIBuilder.DangerRed;
+                    selectionLabel.color = UITheme.DangerText;
                     break;
 
                 // 제작대 부족은 기술 레벨 부족과 같은 성격이다: 재료를 다 모아도 지금은 못 만들지만
@@ -1015,7 +1015,7 @@ namespace MakeGame.UI
                 row.count.text = $"{have} / {requirement.quantity}";
 
                 // 이름과 숫자를 같은 색으로 칠한다 - 한 줄이 통째로 "모자란 줄"로 읽혀야 훑기 쉽다.
-                Color rowColor = enough ? UITheme.TextPrimary : UIBuilder.DangerRed;
+                Color rowColor = enough ? UITheme.TextPrimary : UITheme.DangerText;
                 row.label.color = rowColor;
                 row.count.color = rowColor;
             }

@@ -375,10 +375,12 @@ namespace MakeGame.Systems
         // ── 정산 루프 ─────────────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 저장궤가 켜져 있을 때만 도는 주기 처리. 프레임마다 돌 필요가 없어 autoSupplyInterval로 묶는다.
+        /// 벽 콜라이더를 켤 차례면 켠다(Shelter.Visual.cs). 나머지는 저장궤가 켜져 있을 때만 도는 주기 처리. 프레임마다 돌 필요가 없어 autoSupplyInterval로 묶는다.
         /// </summary>
         private void Update()
         {
+            EnablePendingWalls();
+
             if (!ChestActive)
                 return;
 

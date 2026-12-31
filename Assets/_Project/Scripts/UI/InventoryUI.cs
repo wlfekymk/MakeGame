@@ -121,10 +121,10 @@ namespace MakeGame.UI
         private static readonly Color MedicGreen = new Color(0.31f, 0.659f, 0.478f, 1f);    // #4FA87A
 
         // 슬롯 배경 4단계. 색상이 아니라 **밝기**로만 구분해 색맹 대응과 야간 가독성을 둘 다 지킨다.
-        private static readonly Color SlotEmptyColor = new Color(1f, 1f, 1f, 0.04f);
-        private static readonly Color SlotFilledColor = new Color(1f, 1f, 1f, 0.09f);
-        private static readonly Color SlotHoverColor = new Color(1f, 1f, 1f, 0.2f);
-        private static readonly Color SlotArmedColor = new Color(0.8f, 0.2f, 0.2f, 0.28f);
+        private static readonly Color SlotEmptyColor = UIBuilder.SlotEmptyColor;
+        private static readonly Color SlotFilledColor = UIBuilder.SlotFilledColor;
+        private static readonly Color SlotHoverColor = UIBuilder.SlotHoverColor;
+        private static readonly Color SlotArmedColor = new Color(0.45f, 0.13f, 0.10f, 1f);
 
         /// <summary>
         /// 창 위치를 세션 동안 기억한다. static인 이유: 이 컴포넌트는 씬에 배치돼 있어 씬을 다시 로드하면
@@ -670,21 +670,21 @@ namespace MakeGame.UI
         /// <summary>
         /// 칩 버튼(필터·정렬)의 색과 글자를 맞춘다. 기본 버튼색(초록)을 그대로 두면 같은 창의
         /// '버리기'와 같은 무게로 보인다 - 칩은 아무 때나 눌러도 되는 조회 조작이고 버리기는
-        /// 되돌릴 수 없는 조작이라, 둘의 시각적 무게가 같으면 안 된다. 색을 새로 만들지 않고
-        /// 흰색 알파만 낮춰 '칸과 같은 재질의 칩'으로 보이게 한다.
+        /// 되돌릴 수 없는 조작이라, 둘의 시각적 무게가 같으면 안 된다. 칸과 같은 짙은 갈색을 쓴다
+        /// (흰색 알파만 낮추면 Linear 색 공간에서 회색으로 떠 글자가 묻힌다).
         /// </summary>
         private static Text StyleChip(Button button)
         {
             var chipImage = button.GetComponent<Image>();
             if (chipImage != null)
             {
-                chipImage.color = new Color(1f, 1f, 1f, 0.35f);
+                chipImage.color = UIBuilder.SlotHoverColor;
                 var chipColors = button.colors;
-                chipColors.normalColor = new Color(1f, 1f, 1f, 0.30f);      // 실효 알파 0.105
-                chipColors.highlightedColor = new Color(1f, 1f, 1f, 0.55f); // 0.19
-                chipColors.pressedColor = new Color(1f, 1f, 1f, 0.75f);     // 0.26
+                chipColors.normalColor = new Color(0.6f, 0.6f, 0.6f, 1f);
+                chipColors.highlightedColor = Color.white;
+                chipColors.pressedColor = new Color(0.45f, 0.45f, 0.45f, 1f);
                 chipColors.selectedColor = chipColors.normalColor;
-                chipColors.disabledColor = new Color(1f, 1f, 1f, 0.15f);
+                chipColors.disabledColor = new Color(0.6f, 0.6f, 0.6f, 0.4f);
                 button.colors = chipColors;
             }
 
@@ -836,6 +836,7 @@ namespace MakeGame.UI
         private void OnGridScrolled()
         {
             hoverIndex = -1;
+            SurvivalHudUI.SetRestorePreview(null);
             RefreshDetail();
         }
 
@@ -940,6 +941,7 @@ namespace MakeGame.UI
                 CancelDrag();
                 ClearPendingDrop();
                 hoverIndex = -1;
+                SurvivalHudUI.SetRestorePreview(null);
                 RefreshDetail();
 
                 // 인벤토리는 툴팁을 띄우지 않지만, 다른 창이 띄워 둔 것이 남아 있으면 여기서 걷어낸다.
@@ -981,7 +983,7 @@ namespace MakeGame.UI
             // 296 → 264로 줄었다. 값을 안 고치면 겹치지는 않지만 여백만 52px 벌어진다.
             // [상세 패널] 창이 674x575로 넓어졌지만 자리 계산은 rect.width/height에서 나오므로 값은
             // 그대로 둔다. 왼쪽 붙임을 유지해도 674 + 24는 1920 화면 안이고, HUD 아래 여백도 그대로다.
-            const float hudBottomMargin = 284f;   // HUD 패널 높이 264 + 여백 20
+            const float hudBottomMargin = 120f;   // 왼쪽 위에는 날짜와 목표만 남았다(수치 막대는 왼쪽 아래)
             return new Vector2(-halfCanvasWidth + 24f + windowRt.rect.width * 0.5f,
                 halfCanvasHeight - hudBottomMargin);
         }
@@ -1100,7 +1102,7 @@ namespace MakeGame.UI
                 return;
 
             capacityLabel.text = $"{used} / {capacity}" + (used >= capacity ? "  (가득 참)" : "");
-            capacityLabel.color = used >= capacity ? DangerRed
+            capacityLabel.color = used >= capacity ? UITheme.DangerText
                 : (capacity > 0 && (float)used / capacity >= 0.8f ? SunstrokeGold : UITheme.TextPrimary);
 
             lastDisplayedUsedSlots = used;
@@ -1201,7 +1203,7 @@ namespace MakeGame.UI
 
                     var image = dropButton.GetComponent<Image>();
                     if (image != null)
-                        image.color = armed ? DangerRed : new Color(0.25f, 0.55f, 0.3f, 1f);
+                        image.color = armed ? DangerRed : UITheme.ButtonIdle;
                 }
             }
         }
@@ -1227,7 +1229,7 @@ namespace MakeGame.UI
                 hintLabel.text = string.IsNullOrEmpty(rejectedName)
                     ? "칸이 가득 차 줍지 못했다"
                     : $"가득 참: {rejectedName} 못 주움";
-                hintLabel.color = DangerRed;
+                hintLabel.color = UITheme.DangerText;
                 return;
             }
 
@@ -1246,6 +1248,8 @@ namespace MakeGame.UI
         private void OnSlotEnter(int index)
         {
             hoverIndex = index;
+            InventoryStack hovered = grid.GetStack(index);
+            SurvivalHudUI.SetRestorePreview(hovered != null ? hovered.data : null);
             RefreshSlotStates();
             RefreshDetail();
         }
@@ -1256,6 +1260,7 @@ namespace MakeGame.UI
                 return;
 
             hoverIndex = -1;
+            SurvivalHudUI.SetRestorePreview(null);
             RefreshSlotStates();
             RefreshDetail();
         }
@@ -1562,6 +1567,9 @@ namespace MakeGame.UI
             if (data.isRawFood && data.cookedResult != null)
                 return $"[{cookKey}] 굽기";
 
+            if (data.cookedResult != null)
+                return $"[{consumeKey}] 섭취 · [{cookKey}] 굽기";
+
             if (data.isPlaceable && data.placementPrefab != null)
                 return $"[{placeKey}] 설치";
 
@@ -1572,7 +1580,7 @@ namespace MakeGame.UI
                 return $"[{consumeKey}] 섭취";
 
             if (data.isWeapon)
-                return $"[{interactKey}] 공격";
+                return "[좌클릭] 공격";
 
             return "";
         }

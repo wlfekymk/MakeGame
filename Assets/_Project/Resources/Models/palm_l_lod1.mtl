@@ -1,0 +1,5 @@
+newmtl palm_l_lod1_trunk
+Kd 0.8 0.8 0.8
+
+newmtl palm_l_lod1_crown
+Kd 0.8 0.8 0.8

@@ -17,7 +17,7 @@ namespace MakeGame.Systems
     ///      그 XZ로 카우스틱 텍스처를 샘플해 가산 합성한다. 기존 해저/바위/산호 머티리얼은
     ///      한 줄도 바뀌지 않는다(RockCap/CrashSoilOverlay의 "기존 재질 불변 + 오버레이" 관용구를
     ///      평면 데칼 대신 화면 오버레이로 구현한 것 - 근거는 MGCaustics.shader 헤더).
-    ///  (2) 갓레이(MGGodRay): 빛기둥 7개를 **메시 한 장**에 구워 셰이더가 정점에서 빌보드를 편다.
+    ///  (2) 갓레이(MGGodRay): 빛기둥 16개를 **메시 한 장**에 구워 셰이더가 정점에서 빌보드를 편다.
     ///      루트는 매 프레임 카메라 XZ · 해수면 y로 옮겨 플레이어 주변에만 존재한다(비용 상수).
     ///  (3) 마린 스노우: ParticleSystem 1개. 월드 시뮬레이션 + 카메라를 따라오는 상자 볼륨.
     ///      **회전은 절대 주지 않는다** - 기포가 카메라 자식이라 고개를 숙이면 옆으로 발사됐던
@@ -47,10 +47,10 @@ namespace MakeGame.Systems
 
         [Header("카우스틱")]
         [Tooltip("카우스틱 가산 세기. 0이면 꺼진다.")]
-        public float causticsIntensity = 0.85f;
+        public float causticsIntensity = 0.46f;
 
         [Tooltip("카우스틱 텍스처 1장이 덮는 월드 폭(m). 작을수록 무늬가 잘다.")]
-        public float causticsTileSize = 7f;
+        public float causticsTileSize = 2.9f;
 
         [Tooltip("빛무늬가 완전히 사라지는 지면 수심(m). 이보다 얕은 바닥만 빛난다.")]
         public float causticsFadeDepth = 26f;
@@ -60,7 +60,7 @@ namespace MakeGame.Systems
 
         [Header("갓레이")]
         [Tooltip("빛기둥 가산 세기. 과하면 안 되는 연출이라 낮게 잡는다(0이면 꺼진다).")]
-        public float godRayIntensity = 0.30f;
+        public float godRayIntensity = 0.38f;
 
         [Tooltip("빛기둥이 약해지기 시작하는 카메라 수심(m). 깊이 내려갈수록 수면 빛이 안 닿는다.")]
         public float godRayDepthFade = 40f;
@@ -82,6 +82,7 @@ namespace MakeGame.Systems
 
         private static Shader causticsShader;
         private static Shader godRayShader;
+        private static Shader backdropShader;
         private static Texture2D causticsTexture;
 
         /// <summary>프레임당 1회 프로브 가드. 실패를 영구 래치하지 않는다(AGENT_BRIEF 함정 3).</summary>
@@ -90,7 +91,7 @@ namespace MakeGame.Systems
         /// <summary>화면 전체 오버레이용 쿼드([-0.5,0.5]²) - 셰이더가 정점에서 NDC로 ×2한다.</summary>
         private static Mesh fullscreenQuad;
 
-        /// <summary>빛기둥 7개를 한 장에 구운 메시(정점 28 · 삼각형 14).</summary>
+        /// <summary>빛기둥 16개를 한 장에 구운 메시(정점 64 · 삼각형 32).</summary>
         private static Mesh godRayMesh;
 
         /// <summary>
@@ -102,6 +103,7 @@ namespace MakeGame.Systems
         {
             causticsShader = null;
             godRayShader = null;
+            backdropShader = null;
             causticsTexture = null;
             probeFrame = -1;
             fullscreenQuad = null;
@@ -118,6 +120,9 @@ namespace MakeGame.Systems
         private static readonly int SunFactorId = Shader.PropertyToID("_SunFactor");
         private static readonly int CausticsTimeId = Shader.PropertyToID("_MG_CausticsTime");
         private static readonly int GodRayIntensityId = Shader.PropertyToID("_Intensity");
+        private static readonly int SkimColorId = Shader.PropertyToID("_SkimColor");
+        private static readonly int BodyBlendId = Shader.PropertyToID("_BodyBlend");
+        private static readonly int EyeUnderId = Shader.PropertyToID("_EyeUnder");
         private static readonly int SunDirId = Shader.PropertyToID("_MG_SunDir");
         private static readonly int GodRayStrengthId = Shader.PropertyToID("_MG_GodRayStrength");
         private static readonly int GodRayTimeId = Shader.PropertyToID("_MG_GodRayTime");
@@ -127,20 +132,29 @@ namespace MakeGame.Systems
         // ═══════════════════════════════════════════════════════════════════════════
 
         /// <summary>
-        /// 빛기둥 7개 = { 중심 오프셋 x, z(m), 반폭(m), 길이(m), 밝기(0~1), 위상(0~1) }.
-        /// 오프셋은 카메라 기준 6~19m 반경에 방위를 흩어 놓았고, 굵기/길이/밝기를 전부 다르게 줘
+        /// 빛기둥 16개 = { 중심 오프셋 x, z(m), 반폭(m), 길이(m), 밝기(0~1), 위상(0~1) }.
+        /// 오프셋은 월드에 고정된 46m 폭의 칸 안에서 흩어 놓은 자리이고(셰이더의 _Field), 굵기/길이/밝기를 전부 다르게 줘
         /// 규칙적인 울타리처럼 보이지 않게 했다. UnityEngine.Random·System.Random을 쓰지 않으므로
         /// 어떤 추첨 순서도 밀리지 않는다(rng 불변 계약).
         /// </summary>
         private static readonly float[] ShaftTable =
         {
-              8.5f,  -3.0f, 1.6f, 22f, 0.95f, 0.00f,
-             -6.0f,   9.5f, 2.2f, 26f, 0.80f, 0.31f,
-             14.0f,  11.0f, 1.3f, 18f, 0.70f, 0.62f,
-            -13.5f,  -8.0f, 1.9f, 24f, 0.85f, 0.14f,
-              3.0f,  17.5f, 1.1f, 16f, 0.60f, 0.77f,
-            -18.0f,   2.5f, 2.5f, 28f, 0.75f, 0.45f,
-              6.5f, -15.0f, 1.5f, 20f, 0.65f, 0.88f,
+             -16.2f,  -15.1f, 2.3f, 15f, 0.93f, 0.78f,
+              -7.9f,  -21.2f, 0.9f, 16f, 0.72f, 0.87f,
+               4.7f,  -20.7f, 0.9f, 15f, 0.88f, 0.41f,
+              14.5f,  -14.0f, 1.6f, 17f, 0.89f, 0.07f,
+             -16.2f,   -6.2f, 0.9f, 15f, 0.99f, 0.01f,
+              -3.4f,   -1.7f, 0.9f, 17f, 0.68f, 0.96f,
+               6.1f,   -4.2f, 0.9f, 17f, 0.97f, 0.69f,
+              21.3f,   -2.3f, 1.2f, 15f, 0.71f, 0.17f,
+             -20.3f,    1.9f, 1.2f, 24f, 0.81f, 0.60f,
+              -3.9f,    2.0f, 1.2f, 19f, 0.77f, 0.32f,
+               5.6f,    7.5f, 0.7f, 19f, 0.99f, 0.02f,
+              19.4f,    8.8f, 0.7f, 23f, 0.90f, 0.37f,
+             -16.6f,   13.0f, 0.7f, 26f, 0.63f, 0.96f,
+              -8.4f,   19.5f, 1.6f, 20f, 0.78f, 0.89f,
+               3.6f,   16.9f, 2.3f, 26f, 0.90f, 0.37f,
+              15.5f,   16.7f, 0.7f, 18f, 0.70f, 0.61f,
         };
 
         private const int ShaftStride = 6;
@@ -153,6 +167,8 @@ namespace MakeGame.Systems
 
         private GameObject causticsObject;
         private Material causticsMaterial;
+        private GameObject backdropObject;
+        private Material backdropMaterial;
 
         private GameObject godRayObject;
         private Material godRayMaterial;
@@ -199,6 +215,8 @@ namespace MakeGame.Systems
         {
             if (causticsMaterial != null)
                 Destroy(causticsMaterial);
+            if (backdropMaterial != null)
+                Destroy(backdropMaterial);
             if (godRayMaterial != null)
                 Destroy(godRayMaterial);
         }
@@ -228,12 +246,29 @@ namespace MakeGame.Systems
 
             Vector3 camPos = targetCamera.transform.position;
             float seaLevel = worldMap.seaLevel;
-            float camDepth = seaLevel - camPos.y;
+            // UnderwaterAmbience와 같은 기준(보이는 수면). 다르면 안개와 카우스틱이 따로 켜지고 꺼진다.
+            float camDepth = OceanWaves.VisualSurfaceY(camPos, seaLevel) - camPos.y;
 
             // 물 밖: 전부 끄고 끝(전환된 그 프레임에만 SetActive가 나간다).
             if (camDepth <= 0f)
             {
-                SetVisualsActive(false);
+                // 눈이 수면에 바짝 붙으면 발치의 수면이 근평면에 잘린다. 그 틈에 바다색을 깐다.
+                bool skim = camDepth > -SkimHeight;
+                SetVisualsActive(false, skim);
+                if (skim)
+                {
+                    EnsureResourcesProbed();
+                    if (backdropObject == null && backdropShader != null)
+                        BuildBackdrop();
+                    UpdateBackdrop(seaLevel, camDepth);
+                    if (backdropMaterial != null)
+                    {
+                        // 섬 물가의 바다는 청록이라 높이 올라와도 짙은 바다색으로 옮기지 않는다.
+                        backdropMaterial.SetColor(SkimColorId, UnderwaterAmbience.SurfaceWaterColor);
+                        backdropMaterial.SetFloat(BodyBlendId, Mathf.SmoothStep(0f, 1f, -camDepth / BodyColorHeight)
+                            * OceanWaves.VisualWaveMask(camPos.x, camPos.z));
+                    }
+                }
                 return;
             }
 
@@ -257,9 +292,10 @@ namespace MakeGame.Systems
             float sunFactor = Mathf.SmoothStep(0f, 1f,
                 Mathf.InverseLerp(Mathf.Max(0.01f, nightCutoff), 0.65f, lightFactor));
 
-            float now = Time.time;
+            float now = VisualClock.Now;
 
-            UpdateCaustics(seaLevel, sunFactor, now);
+            UpdateCaustics(seaLevel, camDepth, sunFactor, now);
+            UpdateBackdrop(seaLevel, camDepth);
             UpdateGodRays(camPos, seaLevel, camDepth, sunFactor, now);
             UpdateMarineSnow(camPos);
         }
@@ -268,12 +304,13 @@ namespace MakeGame.Systems
         /// 카우스틱 오버레이 갱신. 오브젝트는 카메라 자식이고 셰이더가 오브젝트 변환을 무시하므로
         /// 트랜스폼을 손댈 일이 없다 - 프로퍼티만 밀어 넣는다(SetFloat 6회, 할당 0).
         /// </summary>
-        private void UpdateCaustics(float seaLevel, float sunFactor, float now)
+        private void UpdateCaustics(float seaLevel, float camDepth, float sunFactor, float now)
         {
             if (causticsMaterial == null)
                 return;
 
             causticsMaterial.SetFloat(SeaLevelId, seaLevel);
+            causticsMaterial.SetFloat(EyeUnderId, camDepth);
             causticsMaterial.SetFloat(CausticsIntensityId, Mathf.Max(0f, causticsIntensity));
             causticsMaterial.SetFloat(CausticsTileId, Mathf.Max(0.5f, causticsTileSize));
             causticsMaterial.SetFloat(CausticsFadeDepthId, Mathf.Max(1f, causticsFadeDepth));
@@ -281,6 +318,7 @@ namespace MakeGame.Systems
             // 밤에도 완전히 0으로 죽이지는 않는다(달빛). 0.04는 거의 보이지 않는 최소치다.
             causticsMaterial.SetFloat(SunFactorId, Mathf.Max(0.04f, sunFactor));
             causticsMaterial.SetFloat(CausticsTimeId, now);
+            causticsMaterial.SetVector(SunDirId, sunLight != null ? (Vector4)sunLight.transform.forward : new Vector4(0f, -1f, 0f, 0f));
         }
 
         /// <summary>
@@ -327,8 +365,11 @@ namespace MakeGame.Systems
         /// 파티클을 Stop(StopEmitting)해 이미 뜬 부유물이 수명만큼 자연스럽게 사라지게 한다
         /// (UnderwaterAmbience의 기포와 같은 처리 - Clear는 하지 않는다).
         /// </summary>
-        private void SetVisualsActive(bool active)
+        private void SetVisualsActive(bool active, bool keepBackdrop = false)
         {
+            // 수면 너머 덮개는 물 밖에서도 잠깐 쓰므로 따로 켜고 끈다.
+            if (backdropObject != null && !(active || keepBackdrop) && backdropObject.activeSelf)
+                backdropObject.SetActive(false);
             if (visualsActive == active)
                 return;
             visualsActive = active;
@@ -362,6 +403,8 @@ namespace MakeGame.Systems
                 causticsShader = Resources.Load<Shader>("Shaders/MGCaustics");
             if (godRayShader == null)
                 godRayShader = Resources.Load<Shader>("Shaders/MGGodRay");
+            if (backdropShader == null)
+                backdropShader = Resources.Load<Shader>("Shaders/MGWaterBackdrop");
             if (causticsTexture == null)
                 causticsTexture = Resources.Load<Texture2D>("Textures/caustics");
         }
@@ -376,6 +419,9 @@ namespace MakeGame.Systems
             if (causticsObject == null && causticsShader != null && causticsTexture != null
                 && targetCamera != null)
                 BuildCaustics();
+
+            if (backdropObject == null && backdropShader != null && targetCamera != null)
+                BuildBackdrop();
 
             if (godRayObject == null && godRayShader != null)
                 BuildGodRays();
@@ -393,6 +439,8 @@ namespace MakeGame.Systems
         {
             causticsObject = new GameObject("UnderwaterCaustics");
             causticsObject.transform.SetParent(targetCamera.transform, false);
+            // 셰이더가 위치를 쓰지 않으므로 그리는 순서만 정한다. 같은 큐의 기포와 부유물보다 멀어야 먼저 그려져 그것들을 덮지 않는다.
+            causticsObject.transform.localPosition = new Vector3(0f, 0f, 900f);
 
             var filter = causticsObject.AddComponent<MeshFilter>();
             filter.sharedMesh = GetFullscreenQuad();
@@ -411,8 +459,38 @@ namespace MakeGame.Systems
             causticsObject.SetActive(visualsActive);
         }
 
+        private const float BodyColorHeight = 0.5f; // 이 높이부터는 위에서 본 바다색을 그대로 깐다(m)
+        private const float SkimHeight = 0.7f; // 수면 위로 이 높이까지는 근평면이 수면에 닿을 수 있다(m)
+
+        private void UpdateBackdrop(float seaLevel, float camDepth)
+        {
+            if (backdropObject == null || backdropMaterial == null)
+                return;
+            if (!backdropObject.activeSelf)
+                backdropObject.SetActive(true);
+            backdropMaterial.SetFloat(SeaLevelId, seaLevel);
+            backdropMaterial.SetFloat(EyeUnderId, camDepth);
+        }
+
+        /// <summary>수면 너머를 물빛으로 먼저 덮는 쿼드. 카우스틱과 같은 방식이고 바다보다 먼저 그려진다.</summary>
+        private void BuildBackdrop()
+        {
+            backdropObject = new GameObject("UnderwaterBackdrop");
+            backdropObject.transform.SetParent(targetCamera.transform, false);
+            backdropObject.AddComponent<MeshFilter>().sharedMesh = GetFullscreenQuad();
+
+            var renderer = backdropObject.AddComponent<MeshRenderer>();
+            if (backdropMaterial != null)
+                Destroy(backdropMaterial);
+            backdropMaterial = new Material(backdropShader) { hideFlags = HideFlags.HideAndDontSave };
+            renderer.sharedMaterial = backdropMaterial;
+            ApplyDecorRendererSettings(renderer);
+
+            backdropObject.SetActive(visualsActive);
+        }
+
         /// <summary>
-        /// 갓레이 생성: 빛기둥 7개를 한 장에 구운 메시 + 머티리얼 1장 = 드로우콜 1.
+        /// 갓레이 생성: 빛기둥 16개를 한 장에 구운 메시 + 머티리얼 1장 = 드로우콜 1.
         /// 이 컴포넌트의 GameObject 자식이라 회전이 원리적으로 0이다(셰이더가 축을 잡는다).
         /// </summary>
         private void BuildGodRays()
@@ -579,7 +657,7 @@ namespace MakeGame.Systems
             main.duration = 5f;
             main.startLifetime = new ParticleSystem.MinMaxCurve(10f, 18f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.01f, 0.06f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.012f, 0.05f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.004f, 0.016f);
             // 흰색~아주 옅은 청백. 알파는 아래 colorOverLifetime이 단독으로 정하게 1로 둔다
             // (colorOverLifetime은 startColor를 "곱한다" - EffectBuilder의 함정 주석과 동일).
             main.startColor = new ParticleSystem.MinMaxGradient(
@@ -619,8 +697,8 @@ namespace MakeGame.Systems
                 new[]
                 {
                     new GradientAlphaKey(0f, 0f),
-                    new GradientAlphaKey(0.5f, 0.18f),
-                    new GradientAlphaKey(0.5f, 0.82f),
+                    new GradientAlphaKey(0.32f, 0.18f),
+                    new GradientAlphaKey(0.32f, 0.82f),
                     new GradientAlphaKey(0f, 1f),
                 });
             var colorOverLifetime = ps.colorOverLifetime;
@@ -633,6 +711,8 @@ namespace MakeGame.Systems
                 renderer.sharedMaterial = EffectBuilder.GetParticleMaterial();
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
                 renderer.alignment = ParticleSystemRenderSpace.View;
+                // 눈앞을 지나는 입자가 크고 흐린 흰 원으로 부풀지 않게 화면 높이의 0.4%에서 멈춘다.
+                renderer.maxParticleSize = 0.004f;
                 ApplyDecorRendererSettings(renderer);
             }
 

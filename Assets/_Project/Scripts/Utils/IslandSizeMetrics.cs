@@ -39,17 +39,17 @@ namespace MakeGame.Data
         /// <summary>
         /// 섬 규모에 대응하는 절차적 지형(섬 메시)의 반지름(미터)을 반환한다.
         /// WorldMapManager.GetSizeScale이 위임하는 유일한 소스다(public 필드가 아니므로 씬 값과 무관,
-        /// 폴백이 아니라 정답). 값: Small=50, Medium=90, Large=140, ExtraLarge=200.
+        /// 폴백이 아니라 정답). 값: Small=80, Medium=110, Large=150, ExtraLarge=200.
         /// </summary>
         public static float GetTerrainRadius(IslandSize size)
         {
             switch (size)
             {
-                case IslandSize.Small: return 50f;
-                case IslandSize.Medium: return 90f;
-                case IslandSize.Large: return 140f;
+                case IslandSize.Small: return 80f;
+                case IslandSize.Medium: return 110f;
+                case IslandSize.Large: return 150f;
                 case IslandSize.ExtraLarge: return 200f;
-                default: return 50f;
+                default: return 80f;
             }
         }
 
@@ -57,7 +57,7 @@ namespace MakeGame.Data
         /// 섬 규모에 대응하는 콘텐츠(자원/위험요소/사냥감/도면) 산포 반경의 "폴백" 값을 반환한다.
         /// [주의] 각 스포너의 scatterRadius류 인스펙터 필드(씬 직렬화 값)가 항상 우선이며, 이 메서드는
         /// 그 필드가 0 이하로 비어 있을 때만 쓰이는 안전망이다 - 실제 게임플레이에 쓰이는 값이 아니다.
-        /// 값: Small=40, Medium=72, Large=112, ExtraLarge=160 (지형 반지름의 80%).
+        /// 값: Small=40, Medium=72, Large=112, ExtraLarge=160 (지형 반지름의 50~80%. 작은 섬일수록 자원을 가운데 평지 가까이 모은다).
         /// </summary>
         public static float GetScatterRadius(IslandSize size)
         {

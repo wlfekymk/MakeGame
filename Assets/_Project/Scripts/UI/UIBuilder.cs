@@ -21,15 +21,15 @@ namespace MakeGame.UI
         /// (ArtDirection 4.3의 0.75는 짧게 뜨는 알림/확인 패널 기준이고, 정보 밀도가 높은
         /// 창에는 부족하다 - 실기에서 격자 사이로 HUD 막대가 그대로 읽혔다).
         /// </summary>
-        public static readonly Color WindowBackgroundColor = new Color(0.04f, 0.05f, 0.06f, 0.93f);
+        public static readonly Color WindowBackgroundColor = new Color(0.10f, 0.082f, 0.066f, 0.97f);
 
         /// <summary>제목 표시줄 배경(창 배경 위에 아주 옅게 얹는 띠).</summary>
         public static readonly Color WindowTitleBarColor = new Color(1f, 1f, 1f, 0.07f);
 
         // 격자 칸 배경 3단계. 색상이 아니라 **밝기**로만 구분해 색맹 대응과 야간 가독성을 함께 지킨다.
-        public static readonly Color SlotEmptyColor = new Color(1f, 1f, 1f, 0.04f);
-        public static readonly Color SlotFilledColor = new Color(1f, 1f, 1f, 0.09f);
-        public static readonly Color SlotHoverColor = new Color(1f, 1f, 1f, 0.2f);
+        public static readonly Color SlotEmptyColor = new Color(0.095f, 0.080f, 0.065f, 0.95f);
+        public static readonly Color SlotFilledColor = new Color(0.205f, 0.170f, 0.132f, 1f);
+        public static readonly Color SlotHoverColor = new Color(0.36f, 0.295f, 0.215f, 1f);
 
         /// <summary>Danger Red #CC3333 (ArtDirection.md 1.3).</summary>
         public static readonly Color DangerRed = new Color(0.8f, 0.2f, 0.2f, 1f);
@@ -98,6 +98,255 @@ namespace MakeGame.UI
             buttonSprite = null;
             chipSprite = null;
             spriteProbeFrame = -1;
+            skinSprites.Clear();
+            uiFont = null;
+            softGlowSprite = null;
+            fadeRightSprite = null;
+            fadeTailSprite = null;
+            fadeBothSprite = null;
+            hudCanvases.Clear();
+            hudVisible = true;
+        }
+
+        // ── 무인도 재질(표류목·밧줄·돛천·해도) ────────────────────────────────
+        // 그림은 Tools/ui/castaway_ui.py가 화면 px의 2배로 굽는다. 그래서 배율 2로 되돌려 쓴다.
+        private const float SkinScale = 2f;
+        private static readonly System.Collections.Generic.Dictionary<string, Sprite> skinSprites =
+            new System.Collections.Generic.Dictionary<string, Sprite>();
+
+        /// <summary>Resources/UI의 재질 그림을 읽는다. 실패는 기억하지 않는다(다음에 다시 찾는다).</summary>
+        public static Sprite SkinSprite(string name)
+        {
+            Sprite sprite;
+            if (skinSprites.TryGetValue(name, out sprite) && sprite != null)
+                return sprite;
+
+            sprite = Resources.Load<Sprite>("UI/" + name);
+            if (sprite != null)
+                skinSprites[name] = sprite;
+            return sprite;
+        }
+
+        /// <summary>
+        /// 이미지에 짙은 돛천을 깔고 표류목 테를 두른다. 그림이 없으면 단색 그대로 둔다.
+        /// slim은 안내문처럼 작은 판에 쓰는 가는 테이고, 아니면 모서리를 밧줄로 묶은 창틀이다.
+        /// </summary>
+        public static void ApplyDriftwoodPanel(Image image, bool slim)
+        {
+            Sprite cloth = SkinSprite("ui_cloth");
+            if (image == null || cloth == null)
+                return;
+
+            image.sprite = cloth;
+            image.type = Image.Type.Tiled;
+            image.pixelsPerUnitMultiplier = SkinScale;
+            image.color = new Color(1f, 1f, 1f, slim ? 0.93f : 1f);
+            AddDriftwoodFrame(image.rectTransform, slim);
+        }
+
+        /// <summary>표류목 테만 두른다(안쪽은 비어 있다). 레이아웃과 클릭에는 끼어들지 않는다.</summary>
+        public static Image AddDriftwoodFrame(RectTransform target, bool slim)
+        {
+            Sprite sprite = SkinSprite(slim ? "ui_frame_thin" : "ui_frame");
+            if (target == null || sprite == null)
+                return null;
+
+            float outset = slim ? 3f : 8f;
+            var rt = CreatePanel(target, "DriftwoodFrame", Vector2.zero, Vector2.one,
+                new Vector2(-outset, -outset), new Vector2(outset, outset), Color.white);
+            rt.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+
+            var frame = rt.GetComponent<Image>();
+            frame.sprite = sprite;
+            frame.type = Image.Type.Sliced;
+            frame.fillCenter = true; // 안쪽 가장자리의 그림자까지 그린다(가운데는 투명하다)
+            frame.pixelsPerUnitMultiplier = SkinScale;
+            frame.raycastTarget = false;
+            return frame;
+        }
+
+        /// <summary>낡은 해도 종이를 깔고 그을린 가장자리를 얹을 때 쓰는 바탕. 가장자리는 AddChartEdge로 맨 위에 얹는다.</summary>
+        public static void ApplyChartPaper(Image image)
+        {
+            Sprite paper = SkinSprite("ui_chart");
+            if (image == null || paper == null)
+                return;
+
+            image.sprite = paper;
+            image.type = Image.Type.Tiled;
+            image.pixelsPerUnitMultiplier = 1f;
+        }
+
+        /// <summary>해도의 그을린 가장자리. scale이 클수록 좁게 탄다.</summary>
+        public static void AddChartEdge(RectTransform target, float scale)
+        {
+            Sprite sprite = SkinSprite("ui_chart_edge");
+            if (sprite == null)
+                return;
+
+            var edge = CreatePanel(target, "ChartEdge", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Color.white)
+                .GetComponent<Image>();
+            edge.sprite = sprite;
+            edge.type = Image.Type.Sliced;
+            edge.pixelsPerUnitMultiplier = scale;
+            edge.raycastTarget = false;
+        }
+
+        // ── 글꼴 ────────────────────────────────────────────────────────────────
+        private static Font uiFont;
+
+        /// <summary>
+        /// UI 공용 글꼴. 기본 글꼴(LegacyRuntime)은 라틴 전용이라 한글만 다른 글꼴로 대체되어 한 줄 안에서
+        /// 굵기와 높이가 어긋난다. 한글과 라틴이 함께 든 글꼴을 PC에서 먼저 찾고, 없으면 예전 글꼴을 쓴다.
+        /// </summary>
+        public static Font UIFont
+        {
+            get
+            {
+                if (uiFont == null)
+                    uiFont = Font.CreateDynamicFontFromOSFont(
+                        new[] { "Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "Arial" }, 16);
+                if (uiFont == null)
+                    uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                return uiFont;
+            }
+        }
+
+        // ── 그라데이션 스프라이트(코드 생성, 에셋 없음) ──────────────────────────
+        private static Sprite softGlowSprite;
+        private static Sprite fadeRightSprite;
+        private static Sprite fadeBothSprite;
+
+        /// <summary>가운데가 진하고 가장자리로 사라지는 원형 번짐. 상자 없이 글자 뒤를 어둡게 할 때 쓴다.</summary>
+        public static Sprite SoftGlow
+        {
+            get
+            {
+                if (softGlowSprite == null)
+                    softGlowSprite = BuildGradient(64, 64, (u, v) =>
+                    {
+                        float d = Mathf.Clamp01(1f - new Vector2(u * 2f - 1f, v * 2f - 1f).magnitude);
+                        return d * d * (3f - 2f * d);
+                    });
+                return softGlowSprite;
+            }
+        }
+
+        /// <summary>왼쪽은 투명, 오른쪽으로 갈수록 진해지는 띠(타이틀 메뉴 뒤).</summary>
+        public static Sprite FadeRight
+        {
+            get
+            {
+                if (fadeRightSprite == null)
+                    fadeRightSprite = BuildGradient(128, 4, (u, v) => u * u * (3f - 2f * u));
+                return fadeRightSprite;
+            }
+        }
+
+        private static Sprite fadeTailSprite;
+
+        /// <summary>글자가 놓이는 왼쪽 60%는 고르게 진하고 오른쪽 끝에서만 사라지는 띠(지금 할 일).</summary>
+        public static Sprite FadeTail
+        {
+            get
+            {
+                if (fadeTailSprite == null)
+                    fadeTailSprite = BuildGradient(128, 4, (u, v) => Mathf.SmoothStep(0f, 1f, (1f - u) / 0.4f));
+                return fadeTailSprite;
+            }
+        }
+
+        /// <summary>양 끝이 사라지는 가로 띠(나침반 배경).</summary>
+        public static Sprite FadeBoth
+        {
+            get
+            {
+                if (fadeBothSprite == null)
+                    fadeBothSprite = BuildGradient(128, 4, (u, v) => Mathf.SmoothStep(0f, 1f, Mathf.Min(u, 1f - u) * 4f));
+                return fadeBothSprite;
+            }
+        }
+
+        /// <summary>흰색에 알파만 있는 작은 텍스처를 만든다. 색은 Image.color로 입힌다.</summary>
+        private static Sprite BuildGradient(int width, int height, System.Func<float, float, float> alphaAt)
+        {
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.hideFlags = HideFlags.HideAndDontSave;
+
+            var pixels = new Color32[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    float alpha = alphaAt((x + 0.5f) / width, (y + 0.5f) / height);
+                    pixels[y * width + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(Mathf.Clamp01(alpha) * 255f));
+                }
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+
+            var sprite = Sprite.Create(texture, new Rect(0f, 0f, width, height), new Vector2(0.5f, 0.5f), 100f);
+            sprite.hideFlags = HideFlags.HideAndDontSave;
+            return sprite;
+        }
+
+        /// <summary>장식용 그라데이션 이미지를 만든다. 클릭은 받지 않는다.</summary>
+        public static Image CreateGradient(Transform parent, string name, Sprite sprite, Color color,
+            Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+        {
+            var image = CreatePanel(parent, name, anchorMin, anchorMax, offsetMin, offsetMax, color).GetComponent<Image>();
+            image.sprite = sprite;
+            image.raycastTarget = false;
+            return image;
+        }
+
+        /// <summary>패널에 공용 둥근 모서리를 입힌다(창과 같은 반경).</summary>
+        public static void ApplyRounded(Image image)
+        {
+            EnsureSkinSprites();
+            ApplySliced(image, slotSprite);
+        }
+
+        /// <summary>
+        /// 월드 위 짧은 글자 뒤에 까는 짙은 판. 밝은 모래나 구름 위에서는 그림자만으로 읽히지 않는다.
+        /// </summary>
+        public static RectTransform CreateHudPlate(Transform parent, string name)
+        {
+            var plate = CreatePanel(parent, name, Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero,
+                UITheme.HudPlate);
+            var image = plate.GetComponent<Image>();
+            ApplySliced(image, SkinSprite("ui_slot"));
+            image.pixelsPerUnitMultiplier = 2f; // 낮은 판이라 모서리 반경을 절반으로 줄인다
+            image.raycastTarget = false;
+            return plate;
+        }
+
+        /// <summary>상자 없이 월드 위에 놓이는 글자에 그림자를 붙인다.</summary>
+        public static void AddHudShadow(Text text)
+        {
+            var shadow = text.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = UITheme.HudShadow;
+            shadow.effectDistance = new Vector2(1.5f, -1.5f);
+        }
+
+        // ── 플레이 화면 표시 숨김 ────────────────────────────────────────────────
+        // 타이틀(15)보다 아래 캔버스는 전부 플레이 중 표시다. 예전에는 타이틀 그림이 화면을 덮어 가려
+        // 줬지만, 타이틀 뒤에 실제 게임 장면이 보이면 HUD가 그대로 비치므로 명시적으로 끈다.
+        private const int GameplayCanvasMaxOrder = 14;
+        private static readonly System.Collections.Generic.List<Canvas> hudCanvases = new System.Collections.Generic.List<Canvas>();
+        private static bool hudVisible = true;
+
+        /// <summary>
+        /// 플레이 중 표시(HUD, 지도, 창)를 한꺼번에 숨기거나 보인다. 숨긴 동안 새로 만들어진 캔버스도
+        /// 숨은 채로 시작한다(HUD들의 Start 순서에 기대지 않는다). 오브젝트가 아니라 Canvas만 끈다.
+        /// </summary>
+        public static void SetGameplayHudVisible(bool visible)
+        {
+            hudVisible = visible;
+            hudCanvases.RemoveAll(canvas => canvas == null);
+            for (int i = 0; i < hudCanvases.Count; i++)
+                hudCanvases[i].enabled = visible;
         }
 
         public static Canvas CreateCanvas(string name, int sortOrder = 0)
@@ -110,6 +359,15 @@ namespace MakeGame.UI
             var scaler = go.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920, 1080);
+            // 기본값(가로 기준)은 21:9에서 캔버스 세로가 약 800까지 줄어 할 일 창처럼 긴 창의 아래가 잘린다.
+            // Expand는 어떤 비율에서도 캔버스를 1920x1080보다 작게 만들지 않는다(16:9와 16:10은 예전과 같다).
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            if (sortOrder <= GameplayCanvasMaxOrder)
+            {
+                hudCanvases.Add(canvas);
+                canvas.enabled = hudVisible;
+            }
 
             EnsureEventSystem();
             return canvas;
@@ -182,7 +440,9 @@ namespace MakeGame.UI
             go.transform.SetParent(parent, false);
 
             var text = go.GetComponent<Text>();
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.font = UIFont;
+            // 한글 글꼴은 줄 높이가 기본 글꼴보다 커서, 높이를 고정해 둔 여러 줄 글이 아래를 덮지 않게 줄인다.
+            text.lineSpacing = 0.88f;
             text.text = content;
             text.fontSize = fontSize;
             text.color = color;
@@ -437,7 +697,7 @@ namespace MakeGame.UI
             var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
 
-            Color baseColor = new Color(0.25f, 0.55f, 0.3f, 1f);
+            Color baseColor = UITheme.ButtonIdle;
             var background = go.GetComponent<Image>();
             background.color = baseColor;
             ApplySliced(background, buttonSprite);
@@ -456,9 +716,13 @@ namespace MakeGame.UI
                 button.onClick.AddListener(onClick);
 
             var colors = button.colors;
-            Color disabledColor = baseColor;
-            disabledColor.a = 0.4f;
-            colors.disabledColor = disabledColor;
+            // 상태색은 바탕색에 곱해진다. 기본값은 마우스를 올려도 거의 그대로라, 평소를 살짝 눌러 두고
+            // 올렸을 때 원래 밝기로 켜지게 한다.
+            colors.normalColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+            colors.selectedColor = colors.normalColor;
+            colors.highlightedColor = Color.white;
+            colors.pressedColor = new Color(0.6f, 0.6f, 0.6f, 1f);
+            colors.disabledColor = new Color(0.6f, 0.6f, 0.6f, 0.4f);
             button.colors = colors;
 
             var labelText = CreateText(go.transform, "Label", label, 16, Color.white, TextAnchor.MiddleCenter);
@@ -491,14 +755,14 @@ namespace MakeGame.UI
 
             // 배경(트랙): 슬라이더 세로 중앙에 얇게 깔린다.
             var bgRt = CreatePanel(go.transform, "Background",
-                new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), Vector2.zero, Vector2.zero, trackColor);
+                new Vector2(0f, 0.32f), new Vector2(1f, 0.68f), Vector2.zero, Vector2.zero, trackColor);
 
             // Fill Area: 안쪽 여백을 살짝 두고, 그 안의 Fill을 Slider 컴포넌트가 값에 따라 자동으로 늘였다 줄인다.
             var fillAreaGo = new GameObject("Fill Area", typeof(RectTransform));
             fillAreaGo.transform.SetParent(go.transform, false);
             var fillAreaRt = fillAreaGo.GetComponent<RectTransform>();
-            fillAreaRt.anchorMin = new Vector2(0f, 0.25f);
-            fillAreaRt.anchorMax = new Vector2(1f, 0.75f);
+            fillAreaRt.anchorMin = new Vector2(0f, 0.32f);
+            fillAreaRt.anchorMax = new Vector2(1f, 0.68f);
             fillAreaRt.offsetMin = new Vector2(5f, 0f);
             fillAreaRt.offsetMax = new Vector2(-5f, 0f);
 
@@ -533,7 +797,7 @@ namespace MakeGame.UI
         //
         // InventoryUI(B19)가 세운 "창 UI 표준"을 다른 창(제작·퀘스트 등)이 **코드를 복사하지 않고**
         // 그대로 쓰도록 공용 팩토리로 뽑아낸 것이다. 표준의 다섯 요소 중 네 개가 여기 있다:
-        //   1) 알파 0.93 어두운 패널        → CreateWindow
+        //   1) 알파 0.97 어두운 패널        → CreateWindow
         //   2) 제목 표시줄 + 빨간 X 닫기    → CreateTitleBar / CreateCloseButton
         //   3) 마우스로 창 이동             → AttachDragHandle (UIDragHandle)
         //   4) 아이콘 + 우하단 개수 격자 칸 → CreateItemSlot (InventorySlotView)
@@ -552,14 +816,14 @@ namespace MakeGame.UI
             var rt = CreatePanel(parent, name,
                 anchorMin: new Vector2(0.5f, 0.5f), anchorMax: new Vector2(0.5f, 0.5f),
                 offsetMin: Vector2.zero, offsetMax: Vector2.zero,
-                color: WindowBackgroundColor,
-                addTopBorder: true);
+                color: WindowBackgroundColor);
 
             rt.pivot = new Vector2(0.5f, 1f);
             rt.sizeDelta = new Vector2(width, height);
 
             EnsureSkinSprites();
             ApplySliced(rt.GetComponent<Image>(), panelSprite);
+            ApplyDriftwoodPanel(rt.GetComponent<Image>(), slim: false);
             return rt;
         }
 
@@ -604,16 +868,26 @@ namespace MakeGame.UI
 
             // 헤더에도 같은 스프라이트를 쓴다. 각진 사각형을 얹으면 창의 둥근 위쪽 모서리를
             // 헤더가 덮어 네모로 잘린다(반경이 같아야 위쪽 두 모서리가 정확히 겹친다).
-            ApplySliced(frame.header.GetComponent<Image>(), panelSprite);
+            Sprite plank = SkinSprite("ui_plank");
+            var headerImage = frame.header.GetComponent<Image>();
+            ApplySliced(headerImage, plank != null ? plank : panelSprite);
+            if (plank != null)
+            {
+                headerImage.color = Color.white;
+                headerImage.pixelsPerUnitMultiplier = SkinScale;
+                frame.header.SetAsFirstSibling(); // 창틀이 판자 위에 얹힌다
+            }
 
             // 제목 글자는 raycastTarget을 끈다 - 드래그 입력은 헤더 자체가 받아야 한다.
             frame.title = CreateText(frame.header, "Title", title, UITheme.FontTitle, UITheme.TextPrimary, TextAnchor.MiddleLeft);
             frame.title.raycastTarget = false;
+            frame.title.fontStyle = FontStyle.Bold;
+            AddHudShadow(frame.title);
             frame.title.horizontalOverflow = HorizontalWrapMode.Overflow;
             frame.title.rectTransform.anchorMin = Vector2.zero;
             frame.title.rectTransform.anchorMax = Vector2.one;
-            frame.title.rectTransform.offsetMin = new Vector2(UITheme.WindowPadding, 0f);
-            frame.title.rectTransform.offsetMax = new Vector2(-180f, 0f);
+            frame.title.rectTransform.offsetMin = new Vector2(UITheme.WindowPadding + 10f, 0f);
+            frame.title.rectTransform.offsetMax = new Vector2(-190f, 0f);
 
             // 보조 정보는 제목 **옆**이다. 본문 첫 줄에 두면 창마다 다른 자리에 놓이게 된다.
             frame.status = CreateText(frame.header, "Status", "", UITheme.FontBody, UITheme.TextPrimary, TextAnchor.MiddleRight);
@@ -624,7 +898,7 @@ namespace MakeGame.UI
             statusRt.anchorMax = new Vector2(1f, 1f);
             statusRt.pivot = new Vector2(1f, 0.5f);
             statusRt.sizeDelta = new Vector2(260f, 0f);
-            statusRt.anchoredPosition = new Vector2(-46f, 0f);
+            statusRt.anchoredPosition = new Vector2(-56f, 0f);
 
             frame.close = CreateButton(frame.header, "Close", "X", onClose);
             var closeRt = frame.close.GetComponent<RectTransform>();
@@ -632,13 +906,11 @@ namespace MakeGame.UI
             closeRt.anchorMax = new Vector2(1f, 1f);
             closeRt.pivot = new Vector2(1f, 1f);
             closeRt.sizeDelta = new Vector2(30f, 24f);
-            closeRt.anchoredPosition = new Vector2(-8f, -10f);
+            closeRt.anchoredPosition = new Vector2(-18f, -12f);
             var closeImage = frame.close.GetComponent<Image>();
             if (closeImage != null)
             {
-                Color closeColor = DangerRed;
-                closeColor.a = 0.75f;
-                closeImage.color = closeColor;
+                closeImage.color = new Color(0.60f, 0.22f, 0.15f, 1f); // 녹슨 붉은색
             }
 
             frame.separator = CreateSeparator(frame.window, "HeaderSeparator", UITheme.HeaderHeight);

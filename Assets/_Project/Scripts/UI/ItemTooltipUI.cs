@@ -29,7 +29,6 @@ namespace MakeGame.UI
         private static readonly Color NeutralGray = new Color(0.8f, 0.8f, 0.8f, 1f);      // #CCCCCC
         private static readonly Color DimGray = new Color(0.55f, 0.55f, 0.55f, 1f);       // #CCCCCC 어둡게(알파 아님, 보조 문구)
         private static readonly Color SunstrokeGold = new Color(0.902f, 0.749f, 0.2f, 1f); // #E6BF33 경고
-        private static readonly Color DangerRed = new Color(0.8f, 0.2f, 0.2f, 1f);         // #CC3333
         private static readonly Color MedicGreen = new Color(0.31f, 0.659f, 0.478f, 1f);   // #4FA87A
 
         private static ItemTooltipUI instance;
@@ -121,6 +120,7 @@ namespace MakeGame.UI
             fitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
             fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
+            UIBuilder.ApplyDriftwoodPanel(panelRt.GetComponent<Image>(), slim: true);
             BuildHeader();
 
             panelRt.gameObject.SetActive(false);
@@ -295,7 +295,7 @@ namespace MakeGame.UI
             else if (!data.IsStackable && data.maxUses > 1)
             {
                 float ratio = Mathf.Clamp01((float)remaining / data.maxUses);
-                Color wear = ratio <= 0.2f ? DangerRed : ratio <= 0.4f ? SunstrokeGold : NeutralGray;
+                Color wear = ratio <= 0.2f ? UITheme.DangerText : ratio <= 0.4f ? SunstrokeGold : NeutralGray;
                 AddLine($"남은 사용 {remaining}/{data.maxUses}회", 12, wear);
             }
 
@@ -337,6 +337,9 @@ namespace MakeGame.UI
             if (data.hungerRestoreAmount > 0f && !MakeGame.Systems.FoodSpoilage.CanSpoil(data))
                 AddLine("상하지 않는다 - 오래 보관할 수 있다", 12, MedicGreen);
 
+            if (data.cookedResult != null && !data.isRawFood)
+                AddLine("날로 먹거나 모닥불에 익혀 먹는다", 12, MedicGreen);
+
             // 경고 계열은 마지막에 모아 눈에 걸리게 한다.
             if (data.isRawFood)
                 AddLine("생식품 - 익히지 않고 먹으면 식중독 위험", 12, SunstrokeGold);
@@ -362,7 +365,7 @@ namespace MakeGame.UI
         /// 추적**을 쓰고, 다른 것은 어떤 줄을 채우느냐뿐이다(제작 창을 위해 툴팁을 따로 만들지 않는다).
         ///
         /// 재료 줄 형식은 "이름 보유/필요"로, 프로젝트의 다른 표시(제작 재료 칩, 탈출 목표 줄)와 같다.
-        /// 부족한 재료는 Danger Red로 칠하고 **부족한 개수까지 적는다** - "2/4"만으로는 어느 쪽이
+        /// 부족한 재료는 UITheme.DangerText로 칠하고 **부족한 개수까지 적는다** - "2/4"만으로는 어느 쪽이
         /// 보유고 어느 쪽이 필요인지 읽는 사람마다 갈리기 때문이다.
         ///
         /// 보유 수량은 inventory에서 직접 읽는다. 호출부가 미리 계산해 넘기면 "제작 창이 계산한 값"과
@@ -421,7 +424,7 @@ namespace MakeGame.UI
                 }
                 else
                 {
-                    AddLine($"{requirement.item.itemName} {have}/{requirement.quantity} ({requirement.quantity - have}개 부족)", 12, DangerRed);
+                    AddLine($"{requirement.item.itemName} {have}/{requirement.quantity} ({requirement.quantity - have}개 부족)", 12, UITheme.DangerText);
                 }
             }
 

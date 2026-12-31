@@ -22,13 +22,24 @@ namespace MakeGame.Systems
         Seaweed = 1,
 
         /// <summary>약초 - 해독 재료가 되는 잎을 낸다. 가장 빠르다(1일).</summary>
-        Herb = 2
+        Herb = 2,
+
+        /// <summary>고구마 - 배를 채우는 주식. 느리지만 구우면 가장 든든하다(3일).</summary>
+        SweetPotato = 3,
+
+        /// <summary>옥수수 - 구워 먹는 곡식(2.5일).</summary>
+        Corn = 4,
+
+        /// <summary>토마토 - 목을 축이는 열매. 한 번 심어 세 번 딴다(첫 수확 2일, 그 뒤 1일마다).</summary>
+        Tomato = 5,
+
+        /// <summary>딸기 - 숲에서 나는 것과 같은 열매. 한 번 심어 세 번 딴다(첫 수확 2일, 그 뒤 1일마다).</summary>
+        Strawberry = 6
     }
 
     /// <summary>
     /// 플레이어가 설치하는 밭 한 칸. 씨앗을 심어 두면 시간이 지나 자라고, 다 자라면 수확한다.
-    /// Stranded Deep의 감자·유카 재배에 해당하는 자리이며, 이 게임은 열대 무인도라 작물을
-    /// **야자 묘목 · 해조류 · 약초** 세 가지로 잡았다.
+    /// 작물은 일곱 가지다: 야자 묘목, 해조류, 약초, 고구마, 옥수수, 토마토, 딸기. 수치의 근거는 Docs/Design_Farming.md.
     ///
     /// [설치·저장 규약은 CraftStation / Smoker와 같다]
     ///  · 설치: 인벤토리의 키트 아이템(<see cref="FarmPlotKitItemName"/>, ItemData.isPlaceable) + G.
@@ -96,8 +107,17 @@ namespace MakeGame.Systems
         /// <summary>물을 준 상태에서 성장 속도에 더해지는 배수(합산).</summary>
         public const float WateredGrowthBonus = 0.6f;
 
-        /// <summary>물주기 한 번이 유지되는 시간(게임 내 초). 생수 1개 = 게임 내 5분.</summary>
-        public const float WaterDurationSeconds = 300f;
+        /// <summary>물주기 한 번이 유지되는 시간(게임 내 초). 생수 1개 = 하루.</summary>
+        public const float WaterDurationSeconds = SecondsPerDay;
+
+        /// <summary>비가 그친 뒤 흙이 젖어 있는 시간(게임 내 초). 비 온 날에는 생수를 아낄 수 있다.</summary>
+        private const float RainSoakSeconds = 300f;
+
+        /// <summary>거름으로 쓰는 아이템. 해변에 흔하고, 바닷말 거름은 섬 농사의 오래된 방법이다.</summary>
+        public const string FertilizerItemName = "해조류";
+
+        /// <summary>거름을 준 작물이 다음 수확에서 더 내는 개수.</summary>
+        public const int FertilizerBonusYield = 1;
 
         /// <summary>수확할 때 씨앗 1개를 되돌려 받을 확률.</summary>
         private const float SeedReturnChance = 0.5f;
@@ -105,7 +125,7 @@ namespace MakeGame.Systems
         /// <summary>심기로 주는 채집(Harvesting) 경험치.</summary>
         private const float PlantExperience = 4f;
 
-        /// <summary>물주기로 주는 채집 경험치.</summary>
+        /// <summary>물주기와 거름주기로 주는 채집 경험치.</summary>
         private const float WaterExperience = 2f;
 
         /// <summary>
@@ -143,8 +163,23 @@ namespace MakeGame.Systems
             /// <summary>수확 시 주는 채집(Harvesting) 경험치.</summary>
             public readonly float HarvestExperience;
 
-            /// <summary>다 자란 포기의 높이(m). 실루엣으로 세 작물이 갈리게 하는 값이다.</summary>
+            /// <summary>다 자란 포기의 높이(m). ModelName이 fruit_로 시작하면 모델에 곱하는 배율이다.</summary>
             public readonly float MatureHeight;
+
+            /// <summary>
+            /// 자란 포기의 모델. "crop_"은 시설 모델(StationModels), "fruit_"는 숲의 열매 식물 모델이다.
+            /// 익은 열매는 같은 이름에 각각 _fruit, _ripe가 붙은 짝이다.
+            /// </summary>
+            public readonly string ModelName;
+
+            /// <summary>모델의 옆 너비 배율. 위에서 내려다보는 낮은 작물은 조금 넓게 펼친다.</summary>
+            public readonly float Spread;
+
+            /// <summary>한 번 심어 거둘 수 있는 횟수. 1이면 거둔 뒤 빈 밭이 된다.</summary>
+            public readonly int Harvests;
+
+            /// <summary>거둔 뒤 다음 열매가 익기까지의 시간(게임 내 초). Harvests가 1이면 쓰지 않는다.</summary>
+            public readonly float RegrowSeconds;
 
             /// <summary>줄기/잎 색.</summary>
             public readonly Color FoliageColor;
@@ -154,8 +189,13 @@ namespace MakeGame.Systems
 
             public CropDefinition(FarmCropKind kind, string displayName, string seedItemName,
                 string harvestItemName, float growSeconds, int minYield, int maxYield, int plantCount,
-                float harvestExperience, float matureHeight, Color foliageColor, Color fruitColor)
+                float harvestExperience, float matureHeight, Color foliageColor, Color fruitColor,
+                string modelName, float spread, int harvests = 1, float regrowSeconds = 0f)
             {
+                ModelName = modelName;
+                Spread = spread;
+                Harvests = harvests;
+                RegrowSeconds = regrowSeconds;
                 Kind = kind;
                 DisplayName = displayName;
                 SeedItemName = seedItemName;
@@ -172,7 +212,7 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 작물 3종의 수치표. **인덱스가 (int)FarmCropKind와 같아야 한다**(TryGetDefinition이 그 전제로
+        /// 작물의 수치표. **인덱스가 (int)FarmCropKind와 같아야 한다**(TryGetDefinition이 그 전제로
         /// 직접 색인한다). readonly 정적 배열이라 한 번만 만들어지고 프레임당 할당이 없다.
         ///
         /// 성장 시간 근거: 야자 3일(1800) / 해조류 1.5일(900) / 약초 1일(600). 수확량은 야자가 가장
@@ -183,20 +223,39 @@ namespace MakeGame.Systems
         {
             new CropDefinition(FarmCropKind.PalmSapling, "야자 묘목", "야자씨앗", "코코넛",
                 SecondsPerDay * 3f, 2, 3, 1, 14f, 1.15f,
-                StructureVisualBuilder.FrondGreen, new Color(0.42f, 0.30f, 0.20f)),
+                StructureVisualBuilder.FrondGreen, new Color(0.42f, 0.30f, 0.20f), "crop_palm", 1.25f),
 
             new CropDefinition(FarmCropKind.Seaweed, "해조류", "해조류씨앗", "해조류",
                 SecondsPerDay * 1.5f, 3, 4, 4, 10f, 0.55f,
-                new Color(0.22f, 0.45f, 0.33f), new Color(0.16f, 0.32f, 0.26f)),
+                new Color(0.22f, 0.45f, 0.33f), new Color(0.16f, 0.32f, 0.26f), "crop_seaweed", 1.25f),
 
             new CropDefinition(FarmCropKind.Herb, "약초", "약초씨앗", "약초",
                 SecondsPerDay * 1f, 2, 3, 3, 8f, 0.42f,
-                StructureVisualBuilder.MeadowGreen, new Color(0.88f, 0.87f, 0.72f)),
+                StructureVisualBuilder.MeadowGreen, new Color(0.88f, 0.87f, 0.72f), "crop_herb", 1.25f),
+
+            // 먹는 작물. 하루에 줄어드는 허기는 30이고, 밭 한 칸은 물 없이 하루 5~17만 준다.
+            // 두세 칸을 물 주며 가꿔야 밥이 되므로 사냥과 낚시를 대신하지 않고 곁들이게 된다.
+            new CropDefinition(FarmCropKind.SweetPotato, "고구마", "고구마모종", "고구마",
+                SecondsPerDay * 3f, 2, 4, 4, 12f, 0.80f,
+                StructureVisualBuilder.MeadowGreen, new Color(0.55f, 0.23f, 0.26f), "fruit_sweetpotato", 1f),
+
+            new CropDefinition(FarmCropKind.Corn, "옥수수", "옥수수씨앗", "옥수수",
+                SecondsPerDay * 2.5f, 2, 3, 4, 12f, 1.50f,
+                StructureVisualBuilder.MeadowGreen, new Color(0.93f, 0.75f, 0.24f), "crop_corn", 1f),
+
+            new CropDefinition(FarmCropKind.Tomato, "토마토", "토마토씨앗", "토마토",
+                SecondsPerDay * 2f, 2, 3, 4, 7f, 0.95f,
+                StructureVisualBuilder.MeadowGreen, new Color(0.80f, 0.15f, 0.10f), "crop_tomato", 1f,
+                3, SecondsPerDay),
+
+            new CropDefinition(FarmCropKind.Strawberry, "딸기", "딸기씨앗", "딸기",
+                SecondsPerDay * 2f, 2, 3, 4, 7f, 0.75f,
+                StructureVisualBuilder.MeadowGreen, new Color(0.80f, 0.12f, 0.12f), "fruit_strawberry", 1f,
+                3, SecondsPerDay),
         };
 
         /// <summary>
-        /// 포기를 세우는 밭 안쪽 위치(로컬 XZ). 앞에서부터 PlantCount개만 쓴다 - 1포기면 한가운데,
-        /// 4포기면 네 귀퉁이가 되도록 배치 순서를 잡았다.
+        /// 포기를 세우는 밭 안쪽 위치(로컬 XZ). 앞에서부터 PlantCount개만 쓴다. 1포기면 한가운데다.
         /// </summary>
         private static readonly Vector3[] PlantOffsets =
         {
@@ -205,6 +264,21 @@ namespace MakeGame.Systems
             new Vector3(0.42f, 0f, 0.42f),
             new Vector3(0.42f, 0f, -0.42f),
         };
+
+        /// <summary>네 포기를 심는 작물의 자리. 네 귀퉁이에 하나씩 선다.</summary>
+        private static readonly Vector3[] FourPlantOffsets =
+        {
+            new Vector3(-0.42f, 0f, -0.42f),
+            new Vector3(0.42f, 0f, 0.42f),
+            new Vector3(0.42f, 0f, -0.42f),
+            new Vector3(-0.42f, 0f, 0.42f),
+        };
+
+        /// <summary>심을 씨앗을 바꾸는 키. 빈 밭을 겨누고 씨앗이 두 가지 이상일 때만 듣는다.</summary>
+        public const KeyCode SwitchSeedKey = KeyCode.Q;
+
+        /// <summary>플레이어가 고른 씨앗의 이름(R1 리셋 대상). 가방에 없으면 첫 씨앗을 쓴다.</summary>
+        private static string chosenSeedName;
 
         // ── 활성 목록 / 템플릿 ───────────────────────────────────────────────────
 
@@ -255,6 +329,12 @@ namespace MakeGame.Systems
         /// <summary>물을 준 효과가 남아 있는 시간(게임 내 초).</summary>
         private float wateredSecondsRemaining;
 
+        /// <summary>이번 수확에 쓸 거름을 이미 줬는지.</summary>
+        private bool fertilized;
+
+        /// <summary>지금 심긴 작물에서 이미 거둔 횟수(여러 번 따는 작물용).</summary>
+        private int harvestsTaken;
+
         // ── 내부 상태 (저장하지 않음) ─────────────────────────────────────────────
 
         /// <summary>마지막 정산 시각(게임 내 초). **저장하지 않는다** - Shelter.lastSettleSeconds와 같은 이유다.</summary>
@@ -272,6 +352,15 @@ namespace MakeGame.Systems
 
         /// <summary>cropRoot에 반영돼 있는 단계. 이 값이 바뀔 때만 포기를 다시 만든다(프레임당 할당 0).</summary>
         private int builtStage = -1;
+
+        /// <summary>단계 안에서 조금씩 키우는 포기들과 다 자랐을 때의 크기.</summary>
+        private readonly List<Transform> growingParts = new List<Transform>();
+        private readonly List<Vector3> growingScales = new List<Vector3>();
+
+        /// <summary>흙 색을 바꿀 밭 렌더러들과, 지금 젖은 색인지.</summary>
+        private Renderer[] soilRenderers;
+        private bool soilLooksWet;
+        private static MaterialPropertyBlock soilBlock;
 
         /// <summary>cropRoot에 반영돼 있는 작물 종류.</summary>
         private FarmCropKind builtKind = FarmCropKind.PalmSapling;
@@ -292,6 +381,22 @@ namespace MakeGame.Systems
 
         /// <summary>남은 물주기 효과 시간(게임 내 초 - 세이브용).</summary>
         public float WateredSecondsRemaining => wateredSecondsRemaining;
+
+        /// <summary>거름을 줬는지(세이브 · 프롬프트용).</summary>
+        public bool IsFertilized => fertilized;
+
+        /// <summary>이미 거둔 횟수(세이브용).</summary>
+        public int HarvestsTaken => harvestsTaken;
+
+        /// <summary>이번 수확 뒤에도 더 딸 수 있는 횟수.</summary>
+        public int HarvestsAfterThis =>
+            hasCrop && TryGetDefinition(cropKind, out CropDefinition def) ? Mathf.Max(0, def.Harvests - harvestsTaken - 1) : 0;
+
+        /// <summary>지금 속도로 다 자라기까지 남은 게임 내 일수. 작물이 없으면 0.</summary>
+        public float DaysUntilRipe =>
+            hasCrop && TryGetDefinition(cropKind, out CropDefinition def)
+                ? Mathf.Max(0f, def.GrowSeconds - growthSeconds) / (SecondsPerDay * GrowthMultiplier())
+                : 0f;
 
         /// <summary>지금 물이 대어져 있는지.</summary>
         public bool IsWatered => wateredSecondsRemaining > 0f;
@@ -334,14 +439,14 @@ namespace MakeGame.Systems
             if (!hasCrop || !TryGetDefinition(cropKind, out CropDefinition def))
                 return false;
 
-            minYield = def.MinYield;
-            maxYield = def.MaxYield;
+            int bonus = fertilized ? FertilizerBonusYield : 0;
+            minYield = def.MinYield + bonus;
+            maxYield = def.MaxYield + bonus;
             return true;
         }
 
         /// <summary>
-        /// 이 인벤토리로 지금 심을 수 있는 첫 씨앗을 찾는다(인벤토리 순서 그대로 - 다른 "첫 아이템"
-        /// 규약과 같다). 상태를 바꾸지 않으므로 프롬프트가 매 프레임 호출해도 안전하다.
+        /// 이 인벤토리로 지금 심을 씨앗을 찾는다. Q로 고른 씨앗이 있으면 그것이고, 없으면 첫 씨앗이다. 상태를 바꾸지 않으므로 프롬프트가 매 프레임 호출해도 안전하다.
         /// </summary>
         /// <returns>심을 수 있는 씨앗이 있으면 true.</returns>
         public static bool TryFindPlantableSeed(PlayerInventory inventory, out ItemData seed, out FarmCropKind kind)
@@ -362,12 +467,35 @@ namespace MakeGame.Systems
                 if (!TryGetKindForSeedItem(item.data.itemName, out FarmCropKind found))
                     continue;
 
+                if (seed != null && item.data.itemName != chosenSeedName)
+                    continue;
+
                 seed = item.data;
                 kind = found;
-                return true;
+                if (string.IsNullOrEmpty(chosenSeedName) || seed.itemName == chosenSeedName)
+                    return true;
             }
 
-            return false;
+            return seed != null;
+        }
+
+        /// <summary>
+        /// 가방에 있는 다음 종류의 씨앗. 지금 심을 씨앗과 다른 것이 없으면 null이다.
+        /// 순서는 작물 표를 따라 돌아가므로 누를 때마다 모든 씨앗을 한 번씩 지난다.
+        /// </summary>
+        public static ItemData FindNextSeed(PlayerInventory inventory)
+        {
+            if (!TryFindPlantableSeed(inventory, out ItemData _, out FarmCropKind current))
+                return null;
+
+            for (int step = 1; step < Crops.Length; step++)
+            {
+                ItemData candidate = FindItemByName(Crops[((int)current + step) % Crops.Length].SeedItemName);
+                if (candidate != null && inventory.FindItem(candidate) != null)
+                    return candidate;
+            }
+
+            return null;
         }
 
         /// <summary>씨앗 아이템 이름 → 작물 종류. 씨앗이 아니면 false.</summary>
@@ -423,6 +551,20 @@ namespace MakeGame.Systems
             return water != null && inventory.FindItem(water) != null;
         }
 
+        /// <summary>지금 이 인벤토리로 거름을 줄 수 있는지. <see cref="TryFertilize"/>의 조건 그대로다.</summary>
+        public bool CanFertilize(PlayerInventory inventory)
+        {
+            if (inventory == null || !hasCrop || IsRipe || fertilized)
+                return false;
+
+            // 바닷말 자신에게 바닷말을 거름으로 주면 심은 것을 도로 묻는 셈이라 받지 않는다.
+            if (cropKind == FarmCropKind.Seaweed)
+                return false;
+
+            ItemData fertilizer = FindItemByName(FertilizerItemName);
+            return fertilizer != null && inventory.FindItem(fertilizer) != null;
+        }
+
         /// <summary>
         /// 지금 이 인벤토리로 수확할 수 있는지. <see cref="TryHarvest"/>가 실제로 쓰는 조건과 같다
         /// (수량은 가방에 들어가는 만큼 줄어들므로, 최소 1개가 들어가면 수확은 성립한다).
@@ -452,6 +594,8 @@ namespace MakeGame.Systems
             cachedController = null;
             cachedClock = null;
             lastInteractFrame = -1;
+            chosenSeedName = null;
+            soilBlock = null;
         }
 
         private void OnEnable()
@@ -480,7 +624,7 @@ namespace MakeGame.Systems
             if (IsPlacementTemplate)
                 return;
 
-            transform.position = TerrainSampler.SnapToGround(transform.position);
+            transform.position = CaveVolume.SnapToGround(transform.position);
         }
 
         /// <summary>
@@ -541,8 +685,7 @@ namespace MakeGame.Systems
         /// <summary>
         /// 흐른 시간만큼 성장과 물주기 효과를 진행시킨다.
         ///
-        /// 성장 배수는 **합산**이다: 기본 1.0 + 비(RainGrowthBonus 1.0) + 물주기(WateredGrowthBonus 0.6).
-        /// 최대 2.6배이며 **0이 되는 경우가 없다** - 물을 주지 않아도 자란다. 굶기면 멈추는 설계로
+        /// 성장 배수는 비 2배, 젖은 흙 1.6배, 마른 흙 1배이고 **0이 되는 경우가 없다** - 물을 주지 않아도 자란다. 굶기면 멈추는 설계로
         /// 하지 않은 이유는 밸런스가 아니라 리듬이다(AGENT_BRIEF ★ "압박은 처벌이 아니라 리듬으로").
         /// 며칠 걸리는 작물이 물 한 번 놓쳤다고 통째로 멈추면 밭은 관리 부담이지 힐링이 아니다.
         ///
@@ -555,9 +698,18 @@ namespace MakeGame.Systems
             if (seconds <= 0f)
                 return;
 
+            // 잠을 자면 한 번에 긴 시간이 들어온다. 물의 효과는 흙이 젖어 있던 만큼만 센다.
+            float growth = IsRainingNow()
+                ? seconds * (1f + RainGrowthBonus)
+                : seconds + Mathf.Min(seconds, wateredSecondsRemaining) * WateredGrowthBonus;
+
             // 물주기 효과는 작물이 없어도 마른다(빈 밭에 물을 부어 두고 나중에 심는 악용 방지).
-            if (wateredSecondsRemaining > 0f)
+            // 비가 오는 동안에는 마르지 않고, 그친 뒤에도 한동안 젖어 있다.
+            if (IsRainingNow())
+                wateredSecondsRemaining = Mathf.Max(wateredSecondsRemaining, RainSoakSeconds);
+            else if (wateredSecondsRemaining > 0f)
                 wateredSecondsRemaining = Mathf.Max(0f, wateredSecondsRemaining - seconds);
+            RefreshSoilVisual();
 
             if (!hasCrop || !TryGetDefinition(cropKind, out CropDefinition def))
                 return;
@@ -571,14 +723,19 @@ namespace MakeGame.Systems
                 return;
             }
 
-            float multiplier = 1f;
-            if (IsRainingNow())
-                multiplier += RainGrowthBonus;
-            if (wateredSecondsRemaining > 0f)
-                multiplier += WateredGrowthBonus;
-
-            growthSeconds = Mathf.Min(def.GrowSeconds, growthSeconds + seconds * multiplier);
+            growthSeconds = Mathf.Min(def.GrowSeconds, growthSeconds + growth);
             RefreshCropVisual();
+        }
+
+        /// <summary>
+        /// 지금 성장 배수: 비가 오면 2배, 흙이 젖어 있으면 1.6배, 마르면 1배.
+        /// 비가 이미 흙을 적시므로 둘을 더하지 않는다. 남은 날 계산에 쓰며, AdvanceGrowth와 같은 규칙이다.
+        /// </summary>
+        private float GrowthMultiplier()
+        {
+            if (IsRainingNow())
+                return 1f + RainGrowthBonus;
+            return wateredSecondsRemaining > 0f ? 1f + WateredGrowthBonus : 1f;
         }
 
         /// <summary>
@@ -626,7 +783,10 @@ namespace MakeGame.Systems
             if (controller == null)
                 return;
 
-            if (!Input.GetKeyDown(controller.interactKey))
+            // 건축 중의 Q는 부품 돌리기다.
+            bool switchSeed = Input.GetKeyDown(SwitchSeedKey)
+                && (BuildingSystem.Instance == null || !BuildingSystem.Instance.IsBuildModeOn);
+            if (!switchSeed && !Input.GetKeyDown(controller.interactKey))
                 return;
 
             // 여기서 프레임을 찍는다 - 아래에서 무엇을 하든(대상이 밭이 아니어도) 이번 프레임의
@@ -642,14 +802,28 @@ namespace MakeGame.Systems
             if (plot == null || plot.IsPlacementTemplate)
                 return;
 
-            plot.Interact(controller.inventory, controller.skills);
+            if (switchSeed)
+                plot.SwitchSeed(controller.inventory);
+            else
+                plot.Interact(controller.inventory, controller.skills);
+        }
+
+        /// <summary>빈 밭에서 심을 씨앗을 다음 종류로 바꾼다. 바꿀 것이 없으면 아무 일도 없다.</summary>
+        private void SwitchSeed(PlayerInventory inventory)
+        {
+            ItemData next = hasCrop ? null : FindNextSeed(inventory);
+            if (next == null)
+                return;
+
+            chosenSeedName = next.itemName;
+            AudioManager.Instance?.PlayPickup();
         }
 
         /// <summary>
         /// 밭에 대한 E 한 번을 상태에 따라 갈라 처리한다.
         ///  · 비어 있다 → 씨앗 심기
         ///  · 다 자랐다 → 수확
-        ///  · 자라는 중 → 물주기(생수 1 소모)
+        ///  · 자라는 중 → 흙이 말랐으면 물주기(생수 1), 물을 못 주면 거름주기(해조류 1)
         /// 세 갈래가 한 키를 나눠 쓰지만 겹치지 않는다 - 밭의 상태가 곧 배타적인 분기이기 때문이다
         /// (Shelter가 밤에는 취침, 낮에는 건축으로 갈리는 것과 같은 구조).
         /// </summary>
@@ -670,7 +844,10 @@ namespace MakeGame.Systems
                 return;
             }
 
-            TryWater(inventory, skills);
+            if (!CanWater(inventory) && CanFertilize(inventory))
+                TryFertilize(inventory, skills);
+            else
+                TryWater(inventory, skills);
         }
 
         /// <summary>
@@ -686,7 +863,7 @@ namespace MakeGame.Systems
             if (!TryFindPlantableSeed(inventory, out ItemData seed, out FarmCropKind kind))
             {
                 AudioManager.Instance?.PlayActionFail();
-                Debug.Log("[FarmPlot] 심을 씨앗이 없다 (야자씨앗 / 해조류씨앗 / 약초씨앗).");
+                Debug.Log("[FarmPlot] 심을 씨앗이 없다.");
                 return false;
             }
 
@@ -696,6 +873,8 @@ namespace MakeGame.Systems
             hasCrop = true;
             cropKind = kind;
             growthSeconds = 0f;
+            fertilized = false;
+            harvestsTaken = 0;
 
             // 심는 순간의 진행 기준점을 다시 잡는다 - 오래 방치된 밭이 심자마자 성장분을 몰아
             // 받는 것을 막는다(Shelter.RestoreChestState가 settleInitialized를 되돌리는 것과 같은 이유).
@@ -737,6 +916,7 @@ namespace MakeGame.Systems
             }
 
             wateredSecondsRemaining = WaterDurationSeconds;
+            RefreshSoilVisual();
 
             if (skills != null && WaterExperience > 0f)
                 skills.AddExperience(SkillType.Harvesting, WaterExperience);
@@ -746,8 +926,25 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 다 자란 작물을 거둔다. 수확물 + 확률로 씨앗 1개를 돌려주고 밭을 다시 빈 상태로 되돌린다
-        /// (바로 다시 심을 수 있다).
+        /// 해조류 1개를 흙에 묻어 다음 수확을 늘린다(<see cref="FertilizerBonusYield"/>). 수확 한 번에 한 번만 듣는다.
+        /// </summary>
+        /// <returns>실제로 거름을 줬으면 true.</returns>
+        public bool TryFertilize(PlayerInventory inventory, PlayerSkills skills)
+        {
+            if (!CanFertilize(inventory) || !inventory.RemoveItems(FindItemByName(FertilizerItemName), 1))
+                return false;
+
+            fertilized = true;
+            if (skills != null && WaterExperience > 0f)
+                skills.AddExperience(SkillType.Harvesting, WaterExperience);
+
+            AudioManager.Instance?.PlayPickup();
+            return true;
+        }
+
+        /// <summary>
+        /// 다 자란 작물을 거둔다. 수확물 + 확률로 씨앗 1개를 돌려준다. 여러 번 따는 작물은 포기가 남아
+        /// 다음 열매를 맺고, 마지막 수확이면 빈 밭이 된다(바로 다시 심을 수 있다).
         ///
         /// **아이템이 증발하는 경로를 만들지 않는다:** 가방에 들어갈 수 있는 만큼으로 수량을 먼저
         /// 줄이고(최소 1개도 못 넣으면 아예 수확하지 않는다), 그 뒤에야 상태를 비운다.
@@ -769,7 +966,7 @@ namespace MakeGame.Systems
             // rng는 UnityEngine.Random을 쓴다. 월드 생성 스트림(섬 시드 System.Random)은 재현성이
             // 걸려 있어 건드리면 안 되지만, 이 주사위는 플레이어 입력에만 반응하므로 섬 배치를 밀지
             // 않는다(ResourceNode.RollHarvestingSkillBonus / ConsumptionSystem의 식중독 판정과 같은 근거).
-            int count = Random.Range(def.MinYield, def.MaxYield + 1);
+            int count = Random.Range(def.MinYield, def.MaxYield + 1) + (fertilized ? FertilizerBonusYield : 0);
             while (count > 0 && !inventory.CanAccept(harvest, count))
                 count--;
 
@@ -785,15 +982,18 @@ namespace MakeGame.Systems
 
             // 씨앗 일부 회수. 넣을 자리가 없으면 굴리지 않는다(AddItem이 거부하면서 성공한 수확이
             // 실패음으로 들리는 것을 막는다 - ResourceNode가 스킬 보너스에서 겪은 것과 같은 함정).
+            bool lastHarvest = harvestsTaken + 1 >= def.Harvests;
             ItemData seed = FindItemByName(def.SeedItemName);
-            if (seed != null && Random.value < SeedReturnChance && inventory.CanAccept(seed, 1))
+            if (lastHarvest && seed != null && Random.value < SeedReturnChance && inventory.CanAccept(seed, 1))
                 inventory.AddItem(seed);
 
             if (skills != null && def.HarvestExperience > 0f)
                 skills.AddExperience(SkillType.Harvesting, def.HarvestExperience);
 
-            hasCrop = false;
-            growthSeconds = 0f;
+            hasCrop = !lastHarvest;
+            harvestsTaken = lastHarvest ? 0 : harvestsTaken + 1;
+            growthSeconds = lastHarvest ? 0f : Mathf.Max(0f, def.GrowSeconds - def.RegrowSeconds);
+            fertilized = false;
             RefreshCropVisual();
 
             AudioManager.Instance?.PlayPickup();
@@ -804,18 +1004,21 @@ namespace MakeGame.Systems
         // ── 세이브 복원 ──────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 저장된 상태(작물 종류 · 성장 진행도 · 물주기 잔여)를 그대로 되돌린다.
+        /// 저장된 상태(작물 종류 · 성장 진행도 · 물주기 잔여 · 거름 · 거둔 횟수)를 그대로 되돌린다.
         /// 마지막 정산 시각은 복원하지 않는다 - 불러오면 시계도 저장 시점으로 돌아가므로 다음 정산에서
         /// 현재 시계로 기준점을 다시 잡는 쪽이 정확하다(Shelter.RestoreChestState와 같은 판단).
         /// 모르는 작물 종류(미래 버전 세이브)는 "빈 밭"으로 떨어진다 - 예외를 던지지 않는다.
         /// </summary>
         public void ApplySavedState(bool savedHasCrop, int savedCropKind, float savedGrowthSeconds,
-            float savedWateredSeconds)
+            float savedWateredSeconds, bool savedFertilized = false, int savedHarvestsTaken = 0)
         {
             hasCrop = savedHasCrop && TryGetDefinition((FarmCropKind)savedCropKind, out CropDefinition _);
             cropKind = hasCrop ? (FarmCropKind)savedCropKind : FarmCropKind.PalmSapling;
             growthSeconds = Mathf.Max(0f, savedGrowthSeconds);
             wateredSecondsRemaining = Mathf.Max(0f, savedWateredSeconds);
+            fertilized = hasCrop && savedFertilized;
+            harvestsTaken = hasCrop ? Mathf.Max(0, savedHarvestsTaken) : 0;
+            RefreshSoilVisual();
 
             settleInitialized = false;
             RefreshCropVisual();
@@ -980,6 +1183,10 @@ namespace MakeGame.Systems
             }
             bedBuilt = true;
 
+            // 모델을 읽지 못했을 때만 아래의 예전 도형으로 대신한다.
+            if (StationModels.AttachWithFar(transform, "farmplot") != null)
+                return;
+
             Color wood = StructureVisualBuilder.Driftwood;
 
             // 갈아 놓은 흙. 지형(Meadow Green)·모래(IslandSand)와 확실히 갈리는 어두운 갈색이라
@@ -1034,10 +1241,15 @@ namespace MakeGame.Systems
         {
             int stage = GetStage();
             if (stage == builtStage && (!hasCrop || cropKind == builtKind))
+            {
+                GrowParts();
                 return;
+            }
 
             builtStage = stage;
             builtKind = cropKind;
+            growingParts.Clear();
+            growingScales.Clear();
 
             // Destroy는 프레임 끝까지 지연되므로 먼저 꺼서 옛 포기와 새 포기가 한 프레임 겹치지 않게
             // 한다(AGENT_BRIEF 4장 "Destroy()는 지연된다 - 즉시 빼려면 SetActive(false)").
@@ -1057,7 +1269,79 @@ namespace MakeGame.Systems
             cropRoot = rootGo.transform;
 
             BuildPlants(cropRoot, def, stage);
+
+            // 새싹과 자라는 포기만 조금씩 키운다. 이미 한 번 딴 포기는 다 자란 크기 그대로 열매만 새로 맺는다.
+            if ((stage == 2 || stage == 3) && harvestsTaken == 0)
+            {
+                for (int i = 0; i < cropRoot.childCount; i++)
+                {
+                    growingParts.Add(cropRoot.GetChild(i));
+                    growingScales.Add(cropRoot.GetChild(i).localScale);
+                }
+                GrowParts();
+            }
         }
+
+        /// <summary>
+        /// 단계 안의 진행도만큼 포기를 키운다. 단계가 바뀔 때만 커지면 며칠 동안 멈춰 있는 것처럼 보이므로,
+        /// 돌아올 때마다 조금 자라 있게 한다. 정산 주기(0.5초)마다 크기만 바꾼다.
+        /// </summary>
+        private void GrowParts()
+        {
+            if (growingParts.Count == 0)
+                return;
+
+            float progress = Progress01;
+            float size = builtStage == 2
+                ? Mathf.Lerp(0.55f, 1.25f, Mathf.InverseLerp(SproutProgress, PlantProgress, progress))
+                : Mathf.Lerp(0.45f, 1f, Mathf.InverseLerp(PlantProgress, 1f, progress));
+
+            for (int i = 0; i < growingParts.Count; i++)
+            {
+                if (growingParts[i] != null)
+                    growingParts[i].localScale = growingScales[i] * size;
+            }
+        }
+
+        /// <summary>
+        /// 흙을 젖은 색과 마른 색으로 바꾼다. 물이 필요한 밭을 멀리서 알아보게 하는 신호다.
+        /// 흙은 밭 모델의 첫 재질(시설 그림)이라 그 자리에만 색을 곱하고, 공유 재질은 건드리지 않는다.
+        /// </summary>
+        private void RefreshSoilVisual()
+        {
+            bool wet = wateredSecondsRemaining > 0f;
+            if (soilRenderers != null && wet == soilLooksWet)
+                return;
+
+            if (soilRenderers == null)
+            {
+                var found = new List<Renderer>();
+                foreach (string part in SoilPartNames)
+                {
+                    Transform bed = transform.Find(part);
+                    if (bed != null && bed.TryGetComponent(out Renderer bedRenderer))
+                        found.Add(bedRenderer);
+                }
+                soilRenderers = found.ToArray();
+            }
+
+            soilLooksWet = wet;
+            if (soilBlock == null)
+                soilBlock = new MaterialPropertyBlock();
+            soilBlock.SetColor("_BaseColor", WetSoilTint);
+            for (int i = 0; i < soilRenderers.Length; i++)
+                soilRenderers[i].SetPropertyBlock(wet ? soilBlock : null, 0);
+        }
+
+        /// <summary>흙이 들어 있는 자식 파츠의 이름(가까운 모델, 먼 모델).</summary>
+        private static readonly string[] SoilPartNames = { "Station_farmplot", "Station_farmplot_far" };
+
+        /// <summary>젖은 흙에 곱하는 색.</summary>
+        private static readonly Color WetSoilTint = new Color(0.60f, 0.56f, 0.54f);
+
+        /// <summary>새싹이 나오는 진행도와, 새싹이 작물의 모습이 되는 진행도.</summary>
+        private const float SproutProgress = 0.15f;
+        private const float PlantProgress = 0.5f;
 
         /// <summary>
         /// 현재 단계. 0 = 빈 밭 · 1 = 씨앗 · 2 = 새싹 · 3 = 성장 · 4 = 수확 가능.
@@ -1071,12 +1355,58 @@ namespace MakeGame.Systems
             float progress = Progress01;
             if (progress >= 1f)
                 return 4;
-            if (progress >= 0.55f)
+            if (progress >= PlantProgress)
                 return 3;
-            if (progress >= 0.25f)
+            if (progress >= SproutProgress)
                 return 2;
             return 1;
         }
+
+        /// <summary>
+        /// 작물 모델로 포기를 세운다. 새싹은 세 작물이 같은 모델을 쓰고, 그 뒤로는 작물 모델이 키만 자라다가
+        /// 수확할 때가 되면 열매나 꽃이 붙는다. 모델을 읽지 못하면 false이고 예전 도형으로 대신한다.
+        /// </summary>
+        private static bool BuildPlantModels(Transform parent, CropDefinition def, int stage, int count)
+        {
+            string crop = def.ModelName;
+            bool fromForest = crop.StartsWith("fruit_");
+            Vector3[] offsets = count == 4 && def.Kind != FarmCropKind.Seaweed ? FourPlantOffsets : PlantOffsets;
+            string plant = stage == 2 ? "crop_sprout" : crop;
+            if (fromForest && stage > 2)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    var spot = new Vector3(offsets[i].x, CropSoilY, offsets[i].z);
+                    if (!IslandResourceSpawner.AttachFruitPlant(parent, crop, spot, 137.5f * i + 20f,
+                            def.MatureHeight, stage >= 4))
+                        return false;
+                }
+                return true;
+            }
+
+            if (StationModels.Get(plant) == null)
+                return false;
+
+            // 모델의 키가 1이므로 배율이 곧 키(m)다. 밭은 위에서 내려다보므로 잎은 키보다 조금 넓게 펼친다.
+            float height = stage == 2 ? 0.17f : def.MatureHeight;
+            float spread = stage == 2 ? 1.25f : def.Spread;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 offset = offsets[i];
+                float vary = 1f - 0.06f * i;
+                var scale = new Vector3(height * spread, height * vary, height * spread);
+                var position = new Vector3(offset.x, CropSoilY, offset.z);
+                Quaternion turn = Quaternion.Euler(0f, 137.5f * i + 20f, 0f);
+
+                StationModels.Attach(parent, plant, position, turn, scale);
+                if (stage >= 4)
+                    StationModels.Attach(parent, crop + "_fruit", position, turn, scale);
+            }
+            return true;
+        }
+
+        /// <summary>포기가 흙에서 나오는 높이(m). 밭 모델의 두둑과 고랑 사이 높이다.</summary>
+        private const float CropSoilY = 0.26f;
 
         /// <summary>
         /// 단계에 따라 포기를 세운다. 씨앗 단계는 흙에 박아 둔 표식(작은 무더기)이고, 그 뒤로는
@@ -1087,6 +1417,9 @@ namespace MakeGame.Systems
         private static void BuildPlants(Transform parent, CropDefinition def, int stage)
         {
             int count = Mathf.Clamp(def.PlantCount, 1, PlantOffsets.Length);
+
+            if (stage > 1 && BuildPlantModels(parent, def, stage, count))
+                return;
 
             if (stage <= 1)
             {
@@ -1104,9 +1437,7 @@ namespace MakeGame.Systems
                 return;
             }
 
-            // 단계별 키. 새싹 0.30배 → 성장 0.65배 → 수확 가능 1.0배.
-            float heightScale = stage >= 4 ? 1f : (stage == 3 ? 0.65f : 0.30f);
-            float height = Mathf.Max(0.08f, def.MatureHeight * heightScale);
+            float height = Mathf.Max(0.08f, def.MatureHeight * (stage >= 3 ? 1f : 0.30f));
 
             Material stemMaterial = StructureVisualBuilder.CreateColorMaterial(def.FoliageColor, "leaf");
             Material fruitMaterial = stage >= 4

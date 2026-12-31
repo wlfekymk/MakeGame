@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: "훈연기키트"
   description: "나뭇가지로 살을 엮고 노끈으로 묶어 돌 화덕을 앉힌 훈연기 설치 키트. 설치하고 불을 지피면 생고기와 생선을 절대 상하지 않는 훈제로 바꿀 수 있다."
-  icon: {fileID: 21300000, guid: 6c6366dcc3f618311fc6f67dd8d62e2d, type: 3}
+  icon: {fileID: 21300000, guid: 4be6a247c8cab4810c00e4eacb9d378a, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 0

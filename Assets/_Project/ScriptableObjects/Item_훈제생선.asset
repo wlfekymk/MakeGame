@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 훈제생선
   description: "훈연기에서 연기를 쐬어 말린 생선. 짭짤하고 질기지만 상하지 않아, 며칠 앞을 내다보고 챙길 수 있다."
-  icon: {fileID: 21300000, guid: d4446ed0623c200cafcf92318c481202, type: 3}
+  icon: {fileID: 21300000, guid: 4bf0a7c386a8a9eead4294c9d52171da, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0
   hungerRestoreAmount: 32

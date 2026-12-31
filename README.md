@@ -15,7 +15,7 @@ Stranded Deep을 참고한 1인용 3D 무인도 생존 게임. Unity 6 (URP) 기
 1. [Unity Hub](https://unity.com/download)에서 **Unity 6 (6000.5.6f1)** 이상 설치
 2. Unity Hub → **Open** → 이 폴더 선택
 3. `Assets/Scenes/SampleScene.unity`를 열고 Play
-4. 타이틀 화면에서 "시작하기"를 누르면 플레이가 시작된다
+4. 타이틀 화면에서 "새 게임"을 누르면 불시착 오프닝(`Space` 건너뛰기) 뒤에 플레이가 시작된다
 
 ## 2. 조작법
 
@@ -43,8 +43,9 @@ Stranded Deep을 참고한 1인용 3D 무인도 생존 게임. Unity 6 (URP) 기
 - **건축**: 격자 자유 건축(바닥/벽/문/창/계단/지붕/상자), 뗏목 갑판 위 건축 포함 (`BuildingSystem`)
 - **뗏목 자유 건조**: 도면 단계 없이 해안에 직접 짓는 Stranded Deep 방식 — 바닥판을 깔고
   돛·키·닻·노·모터를 얹는다 (`RaftStructure`, `RaftSailing`). 구 `BoatConstructionSystem`(도면 3단계)은 삭제됨
-- **엔딩 3종** (`EndingChecker`): ① **귀환** — 뗏목 대양 준비(바닥판 6칸+ · 돛+키 또는 모터) + 물자 + 경과 15일
+- **엔딩 4종** (`EndingChecker`): ① **귀환** — 뗏목 대양 준비(바닥판 6칸+ · 돛+키 또는 모터) + 물자 + 경과 15일, `Shift+E` 출항
   ② **경비행기 수리** (`AircraftRepairSystem`) ③ **정복** — 수중 보스 3종 트로피 + 탈출 수단 완성
+  ④ **정착** — 쉼터 Lv3 + 집 · 물 증류기 목표 완료 + 경과 20일, 쉼터에서 `Shift+E`
 - **보스**: 거대 상어 / 대왕 곰치 / 심해 괴수 — 전부 수중 (`BossSpawner`)
 - **전투·위험요소**: 독사/전갈/곰(실물 모델·AI)/벌떼/함정/식인종/상어/대왕 크랩 (`HazardSource`)
 - **낚시**: Z키 캐스팅→입질→챔질, 기존 E키 사냥과 별개 (`FishingSystem`)

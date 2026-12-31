@@ -53,16 +53,13 @@ namespace MakeGame.Systems
     /// IslandResourceSpawner.MeshLibrary(ResourceVisualLibrary.TryLoadTwoPartModel)의 검증된 패턴
     /// 그대로다: Resources.Load&lt;GameObject&gt; + GetComponentsInChildren&lt;MeshFilter&gt;로 공유 메시만
     /// 꺼내 쓰고(Instantiate 금지 - 임포터가 붙였을 수 있는 콜라이더가 씬에 못 들어온다), 프레임당
-    /// 1회만 프로브하며, 실패를 영구 래치하지 않는다. 산호 OBJ는 `o` 오브젝트 2개(body/tip)라
-    /// Unity 6.5 임포터가 서브메시 2짜리 한 메시로 합쳐 올 수 있는데(AirlinerWreck 실사고 0.2.13),
-    /// 그때는 렌더러 하나에 sharedMaterials = [body색, tip색] 배열을 준다(AirlinerWreck/
-    /// IslandResourceSpawner.Visuals의 subMeshCount>=2 분기와 같은 규칙). 머티리얼은 전부
+    /// 1회만 프로브하며, 실패를 영구 래치하지 않는다. 산호의 모델과 재질은
+    /// SeabedGarden이 맡고 여기서는 자리만 정한다. 나머지 머티리얼은 전부
     /// ResourceVisualLibrary.GetMaterial 공유 캐시(색+텍스처당 1장, enableInstancing)에서 받는다.
     ///
     /// ── 성능 ────────────────────────────────────────────────────────────────────
-    /// 섬당 렌더러 약 20~45개(산호는 서브메시 2라 드로우콜 기준 약 30~60) + 해저 지형지물 최대 5개
-    /// (소형 0~1 / 중형 1~2 / 대형 2~4 / 특대 3~5, 각 1렌더러). 모델 63종 × 머티리얼 19장(산호
-    /// 12색×2단 중 실제 사용 조합 + 해초 4 + 바위 3)은 전부 월드 공유 정적 캐시다. 지형지물은
+    /// 섬당 렌더러 약 10~20개(산호는 군락과 함께 묶어 그린다) + 해저 지형지물 최대 5개
+    /// (소형 0~1 / 중형 1~2 / 대형 2~4 / 특대 3~5, 각 1렌더러). 모델 43종 × 머티리얼 7장(해초 4 + 바위 3)은 전부 월드 공유 정적 캐시다. 지형지물은
     /// 바위 팔레트의 첫 색을 그대로 쓰므로 **머티리얼이 한 장도 늘지 않는다**.
     /// 수중이라 그림자는 캐스팅/수신 모두 끈다(스커트와 같은 이유 - 보이지 않는 그림자에 드로우를
     /// 쓰지 않는다).
@@ -89,17 +86,18 @@ namespace MakeGame.Systems
 
         // ── 모델 카탈로그 (Resources/Models, 확장자 없음) ──────────────────────────
 
-        /// <summary>산호 20종. 계열 순서: branch 6 → table 4 → brain 3 → fan 4 → tube 3.</summary>
-        private static readonly string[] CoralModelNames =
+        /// <summary>산호 자리 20종. 계열 순서: 가지 6 → 탁자 4 → 덩이 3 → 부채 4 → 대롱 3. 그림은 SeabedGarden이 맡는다.</summary>
+        private static readonly SeabedGarden.Coral[] Corals =
         {
-            "coral_branch_a", "coral_branch_b", "coral_branch_c", "coral_branch_d", "coral_branch_e", "coral_branch_f",
-            "coral_table_a", "coral_table_b", "coral_table_c", "coral_table_d",
-            "coral_brain_a", "coral_brain_b", "coral_brain_c",
-            "coral_fan_a", "coral_fan_b", "coral_fan_c", "coral_fan_d",
-            "coral_tube_a", "coral_tube_b", "coral_tube_c",
+            SeabedGarden.Coral.Staghorn, SeabedGarden.Coral.Staghorn, SeabedGarden.Coral.Fingers,
+            SeabedGarden.Coral.Staghorn, SeabedGarden.Coral.Fingers, SeabedGarden.Coral.Staghorn,
+            SeabedGarden.Coral.Table, SeabedGarden.Coral.Table, SeabedGarden.Coral.Table, SeabedGarden.Coral.Table,
+            SeabedGarden.Coral.Brain, SeabedGarden.Coral.Lobes, SeabedGarden.Coral.Brain,
+            SeabedGarden.Coral.Fan, SeabedGarden.Coral.Fan, SeabedGarden.Coral.Fan, SeabedGarden.Coral.Fan,
+            SeabedGarden.Coral.Tubes, SeabedGarden.Coral.Tubes, SeabedGarden.Coral.Tubes,
         };
 
-        /// <summary>산호 계열(branch/table/brain/fan/tube)의 CoralModelNames 시작 인덱스와 개수.
+        /// <summary>산호 계열(branch/table/brain/fan/tube)의 Corals 시작 인덱스와 개수.
         /// 같은 패치엔 같은 계열 60% 편향(실제 산호초 군락감)을 주는 데 쓴다.</summary>
         private static readonly int[] CoralFamilyStart = { 0, 6, 10, 13, 17 };
         private static readonly int[] CoralFamilyCount = { 6, 4, 3, 4, 3 };
@@ -285,24 +283,6 @@ namespace MakeGame.Systems
 
         // ── 팔레트 (순수 Color 상수라 필드 초기화식에 두어도 안전하다 - Unity API 호출 없음) ────
 
-        /// <summary>산호 12색 팔레트(핑크/주황/자홍/노랑/청록/보라 등). 변종 인덱스 % 12로 순환하고,
-        /// tip은 같은 색을 Shade 1.35로 밝혀 성장점이 살아 있는 산호로 읽히게 한다.</summary>
-        private static readonly Color[] CoralPalette =
-        {
-            new Color(0.94f, 0.55f, 0.55f), // 산호 핑크
-            new Color(0.93f, 0.53f, 0.25f), // 주황
-            new Color(0.85f, 0.30f, 0.55f), // 자홍
-            new Color(0.90f, 0.78f, 0.32f), // 노랑
-            new Color(0.30f, 0.75f, 0.70f), // 청록
-            new Color(0.62f, 0.42f, 0.78f), // 보라
-            new Color(0.88f, 0.36f, 0.28f), // 주홍
-            new Color(0.95f, 0.68f, 0.50f), // 살구
-            new Color(0.48f, 0.55f, 0.85f), // 청보라
-            new Color(0.42f, 0.78f, 0.50f), // 초록빛 청록
-            new Color(0.90f, 0.45f, 0.65f), // 장미
-            new Color(0.85f, 0.62f, 0.25f), // 호박
-        };
-
         /// <summary>해초 4단 녹갈 팔레트(어두운 갈조 → 밝은 녹조). 변종 인덱스 % 4로 순환한다.</summary>
         private static readonly Color[] KelpPalette =
         {
@@ -320,10 +300,7 @@ namespace MakeGame.Systems
             new Color(0.36f, 0.42f, 0.36f),
         };
 
-        // ── 공유 메시 캐시 (모델 63종 = 산호 20 + 해초 10 + 바위 20 + 화물 2 + 조개 3 + 지형지물 8) ──
-        // 산호는 body/tip 두 장(임포터가 합치면 primary 한 장에 서브메시 2, secondary는 null).
-        private static readonly Mesh[] coralPrimary = new Mesh[20];
-        private static readonly Mesh[] coralSecondary = new Mesh[20];
+        // ── 공유 메시 캐시 (모델 43종 = 해초 10 + 바위 20 + 화물 2 + 조개 3 + 지형지물 8) ──
         private static readonly Mesh[] kelpMeshes = new Mesh[10];
         private static readonly Mesh[] rockMeshes = new Mesh[20];
         private static readonly Mesh[] cargoMeshes = new Mesh[2]; // crate_a / barrel_a (`o` 1개 = 단일 메시)
@@ -370,8 +347,6 @@ namespace MakeGame.Systems
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStaticCache()
         {
-            System.Array.Clear(coralPrimary, 0, coralPrimary.Length);
-            System.Array.Clear(coralSecondary, 0, coralSecondary.Length);
             System.Array.Clear(kelpMeshes, 0, kelpMeshes.Length);
             System.Array.Clear(rockMeshes, 0, rockMeshes.Length);
             System.Array.Clear(cargoMeshes, 0, cargoMeshes.Length);
@@ -496,7 +471,7 @@ namespace MakeGame.Systems
             float rMax = radius + skirtWidth - 1f;
 
             // 섬 크기별 스케일: Small ×0.7 / Medium ×1.0 / Large ×1.4 / XL ×1.8.
-            // 반지름 경계(50/90/140/200 - IslandSizeMetrics.GetTerrainRadius)의 중간값으로 가른다
+            // 반지름 경계(80/110/150/200 - IslandSizeMetrics.GetTerrainRadius)의 중간값으로 가른다
             // (IslandMeshGenerator.Vegetation의 규모 판정과 같은 전략 - 반지름 공식이 바뀌어도 따라간다).
             float scale = SizeScale(radius);
 
@@ -682,7 +657,7 @@ namespace MakeGame.Systems
         /// 잠수 동선을 만드는 해저 지형지물(통과형 아치/협곡, 단차 리지/암반판, 오버행, 탑·기둥·잔해)을
         /// 섬 규모별로 소수 배치한다.
         ///
-        /// ── 규모별 개수(SizeScale과 같은 반지름 중간값 경계 50/90/140/200 → 70/115/170) ──
+        /// ── 규모별 개수(SizeScale과 같은 IslandArchetypes.SizeFromRadius) ──
         ///   소형 0~1 · 중형 1~2 · 대형 2~4 · 특대 3~5. 지형지물 1개 = 렌더러 1개(단일 서브메시)라
         ///   섬당 추가 렌더러는 최대 5개다.
         ///
@@ -709,17 +684,17 @@ namespace MakeGame.Systems
             float radius, float skirtWidth, float seaLevel)
         {
             int count;
-            if (radius < 70f)
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Small)
                 count = rng.NextInt(0, 2);       // 소형 0~1
-            else if (radius < 115f)
+            else if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Medium)
                 count = rng.NextInt(1, 3);       // 중형 1~2
-            else if (radius < 170f)
+            else if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Large)
                 count = rng.NextInt(2, 5);       // 대형 2~4
             else
                 count = rng.NextInt(3, 6);       // 특대 3~5
 
             // 동굴은 대형/특대 섬에만 생긴다(UnderwaterCaveSpawner.Spawn의 115m 경계).
-            bool caveIsland = radius >= 115f;
+            bool caveIsland = IslandArchetypes.SizeFromRadius(radius) >= IslandSize.Large;
 
             for (int i = 0; i < count; i++)
             {
@@ -915,10 +890,10 @@ namespace MakeGame.Systems
         private static void SpawnSunkenCargo(System.Random rng, Transform root, Vector3 center,
             float rMin, float rMax, float seaLevel, float radius)
         {
-            // 규모 판정은 SizeScale과 같은 반지름 중간값 경계(115/170)를 쓴다.
-            if (radius < 115f)
+            // 규모 판정은 SizeScale과 같은 IslandArchetypes.SizeFromRadius를 쓴다.
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Medium)
                 return; // 소형/중형: 화물 없음
-            int pileCount = radius < 170f ? 1 : rng.NextInt(1, 3); // 대형 1 / 특대 1~2
+            int pileCount = IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Large ? 1 : rng.NextInt(1, 3); // 대형 1 / 특대 1~2
 
             for (int p = 0; p < pileCount; p++)
             {
@@ -1073,9 +1048,9 @@ namespace MakeGame.Systems
             float rMin, float rMax, float seaLevel, float radius)
         {
             int clamCount;
-            if (radius < 70f)
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Small)
                 clamCount = rng.NextInt(0, 2);       // 소형 0~1
-            else if (radius < 115f)
+            else if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Medium)
                 clamCount = rng.NextInt(2, 4);       // 중형 2~3
             else
                 clamCount = rng.NextInt(3, 6);       // 대형/특대 3~5
@@ -1162,38 +1137,18 @@ namespace MakeGame.Systems
         // ── 개별 배치물 조립 ──────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 산호 하나. 병합 임포트(서브메시 2)면 렌더러 하나 + sharedMaterials [body색, tip색],
-        /// 개별 메시 2장이면 파츠 2개(각각 한 색). tip은 body색의 Shade 1.35(성장점이 밝다).
+        /// 산호 하나. 자리만 남기는 빈 오브젝트를 두고(문어가 이름으로 찾는다), 그리기는 바닷속 군락에 맡긴다.
         /// </summary>
         private static void PlaceCoral(Transform root, Vector3 islandCenter, Vector3 worldPos,
             int variant, float yaw, float scale)
         {
-            Mesh body = coralPrimary[variant];
-            if (body == null)
-                return; // 이 변종만 아직 안 로드됨 - 조용히 건너뛴다(래치 없음, 다음 월드에서 복구)
-
-            Color bodyColor = CoralPalette[variant % CoralPalette.Length];
-            Material bodyMaterial = ResourceVisualLibrary.GetMaterial(bodyColor, "noise");
-            Material tipMaterial = ResourceVisualLibrary.GetMaterial(
-                ResourceVisualLibrary.Shade(bodyColor, 1.35f), "noise");
-
+            var anchor = new GameObject("Coral_" + Corals[variant]);
+            anchor.transform.SetParent(root, false);
             // 밑면 y=0 접지 모델을 모래 기복(±0.6m) 속에 살짝 묻는다 - 가장자리 들뜸 방지.
-            Vector3 localPos = worldPos - islandCenter + new Vector3(0f, -0.08f, 0f);
-            var part = CreateVisualPart(root, "Coral_" + CoralModelNames[variant], body,
-                bodyMaterial, localPos, yaw, scale);
-
-            var renderer = part.GetComponent<MeshRenderer>();
-            if (coralSecondary[variant] != null)
-            {
-                // 개별 메시 임포트: tip을 같은 위치/회전/스케일의 파츠로 하나 더(임포터 동작 방어).
-                CreateVisualPart(root, "Coral_" + CoralModelNames[variant] + "_tip",
-                    coralSecondary[variant], tipMaterial, localPos, yaw, scale);
-            }
-            else if (renderer != null && body.subMeshCount >= 2)
-            {
-                // 병합 임포트(Unity 6.5 실동작): 서브메시 순서는 OBJ `o` 순서(body → tip)다.
-                renderer.sharedMaterials = new[] { bodyMaterial, tipMaterial };
-            }
+            anchor.transform.localPosition = worldPos - islandCenter + new Vector3(0f, -0.05f, 0f);
+            anchor.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            anchor.transform.localScale = Vector3.one * scale;
+            SeabedGarden.RootCoral(anchor.transform, Corals[variant]);
         }
 
         /// <summary>
@@ -1363,17 +1318,13 @@ namespace MakeGame.Systems
         // ── 로더 ────────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 모델 63종(산호 20 + 해초 10 + 바위 20 + 화물 2 + 조개 3 + 지형지물 8)의 공유 메시를 채운다. ResourceVisualLibrary.TryLoadTwoPartModel(검증된
+        /// 모델 43종(해초 10 + 바위 20 + 화물 2 + 조개 3 + 지형지물 8)의 공유 메시를 채운다. ResourceVisualLibrary.TryLoadTwoPartModel(검증된
         /// Load&lt;GameObject&gt;+MeshFilter 로더)을 그대로 쓰고, 프레임당 1회만 프로브하며(같은 프레임의
         /// 섬 50개 생성 루프에서 Load가 50번 반복되지 않게), 실패를 영구 래치하지 않는다.
-        /// 산호 OBJ의 `o` 2개는 이름 키워드(trunk/leaf류)에 안 걸리므로 그 로더의 "o 등장 순서" 폴백이
-        /// body → tip 순서를 보장하고, 병합 임포트면 첫 메시(서브메시 2)만 오고 tip은 null이다.
         /// </summary>
         private static void EnsureModelsLoaded()
         {
             bool anyMissing = false;
-            for (int i = 0; i < coralPrimary.Length && !anyMissing; i++)
-                anyMissing = coralPrimary[i] == null;
             for (int i = 0; i < kelpMeshes.Length && !anyMissing; i++)
                 anyMissing = kelpMeshes[i] == null;
             for (int i = 0; i < rockMeshes.Length && !anyMissing; i++)
@@ -1388,18 +1339,6 @@ namespace MakeGame.Systems
             if (!anyMissing || probeFrame == Time.frameCount)
                 return;
             probeFrame = Time.frameCount;
-
-            for (int i = 0; i < CoralModelNames.Length; i++)
-            {
-                if (coralPrimary[i] != null)
-                    continue;
-                if (ResourceVisualLibrary.TryLoadTwoPartModel("Models/" + CoralModelNames[i],
-                        out Mesh body, out Mesh tip))
-                {
-                    coralPrimary[i] = body;
-                    coralSecondary[i] = tip; // 병합 임포트면 null - PlaceCoral의 서브메시 분기가 처리
-                }
-            }
 
             for (int i = 0; i < KelpModelNames.Length; i++)
             {
@@ -1500,12 +1439,12 @@ namespace MakeGame.Systems
             return (PositionHash(worldPosition, salt) & 0xFFFFFFu) / (float)0x1000000;
         }
 
-        /// <summary>섬 크기별 배치 스케일. 반지름 경계(50/90/140/200)의 중간값으로 가른다.</summary>
+        /// <summary>섬 크기별 배치 스케일. 반지름 경계(80/110/150/200)의 중간값으로 가른다.</summary>
         private static float SizeScale(float radius)
         {
-            if (radius < 70f) return 0.7f;   // Small
-            if (radius < 115f) return 1.0f;  // Medium
-            if (radius < 170f) return 1.4f;  // Large
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Small) return 0.7f;   // Small
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Medium) return 1.0f;  // Medium
+            if (IslandArchetypes.SizeFromRadius(radius) <= IslandSize.Large) return 1.4f;  // Large
             return 1.8f;                     // ExtraLarge
         }
     }

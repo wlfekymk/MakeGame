@@ -69,7 +69,23 @@
 
 ---
 
-## 2. 그 밖의 참조
+## 2. 소리
+
+### 이 게임을 위해 새로 만든 것
+
+| 파일 | 만든 방법 |
+|---|---|
+| `Resources/Audio/Music/BGM_*.ogg` 여섯 곡(피아노 제외) | 가락과 화음을 `Tools/audio/island_music.py`에 새로 쓰고 FluidSynth로 렌더링 |
+| `Resources/Audio/Ambience/*.ogg` 여섯 개 | `Tools/audio/island_ambience.py`가 수식으로 합성. 녹음 파일을 쓰지 않음 |
+
+여섯 곡의 악기 소리는 **FluidR3 GM 사운드폰트**(Copyright © 2000-2002, 2008 Frank Wen, **MIT 라이선스**,
+우분투 `fluid-soundfont-gm` 패키지)에서 나온다. 사운드폰트 파일 자체는 저장소에 넣지 않았다.
+
+### 출처를 확인하지 못한 것
+
+- `Resources/Audio/Music/BGM_StayHerePiano.mp3`: 사용자가 넣은 파일. **배포 전에 출처와 라이선스를 확인해야 한다.**
+
+## 3. 그 밖의 참조
 
 - `Docs/QualityPlan.md`에 적힌 후보 에셋·저장소는 **아직 프로젝트에 들어오지 않았다.**
   실제로 가져오는 시점에 이 파일에 항목을 추가한다.

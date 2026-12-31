@@ -182,7 +182,7 @@ namespace MakeGame.Systems
             if (IsPlacementTemplate)
                 return;
 
-            transform.position = TerrainSampler.SnapToGround(transform.position);
+            transform.position = CaveVolume.SnapToGround(transform.position);
             EnsureFire();
         }
 
@@ -587,6 +587,10 @@ namespace MakeGame.Systems
                 return;
             }
             visualBuilt = true;
+
+            // 모델을 읽지 못했을 때만 아래의 예전 도형으로 대신한다. 불꽃과 연기는 CampfireEffect가 따로 낸다.
+            if (StationModels.Attach(transform, "smoker") != null)
+                return;
 
             Color wood = StructureVisualBuilder.Driftwood;
             Color stone = StructureVisualBuilder.WeatheredStone;

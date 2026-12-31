@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 498c0db9026bbd0479dcf44911bc878a, type: 3}
+  m_Name: Item_다이너마이트
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
+  itemName: 다이너마이트
+  description: "[N] 키로 던지면 잠시 뒤 터진다. 돌과 광석을 깨고 위험한 동물과 보스에게 큰 피해를 준다. 가까이 있으면 나도 다친다."
+  icon: {fileID: 21300000, guid: b18ce334672c4f37507fe13abcce94ee, type: 3}
+  maxUses: 1
+  blockedFromLargeIslandsByCurrent: 0
+  materialFamily: 0

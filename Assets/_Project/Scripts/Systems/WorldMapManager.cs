@@ -155,9 +155,14 @@ namespace MakeGame.Systems
             if (!generateOnStart)
                 return;
 
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            WorldClock.Begin();
+            PrepareIslands();
+
             // [B52] 섬 수는 데이터가 결정한다(실측 50섬 = 시작 섬 + 49). initialIslandCount는 폴백 전용.
             int additionalIslandCount = ResolveAdditionalIslandCount();
             GenerateStartingIsland();
+            WorldClock.EndStartIsland();
             for (int i = 0; i < additionalIslandCount; i++)
             {
                 GenerateNextIsland(i, additionalIslandCount);
@@ -166,9 +171,13 @@ namespace MakeGame.Systems
             // 경비행기 잔해(수리 엔딩)는 특대 섬 위에 놓이므로 대상 섬이 생성된 뒤에 1회 배치한다.
             // 반드시 동기 호출을 유지할 것 - SaveLoadController가 같은 프레임 안에서 복원하는 계약이
             // 있으므로 코루틴/지연 호출로 미루면 안 된다. rng는 전혀 소비하지 않는다(결정적 탐색).
-            SpawnAircraftWreck();
+            using (WorldClock.Measure("비행기 잔해"))
+                SpawnAircraftWreck();
 
-            sharkSpawner?.SpawnSharks(islands, oceanSize, seaLevel, transform, worldSeed);
+            using (WorldClock.Measure("상어"))
+                sharkSpawner?.SpawnSharks(islands, oceanSize, seaLevel, transform, worldSeed);
+            Debug.Log($"[섬 지형] 월드 만들기 전체 {watch.Elapsed.TotalMilliseconds:F0}ms (새로 시작)");
+            WorldClock.Report("새로 시작");
         }
 
         /// <summary>
@@ -180,6 +189,8 @@ namespace MakeGame.Systems
         /// </summary>
         public void RegenerateWorld(int seed)
         {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            WorldClock.Begin();
             // 기존에 생성해 둔 섬/바다/자원/위험요소 등 이 매니저 아래의 모든 오브젝트를 제거한다.
             // 버그 수정(F9 불러오기 후 모든 아이템이 하늘로 떠오르는 문제): Destroy()는 "이번 프레임
             // 끝"에야 실제로 파괴되는데, 바로 아래에서 같은 프레임 안에 새 섬/자원/위험요소를 즉시
@@ -209,10 +220,12 @@ namespace MakeGame.Systems
             worldSeed = seed;
             SeedIslandLayoutRng();
 
+            PrepareIslands();
             CreateOcean();
             // [B52] 섬 수는 데이터가 결정한다(실측 50섬 = 시작 섬 + 49). initialIslandCount는 폴백 전용.
             int additionalIslandCount = ResolveAdditionalIslandCount();
             GenerateStartingIsland();
+            WorldClock.EndStartIsland();
             for (int i = 0; i < additionalIslandCount; i++)
             {
                 GenerateNextIsland(i, additionalIslandCount);
@@ -220,9 +233,13 @@ namespace MakeGame.Systems
 
             // Start()와 동일한 계약: 특대 섬 생성 완료 후 1회, 같은 프레임 안의 동기 호출로 배치한다
             // (SaveLoadController.Load가 RegenerateWorld 직후 같은 프레임에 상태를 복원한다).
-            SpawnAircraftWreck();
+            using (WorldClock.Measure("비행기 잔해"))
+                SpawnAircraftWreck();
 
-            sharkSpawner?.SpawnSharks(islands, oceanSize, seaLevel, transform, worldSeed);
+            using (WorldClock.Measure("상어"))
+                sharkSpawner?.SpawnSharks(islands, oceanSize, seaLevel, transform, worldSeed);
+            Debug.Log($"[섬 지형] 월드 만들기 전체 {watch.Elapsed.TotalMilliseconds:F0}ms (다시 만들기)");
+            WorldClock.Report("다시 만들기");
         }
 
         [Header("바다")]
@@ -282,7 +299,7 @@ namespace MakeGame.Systems
         /// 퀄리티 개선(바다): 수면 텍스처의 UV를 아주 느리게 흘려보내 바다에 움직임을 준다.
         /// 커스텀 셰이더(MGOcean) 경로에서는 추가로 파도 시간(_MG_WaveTime)을 매 프레임 넣는다 -
         /// 셰이더가 내장 _Time을 쓰지 않기 때문에 이 값이 없으면 파도가 아예 움직이지 않는다.
-        /// 둘 다 Time.time 기반이므로 타이틀 화면(Time.timeScale = 0)에서는 UV 스크롤과 버텍스
+        /// 둘 다 VisualClock.Now(평소에는 Time.time) 기반이므로 타이틀 화면(Time.timeScale = 0)에서는 UV 스크롤과 버텍스
         /// 파도가 함께 자연스럽게 멈춘다(기존 동작 유지).
         /// </summary>
         private void Update()
@@ -291,11 +308,11 @@ namespace MakeGame.Systems
                 return;
 
             oceanMaterial.mainTextureOffset = new Vector2(
-                Mathf.Repeat(oceanScrollSpeed.x * Time.time, 1f),
-                Mathf.Repeat(oceanScrollSpeed.y * Time.time, 1f));
+                Mathf.Repeat(oceanScrollSpeed.x * VisualClock.Now, 1f),
+                Mathf.Repeat(oceanScrollSpeed.y * VisualClock.Now, 1f));
 
             if (oceanHasWaveTime)
-                oceanMaterial.SetFloat(OceanWaveTimeProperty, Time.time);
+                oceanMaterial.SetFloat(OceanWaveTimeProperty, VisualClock.Now);
         }
 
         /// <summary>
@@ -326,9 +343,21 @@ namespace MakeGame.Systems
             //   (2) 격자 위상을 x/z에 **서로 다른 비율**로 어긋나게 깔아, 월드 원점이 정점 위에도
             //       대각선 위에도 놓이지 않게 한다. 시작 지점과 격자의 우연한 일치를 제거하는 것이다.
             // 비용: 삼각형 200 → 8,192(섬 하나 초목 8,016과 비슷한 수준), 정점 4,225, 드로우콜은 1로 동일.
+            //
+            // [파도 v6] MGOcean이 살아 있으면 카메라를 따라다니는 방사형 격자를 쓴다. 발밑이 0.6m 간격이라
+            // 정점이 실제로 파도를 탄다(LateUpdate 참고). 정점 약 7만·삼각형 13만, 드로우콜 1.
+            // 폴백(URP Lit)은 메시 UV로 텍스처를 읽으므로 움직이지 않는 예전 격자를 그대로 쓴다.
+            oceanMaterial = CreateOceanMaterial();
+            OceanWaves.VisualWavesEnabled = oceanCustomShaderActive;
+            oceanTransform = oceanCustomShaderActive ? go.transform : null;
+
             var oceanFilter = go.GetComponent<MeshFilter>();
             if (oceanFilter != null)
-                oceanFilter.sharedMesh = GenerateOceanMesh(oceanSize, OceanGridCells);
+            {
+                oceanFilter.sharedMesh = oceanCustomShaderActive
+                    ? GetOceanRadialMesh(oceanSize * 0.5f)
+                    : GenerateOceanMesh(oceanSize, OceanGridCells);
+            }
             // 메시에 실제 크기를 구웠으므로 스케일은 1이다(머티리얼 타일링은 예전 그대로 oceanSize/10).
             go.transform.localScale = Vector3.one;
 
@@ -343,12 +372,37 @@ namespace MakeGame.Systems
             var renderer = go.GetComponent<MeshRenderer>();
             if (renderer != null)
             {
-                oceanMaterial = CreateOceanMaterial();
                 renderer.sharedMaterial = oceanMaterial;
                 // 40km짜리 평면은 그림자를 드리울 대상이 아래에 없는데도 지향광 섀도맵의 캐스터 바운즈를
                 // 통째로 부풀려 섬/초목 그림자 품질을 깎는다. ShorelineBand가 같은 이유로 이미 끄고 있다.
                 renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
+        }
+
+        /// <summary>카메라를 따라다닐 바다 오브젝트. 폴백 경로(고정 격자)에서는 null이다.</summary>
+        private Transform oceanTransform;
+
+        /// <summary>바다가 따라갈 카메라. 파괴되면 다시 찾는다.</summary>
+        private Camera oceanCamera;
+
+        /// <summary>
+        /// [파도 v6] 방사형 바다 격자의 중심을 카메라 바로 아래에 둔다. 파고는 셰이더가 월드 좌표로
+        /// 계산하므로 격자가 움직여도 파도는 제자리에 있다. 높이는 늘 평균 해수면이다.
+        /// </summary>
+        private void LateUpdate()
+        {
+            if (oceanTransform == null)
+                return;
+
+            if (oceanCamera == null)
+            {
+                oceanCamera = Camera.main;
+                if (oceanCamera == null)
+                    return;
+            }
+
+            Vector3 cam = oceanCamera.transform.position;
+            oceanTransform.position = new Vector3(cam.x, seaLevel, cam.z);
         }
 
         /// <summary>바다 평면을 나누는 한 변당 칸 수. 64칸 = oceanSize 40000 기준 한 칸 625m.</summary>
@@ -364,7 +418,7 @@ namespace MakeGame.Systems
         ///
         /// [바다 v3 - 반투명 전환, 사용자 요청 "물속이 보이는 바다"]: MGOcean은 이제
         /// Transparent 큐(셰이더 SubShader 태그가 지정, 머티리얼 renderQueue 추가 세팅 불필요)에
-        /// Blend SrcAlpha OneMinusSrcAlpha / ZWrite Off / Cull Off로 그려지고, URP 에셋에서 켜져
+        /// Blend SrcAlpha OneMinusSrcAlpha / ZWrite On / Cull Off로 그려지고, URP 에셋에서 켜져
         /// 있음을 확인한 _CameraDepthTexture로 물 기둥 깊이(흡수색·깊이 알파·해안 거품)를 계산한다.
         /// 알려진 부작용(의도된 트레이드오프, 셰이더 헤더와 동일 명시):
         ///   - Transparent는 메인 라이트 그림자를 받지 않는다(원래 그림자 수신이 없던 셰이더라 실질 무변화).
@@ -391,6 +445,20 @@ namespace MakeGame.Systems
                     oceanMat.mainTexture = customWaterTexture;
                     oceanMat.mainTextureScale = new Vector2(oceanSize / 10f, oceanSize / 10f);
                 }
+                // [물 v6] 잔물결과 거품. 없으면 셰이더가 예전 사인 잔물결 / 단색 거품으로 스스로 돌아간다.
+                var waterNormal = Resources.Load<Texture2D>("Textures/water_n");
+                if (waterNormal != null)
+                {
+                    oceanMat.SetTexture("_WaterNormalMap", waterNormal);
+                    oceanMat.SetFloat("_WaterNormalOn", 1f);
+                }
+                var foamTexture = Resources.Load<Texture2D>("Textures/shore_foam");
+                if (foamTexture != null)
+                    oceanMat.SetTexture("_FoamMap", foamTexture);
+                // 물가의 실 무늬. 없으면 셰이더 기본값(검정)이 남아 옅은 바탕만 보인다.
+                var shoreLace = Resources.Load<Texture2D>("Textures/shore_lace");
+                if (shoreLace != null)
+                    oceanMat.SetTexture("_ShoreFoamMap", shoreLace);
                 oceanHasWaveTime = oceanMat.HasProperty(OceanWaveTimeProperty);
                 // [바다 v3] 커스텀 셰이더 경로 확정 - 이 플래그가 ShorelineBand 생성을 건너뛰게 한다.
                 // 큐/블렌드/컬링은 전부 셰이더가 스스로 선언하므로(SubShader 태그 + Pass 스테이트)
@@ -447,7 +515,8 @@ namespace MakeGame.Systems
             ApplyStartingFacing();
 
             SpawnIslandContent(startIsland);
-            SpawnAirlinerWreck(startIsland);
+            using (WorldClock.Measure("여객기 잔해"))
+                SpawnAirlinerWreck(startIsland);
             // [뗏목 재배선] 예전에는 여기서 시작 섬 캠프에 배 작업대(BoatWorkbench)를 놓았다. 새 뗏목은
             // 해안에서 바닥판을 직접 놓는 방식이라 작업대가 없고, 뗏목 본체는 RaftStructure가 스스로
             // 씬 로드마다 만들어 해안에 자리를 잡는다(월드 생성 rng를 한 번도 소비하지 않는다).
@@ -754,9 +823,14 @@ namespace MakeGame.Systems
         /// </summary>
         private void SpawnIslandContent(IslandInstance island)
         {
-            resourceSpawner?.SpawnResourcesForIsland(island, transform, worldSeed);
-            hazardSpawner?.SpawnHazardsForIsland(island, transform, worldSeed);
-            creatureSpawner?.SpawnCreaturesForIsland(island, transform, worldSeed);
+            using (WorldClock.Measure("자원 배치"))
+                resourceSpawner?.SpawnResourcesForIsland(island, transform, worldSeed);
+            using (WorldClock.Measure("위험 생물"))
+                hazardSpawner?.SpawnHazardsForIsland(island, transform, worldSeed);
+            using (WorldClock.Measure("사냥감"))
+                creatureSpawner?.SpawnCreaturesForIsland(island, transform, worldSeed);
+            using (WorldClock.Measure("야생 생물"))
+                WildlifeIsland.Populate(island, transform, worldSeed, hazardSpawner);
         }
 
         /// <summary>
@@ -831,21 +905,6 @@ namespace MakeGame.Systems
         private const float MaldivesLayoutScale = 1f;
 
         /// <summary>
-        /// 시작 섬(0번) 실측 윤곽의 마스크 조회를 앞당기는 샘플 수(64샘플 기준 16 = 90도. 윤곽이
-        /// 시계 방향으로 90도 돈 것과 같다). **모양은 그대로고 방향만 돈다.**
-        /// 왜 필요한가 - 시작 섬에는 방위가 코드에 고정된 콘텐츠가 있다:
-        /// 여객기 잔해 방향(aircraftWreckOffset +6,-4 = 326도, 예전에는 경비행기 잔해 자리),
-        /// 착륙 원(잔해 반대 = 146도, 반지름 최대 9m), 배 작업대(-6,-3 = 207도).
-        /// 9섬 시절 마스크(Z28-056)는 착륙 원 방향 해안이 0.15R = 7.5m라 첫 자원 노드(5.6~9m)가
-        /// 물에 잠겨 이 회전이 필수였다.
-        /// [B52] 50섬 데이터의 시작 섬은 Z28-017로 바뀌었다. 새 마스크 검산: 회전 16 기준 해안 거리
-        /// 착륙 원 34m / 작업대 44m / 잔해 30m(회전 0이어도 46m 이상)로 세 방향 모두 육지다.
-        /// 회전을 유지하는 이유: 값을 0으로 바꾸면 이미 검증된 경로를 이유 없이 흔드는 것뿐이고,
-        /// 어느 값이든 안전이 수치로 확인됐다.
-        /// </summary>
-        private const int StartingIslandMaskRotationSamples = 16;
-
-        /// <summary>
         /// 실측 배치를 쓸 수 있는 상태인지. 데이터가 없거나 항목이 2개 미만(시작 섬 + 최소 1섬)이면
         /// false(랜덤 배치 폴백).
         /// [B52] 예전에는 `Length == initialIslandCount + 1`(씬 값 8 → 9섬)이었는데, 데이터가 50섬으로
@@ -881,49 +940,29 @@ namespace MakeGame.Systems
             var data = MaldivesLayout.Islands;
             MaldivesLayout.Entry origin = data[0];
             MaldivesLayout.Entry entry = data[gameIndex];
+            // 건축 격자(BuildingSystem.CellSize = 2m)는 월드 기준이다. 섬도 그 격자에 맞춰야 섬 안에서 짝수 좌표에
+            // 둔 동굴 입구가 격자와 어긋나지 않는다. 실측 위치에서 최대 1m 움직인다.
             return new Vector3(
-                (entry.posX - origin.posX) * MaldivesLayoutScale,
+                Mathf.Round((entry.posX - origin.posX) * MaldivesLayoutScale * 0.5f) * 2f,
                 0f,
-                (entry.posZ - origin.posZ) * MaldivesLayoutScale);
+                Mathf.Round((entry.posZ - origin.posZ) * MaldivesLayoutScale * 0.5f) * 2f);
         }
 
         /// <summary>
-        /// islandId번 섬에 주입할 실측 radialMask. 실측 배치가 꺼져 있으면 null(하모닉 마스크 경로).
-        /// 규약(IslandShapeProfile.radialMask): 0번 = +X축, 반시계 등간격, 하한 0.15 클램프와 64샘플
-        /// 선형 보간은 소비 측(IslandMeshGenerator.MaskAt)이 처리한다.
-        /// 시작 섬(0번)만 StartingIslandMaskRotationSamples만큼 돌린 사본을 준다(위 상수 주석 참고).
-        ///
-        /// **public인 이유**: 전체 지도의 상세 단계(MinimapUI → MapIslandShape)가 섬을 실제 해안선
-        /// 모양으로 그리는데, 지도가 MaldivesLayout.Islands[i].mask를 직접 읽으면 시작 섬만 회전이
-        /// 빠져 지형과 실루엣이 어긋난다. 지형에 주입되는 배열과 **같은 함수**를 지나게 해서
-        /// 회전 규칙이 한 곳에만 존재하도록 한다.
+        /// islandId번 섬의 해안 윤곽(0번 = +X축, 반시계 등간격, 반지름에 대한 비율). 전체 지도(MapIslandShape)가 쓴다.
+        /// 지형을 만든 함수에서 바로 뽑으므로 지도의 섬 모양과 실제 섬이 어긋나지 않는다. 섬이 없으면 null이다.
         /// </summary>
-        public float[] GetMaldivesRadialMask(int islandId)
+        public float[] GetIslandCoastMask(int islandId)
         {
-            if (!IsMaldivesLayoutActive())
-                return null;
-
-            var data = MaldivesLayout.Islands;
-            if (islandId < 0 || islandId >= data.Length)
-                return null;
-
-            float[] mask = data[islandId].mask;
-            if (mask == null || mask.Length < 3)
-                return null;
-
-            if (islandId != 0)
-                return mask;
-
-            var rotated = new float[mask.Length];
-            for (int i = 0; i < mask.Length; i++)
-                rotated[i] = mask[(i + StartingIslandMaskRotationSamples) % mask.Length];
-            return rotated;
+            foreach (var island in islands)
+            {
+                if (island != null && island.islandId == islandId)
+                    return IslandTerrainForms.GetCoastMask(worldSeed, islandId, island.size);
+            }
+            return null;
         }
 
         [Header("섬 지형 생성")]
-        [Tooltip("절차적 섬 지형(언덕 메시)의 중심부 최대 높이. 걸어서 오르기 편하도록 섬 규모와 무관하게 완만한 값으로 고정한다.")]
-        public float terrainMaxHeight = 2.5f;
-
         [Tooltip("섬 지형 메시에 사용할 머티리얼 (비워두면 기본 URP Lit 모래색 머티리얼을 사용한다)")]
         public Material terrainMaterial;
 
@@ -941,8 +980,7 @@ namespace MakeGame.Systems
             }
             else
             {
-                float radius = GetSizeScale(island.size);
-                placeholder = CreateProceduralIslandTerrain(radius, island.mapPosition, island.islandId);
+                placeholder = CreateProceduralIslandTerrain(island.size, island.mapPosition, island.islandId);
             }
 
             placeholder.name = $"Island_{island.islandId}_{island.size}";
@@ -960,7 +998,8 @@ namespace MakeGame.Systems
             // [B52] 월드당 50회로 늘었지만 여전히 시작/불러오기 1프레임 안의 일회성 비용이다(호출당
             // 수 ms 미만, 총 수십 ms 수준). 이 호출을 루프 밖으로 빼면 안 된다 - 각 섬의 초목 배치
             // 레이가 "방금 만든 그 섬"의 콜라이더를 맞혀야 하기 때문이다.
-            Physics.SyncTransforms();
+            using (WorldClock.Measure("물리 맞춤"))
+                Physics.SyncTransforms();
 
             IslandMeshGenerator.BuildIslandSurface(
                 placeholder,
@@ -979,7 +1018,7 @@ namespace MakeGame.Systems
         /// 이 값을 바꾸면 섬끼리 겹치지 않기 위한 배치 간격(baseDistanceStep 등)과 바다 크기(oceanSize),
         /// 자원/위험요소/사냥감 산포 반경(scatterRadius)도 함께 비례해서 커져야 한다 - 그렇지 않으면
         /// 훨씬 커진 섬의 극히 일부 구역에만 콘텐츠가 몰리게 된다.
-        /// 리팩터링(#2): 예전에는 이 반지름 값(50/90/140/200)을 IslandResourceSpawner/HazardSpawner/
+        /// 리팩터링(#2): 예전에는 이 반지름 값(지금은 80/110/150/200)을 IslandResourceSpawner/HazardSpawner/
         /// CreatureSpawner가 각자 산포 반경으로 다시 하드코딩해 총 네 곳에 같은 숫자가 흩어져 있었다.
         /// IslandSizeMetrics.GetTerrainRadius를 단일 소스로 삼아 위임하도록 바꿨다(반환값은 기존과 동일).
         /// </summary>

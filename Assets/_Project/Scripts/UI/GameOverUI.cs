@@ -225,6 +225,9 @@ namespace MakeGame.UI
                 case DamageCause.SharkAttack:
                     return "지느러미가 보이면 이미 가까이 있다.";
 
+                case DamageCause.Explosion:
+                    return "다이너마이트는 던진 뒤 다섯 걸음 넘게 물러나라.";
+
                 default:
                     return "허기와 갈증을 먼저 관리하라.";
             }
@@ -346,6 +349,7 @@ namespace MakeGame.UI
             DamageCause.Drowning,
             DamageCause.Predator,
             DamageCause.SharkAttack,
+            DamageCause.Explosion,
         };
 
         /// <summary>지금 미리보기로 보여주고 있는 사인의 PreviewCauses 인덱스.</summary>

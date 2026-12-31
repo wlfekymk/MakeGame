@@ -144,6 +144,15 @@ namespace MakeGame.Systems
         /// </summary>
         public static float Wetness => wetness;
 
+        /// <summary>
+        /// 연출용. 시간이 건너뛴 것처럼 젖음을 이 값까지 말린다(이미 더 말라 있으면 그대로 둔다).
+        /// 비가 내리는 동안에는 다음 프레임부터 다시 젖으므로, 비를 그친 뒤에 부른다.
+        /// </summary>
+        public static void DryDownTo(float most01)
+        {
+            wetness = Mathf.Min(wetness, Mathf.Clamp01(most01));
+        }
+
         /// <summary>파문 시계(초). 셰이더의 _MG_RainTime과 같은 값. timeScale = 0에서 멈춘다.</summary>
         public static float RainTime => Time.time;
 

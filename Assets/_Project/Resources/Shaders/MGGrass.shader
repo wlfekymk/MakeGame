@@ -61,8 +61,8 @@ Shader "MG/Grass"
         _BaseMap("잔디 카드 텍스처(2×2 아틀라스, 알파 컷아웃)", 2D) = "white" {}
         // [v4] 기본값 = 지형 초지색 MeadowGreen(0.541, 0.659, 0.310)의 어두운 변주 -
         // 카드 밑동이 지면색에 녹아들어 밑동-지면 색 틈이 사라진다.
-        _RootColor("뿌리 틴트(지면 MeadowGreen의 어두운 변주)", Color) = (0.30, 0.37, 0.17, 1)
-        _TipColor("끝 틴트(밝은 초록)", Color) = (0.38, 0.62, 0.18, 1)
+        _RootColor("뿌리 틴트(채도를 낮춘 지면색의 어두운 변주)", Color) = (0.315, 0.362, 0.228, 1)
+        _TipColor("끝 틴트(밝은 초록)", Color) = (0.498, 0.602, 0.381, 1)
         _DryTint("마른 풀 틴트(지터 혼합 목표)", Color) = (0.55, 0.52, 0.26, 1)
         _TintStrength("틴트 세기(0 = 텍스처 원색, 1 = 풀 틴트)", Range(0.0, 1.0)) = 0.65
         _SheenStrength("스페큘러 시트 세기(풀끝 블린-퐁 하이라이트)", Range(0.0, 1.0)) = 0.35
@@ -70,6 +70,11 @@ Shader "MG/Grass"
         _CellOverride("아틀라스 셀(-1 = 원점 해시로 잔디 3셀 택1, 0~3 = 고정)", Float) = -1.0
         _WindStrength("바람 세기(1 = 끝 진폭 0.12m)", Range(0.0, 2.0)) = 1.0
         _TrampleRadius("밟힘 반경(m)", Float) = 1.2
+        _NearFadeEnd("이 거리(m)에서 키가 0이 된다(가까운 곳에만 더하는 풀). 0 = 끔", Float) = 0.0
+        // [바닥 잔풀] 카드가 아니라 메시로 만든 짧은 풀. 한 묶음에 여러 가닥이 들어 있어, 가닥마다 제 밑동(UV1)을 기준으로
+        // 흔들리고 눕고 색이 갈린다. 색은 그 자리의 지면색에서 온다.
+        _Turf("바닥 잔풀 방식(0 = 카드, 1 = 가닥 메시)", Float) = 0.0
+        _TurfGround("잔풀이 깔리는 지면색(지형 재질의 색)", Color) = (0.5, 0.6, 0.4, 1)
         _MG_WindTime("바람 시간(C#이 매 프레임 Time.time을 넣는다)", Float) = 0.0
         _MG_PlayerPos("플레이어 월드 위치(C#이 매 프레임 넣는다)", Vector) = (0, -10000, 0, 0)
     }
@@ -97,6 +102,9 @@ Shader "MG/Grass"
             #pragma multi_compile_fog
             // RenderMeshInstanced 경로 필수 - 인스턴싱 배리언트가 없으면 전 포기가 원점에 겹친다.
             #pragma multi_compile_instancing
+            // 나무·바위·건물 그림자를 풀밭도 받는다(없으면 그림자가 풀 위에서만 끊겨 풀이 떠 보인다).
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -112,6 +120,9 @@ Shader "MG/Grass"
                 float _CellOverride;
                 half _WindStrength;
                 float _TrampleRadius;
+                float _NearFadeEnd;
+                float _Turf;
+                half4 _TurfGround;
                 float _MG_WindTime;
                 float4 _MG_PlayerPos;
             CBUFFER_END
@@ -126,6 +137,30 @@ Shader "MG/Grass"
             // 위상(w)이 시간이 아니라 **세기를 적분한 값**인 이유는 WindSystem 주석에 있다:
             // 시간×세기로 스크롤하면 세기가 바뀌는 순간 패턴이 순간이동한다.
             float4 _MG_Wind;
+
+            // 바닥 잔풀이 읽는 전역: 지면 얼룩(ShorelineWaves가 넣는다)과 비 젖음(RainWetness).
+            TEXTURE2D(_MG_GroundMap);
+            SAMPLER(sampler_MG_GroundMap);
+            float _MG_GroundMapOn;
+            float _MG_Wetness;
+
+            // 월드 xz의 지면색과 흙이 드러난 정도(a). MGTerrain의 지면색 식에서 잔무늬만 평균값으로 바꾼 것이다.
+            // MGTerrain, MGShoreline(MGGroundAlbedo)과 함께 고친다.
+            half4 MGTurfGroundColor(float2 xz)
+            {
+                const float2x2 rot = float2x2(0.7986, -0.6018, 0.6018, 0.7986);
+                const float km = 1.0 / 90.0;
+                half macro = SAMPLE_TEXTURE2D_LOD(_MG_GroundMap, sampler_MG_GroundMap, xz * km, 0).a;
+                half mid = SAMPLE_TEXTURE2D_LOD(_MG_GroundMap, sampler_MG_GroundMap, mul(rot, xz) * (km * 5.3), 0).a;
+                half blotch = SAMPLE_TEXTURE2D_LOD(_MG_GroundMap, sampler_MG_GroundMap, xz.yx * (km * 2.37) + 0.41, 0).a;
+                half lush = saturate(macro * 0.65 + mid * 0.35);
+                half3 tint = lerp(half3(1.04, 1.00, 0.80), half3(0.46, 0.66, 0.54), smoothstep(0.24, 0.56, lush));
+                half3 c = _TurfGround.rgb * half3(0.618, 0.670, 0.491) * lerp(half3(1, 1, 1), tint, 0.8);
+                c *= lerp((half)1.06, (half)0.70, smoothstep(0.36, 0.60, mid * 0.6 + (1.0 - blotch) * 0.4));
+                c = lerp(dot(c, half3(0.2126, 0.7152, 0.0722)).xxx, c, 0.86);
+                half earth = smoothstep(0.58, 0.72, mid * 0.4 + blotch * 0.6);
+                return lerp(half4(_TurfGround.rgb * half3(0.42, 0.50, 0.33), 0.0), half4(c, earth), saturate(_MG_GroundMapOn));
+            }
 
             // ── [실사감 F3] 크리처 밟힘 ─────────────────────────────────────────────
             // xyz = 월드 위치, w = 반경(m). w <= 0 이면 빈 칸이다.
@@ -193,6 +228,7 @@ Shader "MG/Grass"
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
                 float2 uv         : TEXCOORD0;
+                float2 root       : TEXCOORD1; // 바닥 잔풀에서만: 이 가닥의 밑동(묶음 안의 xz)
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -209,6 +245,7 @@ Shader "MG/Grass"
                 float fogFactor   : TEXCOORD4;
                 // 스페큘러 시트/투과의 시선 벡터 계산용 - 프래그먼트에서 카메라와 뺄셈 1회.
                 float3 positionWS : TEXCOORD5;
+                float  gust       : TEXCOORD6; // 돌풍 얼룩 0~1. 누운 풀이 하늘빛을 받아 밝아지는 띠에 쓴다
             };
 
             Varyings vert(Attributes IN)
@@ -221,6 +258,20 @@ Shader "MG/Grass"
                 // 카드 원점(밑동) 월드 위치 - 모델 계약상 피벗이 밑동이다. 위상/밟힘/지터의 기준.
                 float3 originWS = float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23);
                 float3 positionWS = TransformObjectToWorld(IN.positionOS.xyz);
+
+                // 바닥 잔풀은 묶음이 아니라 가닥이 한 포기다. 흙이 드러난 자리에서는 키가 줄어 바닥이 보인다.
+                half4 turfGround = 0.0;
+                if (_Turf > 0.5)
+                {
+                    originWS = TransformObjectToWorld(float3(IN.root.x, 0.0, IN.root.y));
+                    turfGround = MGTurfGroundColor(originWS.xz);
+                    positionWS = lerp(positionWS, originWS, turfGround.a * (0.55 + 0.45 * MGHash(originWS.xz + 5.3)));
+                }
+
+                // 가까운 곳에만 더하는 풀은 멀어질수록 밑동으로 줄어들어, 40m 경계에서 툭 나타나지 않는다.
+                if (_NearFadeEnd > 0.0)
+                    positionWS = lerp(positionWS, originWS, smoothstep(_NearFadeEnd * 0.65, _NearFadeEnd,
+                        distance(originWS, GetCameraPositionWS())));
 
                 // UV.y² 가중: 뿌리(0) 고정, 끝(1) 최대. 인스턴스 스케일 높이 변주와 무관하게 성립.
                 float tipW = IN.uv.y * IN.uv.y;
@@ -278,6 +329,13 @@ Shader "MG/Grass"
                     wPhase = _MG_WindTime;   // 폴백 시계(GrassFieldSystem이 넣는 Time.time)
                 }
 
+                // 지나가는 돌풍: 바람 방향으로 흘러가는 얼룩(파장 26m)이 세기를 0.55~1.45배로 바꾼다.
+                // 사인 3겹만으로는 밭 전체가 같은 세기로 떨려, "바람이 훑고 지나가는" 물결이 안 보였다.
+                // 누적 위상(wPhase)으로 흘리므로 세기가 바뀌어도 얼룩이 순간이동하지 않는다.
+                float gust = MGMacro(originWS.xz * 1.15 - wDir * (wPhase * 6.0));
+                gust = smoothstep(0.15, 0.85, gust);
+                wStr *= lerp(0.55, 1.45, gust);
+
                 float2 dir2 = float2(wDir.x * MG_WIND_ROT2.x - wDir.y * MG_WIND_ROT2.y,
                                      wDir.x * MG_WIND_ROT2.y + wDir.y * MG_WIND_ROT2.x);
                 float2 dir3 = float2(-wDir.y, wDir.x);
@@ -290,7 +348,7 @@ Shader "MG/Grass"
                 // 강풍에서는 흔들리기만 하는 게 아니라 **아예 눕는다.** 사인만으로는 폭풍이
                 // "빨리 흔들리는 잔잔한 바람"으로밖에 보이지 않는다. 0.8 이하에서는 0이라
                 // 평상시 그림은 예전과 완전히 같다.
-                float lean = saturate(wStr - 0.8) * 0.55;
+                float lean = saturate(wStr - 0.8) * 0.55 + gust * 0.18;
                 wind += wDir * lean;
 
                 // 눌린 풀은 바람이 거의 안 통한다(누운 채로 또 흔들리는 부자연스러움 방지).
@@ -311,11 +369,12 @@ Shader "MG/Grass"
 
                 // 밟힘 변위: 끝을 바깥으로 0.45m까지 밀고, 밑동 위 높이의 최대 65%를 낮춰 눕힌다.
                 // 월드 공간 변위라 인스턴스 스케일과 무관하게 "발밑에서 갈라지는 풀"이 된다.
-                positionWS.xz += pushDir * (press * tipW * 0.45);
+                positionWS.xz += pushDir * (press * tipW * (_Turf > 0.5 ? 0.06 : 0.45));
                 positionWS.y -= max(positionWS.y - originWS.y, 0.0) * (press * tipW * 0.65);
 
                 OUT.positionCS = TransformWorldToHClip(positionWS);
                 OUT.positionWS = positionWS;
+                OUT.gust = gust * saturate(wStr);
 
                 // ---- 아틀라스 셀 선택: _CellOverride < 0이면 원점 해시로 잔디 3셀 중 택1. ----
                 // 0=(0,0) 촘촘한 초록 / 1=(1,0) 성긴+이삭 / 2=(0,1) 마른 풀 / 3=(1,1) 분홍 꽃 -
@@ -361,6 +420,25 @@ Shader "MG/Grass"
                 OUT.rootCol = lerp(_RootColor.rgb, _DryTint.rgb, dry) * jitterMul;
                 OUT.tipCol = lerp(_TipColor.rgb, _DryTint.rgb, dry) * jitterMul;
 
+                // 포기 종류: 약 3할은 짙은 초록, 2할은 밝은 새잎(끝 쪽만). 위의 지터가 "같은 풀의 차이"라면
+                // 이건 "다른 풀이 섞인 것"이라 폭이 크다. 틴트를 끈 꽃에는 걸리지 않는다.
+                float kind = MGHash(originWS.xz + 91.3);
+                half3 deep = lerp(half3(0.70, 0.82, 0.74), half3(1, 1, 1), (half)smoothstep(0.18, 0.42, kind));
+                half3 fresh = lerp(half3(1, 1, 1), half3(1.30, 1.18, 0.80), (half)smoothstep(0.76, 0.90, kind));
+                OUT.rootCol *= deep;
+                OUT.tipCol *= deep * fresh;
+
+                // 바닥 잔풀: 그 자리의 지면색을 밑동은 어둡게, 끝은 밝게 쓴다. 옅은 짚색 가닥이 드문드문 섞인다.
+                if (_Turf > 0.5)
+                {
+                    half straw = smoothstep(0.86, 0.94, MGHash(originWS.xz + 131.7)) * 0.75;
+                    half groundLum = dot(turfGround.rgb, half3(0.2126, 0.7152, 0.0722));
+                    half3 blade = lerp(turfGround.rgb, groundLum * half3(1.45, 1.02, 0.46), straw);
+                    blade *= bright * half3(1.0 + hue, 1.0, 1.0 - hue) * lerp(1.0, 0.70, saturate(_MG_Wetness));
+                    OUT.rootCol = blade * 0.62;
+                    OUT.tipCol = blade * deep * fresh * 1.55;
+                }
+
                 OUT.fogFactor = ComputeFogFactor(OUT.positionCS.z);
                 return OUT;
             }
@@ -392,7 +470,9 @@ Shader "MG/Grass"
                 //   밑동/끝 명도비가 그 자체로 0.85쯤 된다. 여기에 0.62를 더 곱하면 최종 비가 0.5까지
                 //   떨어져 밑동이 거의 검게 뭉갠다. 두 감쇠가 **곱해진다**는 것을 감안한 값이다.
                 //   uv.y 0에서 0.80배, 0.24 위로는 그대로 → 최종 비 0.68 수준.
-                half rootAO = lerp((half)0.80, (half)1.0, saturate(IN.uvData.z / 0.24));
+                // [GTA 6 느낌] 밑은 어둡고 끝은 빛나는 대비가 목표라 0.70까지 낮추고 구간을 0.40으로 넓혔다
+                // (최종 비 0.60 수준 - 위에서 경고한 0.5보다는 위다).
+                half rootAO = lerp((half)0.70, (half)1.0, smoothstep(0.0, 0.40, IN.uvData.z));
 
                 half3 albedo = tex.rgb * tint * rootAO;
 
@@ -403,7 +483,10 @@ Shader "MG/Grass"
                 //  * 투과(백라이트): 시선이 라이트를 마주볼 때(-V·L > 0, 제곱으로 좁힘) UV.y 가중
                 //    투과광을 알베도×라이트 색으로 가산 - 역광에서 풀끝이 비쳐 보인다.
                 // 둘 다 UV.y 가중이라 뿌리 쪽(어두운 AO 지대)은 건드리지 않는다.
-                Light mainLight = GetMainLight();
+                // 그림자 좌표는 픽셀마다 구한다(캐스케이드 경계가 포기 안에서 어긋나지 않는다).
+                Light mainLight = GetMainLight(TransformWorldToShadowCoord(IN.positionWS), IN.positionWS, half4(1, 1, 1, 1));
+                // 완전히 검게 떨어지지 않게 15%는 남긴다(잎 사이로 새는 빛).
+                mainLight.color *= lerp(0.15, 1.0, mainLight.shadowAttenuation);
                 half ndotl = saturate(dot(normalWS, mainLight.direction));
 
                 float3 viewDir = normalize(GetCameraPositionWS() - IN.positionWS);
@@ -411,14 +494,14 @@ Shader "MG/Grass"
 
                 float3 halfDir = normalize(viewDir + mainLight.direction);
                 half sheen = (half)pow(saturate(dot(normalWS, halfDir)), 24.0)
-                    * _SheenStrength * tipY;
+                    * _SheenStrength * tipY * (0.7 + 0.9 * IN.gust);
 
                 half backLit = saturate(dot(-viewDir, mainLight.direction));
                 half transl = backLit * backLit * _TranslucencyStrength * tipY;
 
                 half3 color = albedo * (SampleSH(normalWS) + mainLight.color * ndotl)
                     + mainLight.color * sheen
-                    + albedo * mainLight.color * transl;
+                    + albedo * half3(1.30, 1.22, 0.65) * mainLight.color * transl; // 잎을 지난 빛은 황록이다
 
                 color = MixFog(color, IN.fogFactor);
                 return half4(color, 1.0);
@@ -429,5 +512,7 @@ Shader "MG/Grass"
         // 없고, 패스가 없어도 잔디가 그림자/깊이에서 빠질 뿐 렌더는 망가지지 않는다(MGOcean 관례).
     }
 
-    Fallback "Universal Render Pipeline/Lit"
+    // Fallback Off: URP Lit으로 두면 Lit의 DepthNormals 패스가 대신 쓰여, 알파 컷아웃도 정점 바람도 없는
+    // 네모난 카드가 SSAO와 깊이 텍스처에 들어갈 수 있다. 셰이더 로드 실패는 C#이 이미 처리한다.
+    Fallback Off
 }

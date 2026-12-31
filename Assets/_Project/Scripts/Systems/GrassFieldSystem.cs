@@ -12,8 +12,9 @@ namespace MakeGame.Systems
     ///
     /// ── 구조 (SeabedGenerator의 "생성 훅 + 정적 레지스트리" 패턴을 그대로 따른다) ──
     ///  · 배치: 섬 메시 생성 직후 IslandMeshGenerator.BuildGroundCaps가 Build()를 1회 호출한다
-    ///    (SeabedGenerator.Build 호출 바로 다음 줄 - 같은 동기 흐름). 섬별 인스턴스 행렬 배열을
-    ///    한 번 구워 레지스트리에 담아 두고, 이후에는 절대 재계산하지 않는다.
+    ///    (SeabedGenerator.Build 호출 바로 다음 줄 - 같은 동기 흐름). 시작 섬은 그 자리에서 굽고, 나머지
+    ///    섬은 적어만 두었다가 카메라가 다가갈 때 다른 스레드에서 굽는다(GrassFieldSystem.Planting.cs).
+    ///    섬별 인스턴스 행렬 배열을 한 번 구워 레지스트리에 담아 두고, 이후에는 절대 재계산하지 않는다.
     ///  · 렌더: 씬마다 자동 생성되는 GrassFieldDriver(UnderwaterAmbience/AtmospherePostFX와 같은
     ///    RuntimeInitializeOnLoadMethod + sceneLoaded 부트스트랩)가 LateUpdate에서
     ///    Graphics.RenderMeshInstanced로 그린다. GameObject/MeshRenderer가 인스턴스마다 생기지
@@ -59,7 +60,7 @@ namespace MakeGame.Systems
     /// 아키타입 8종이 지면색을 갈라 놓자(화산암 #3A3733 / 습지 #56603A / 바위 #8A7F6E …) 위의
     /// "뿌리색 = MeadowGreen의 그늘"이 열대 섬에서만 맞고 나머지에서는 밑동이 지면과 어긋났다.
     /// 머티리얼은 월드 공유 1장 그대로 두고, 섬별 MaterialPropertyBlock(RenderParams.matProps)으로
-    /// _RootColor = 아키타입 groundColor × 0.56을 주입한다 - 배치 단위가 이미 섬별이라 블록이
+    /// _RootColor = 아키타입 groundColor × 0.49를 주입한다 - 배치 단위가 이미 섬별이라 블록이
     /// 그 섬의 드로우에만 걸린다. 블록은 아키타입당 1개(최대 8개)를 캐시해 같은 유형끼리 공유하고,
     /// 섬 레코드는 참조만 들고 있으므로 프레임당 할당은 0 그대로다. 열대 섬은 블록을 달지 않아
     /// (matProps == null) 기존 렌더와 **비트 단위로 같다**. 배치·밀도·해시는 한 줄도 안 바뀐다.
@@ -99,10 +100,8 @@ namespace MakeGame.Systems
     /// 로직은 전부 불변이고 모수(목표 개수)만 줄어든다.
     ///
     /// ── 높이 샘플: 레이캐스트 0회 ──
-    /// 섬 메시는 런타임 생성이라 readable이고, 정점 배열이 결정적 극좌표 격자다
-    /// (index 0 = 중심, ring k(1..ringCount)의 seg s = 1+(k-1)*segments+s, 각도 = s/segments·2π,
-    /// 반경 = k/ringCount·R - IslandMeshGenerator.GenerateIslandMesh). 그 격자를 (ring, seg) 이중
-    /// 선형 보간으로 직접 읽는다. 후보 수만 개 × 섬 50개를 Physics.Raycast로 하면 수백만 캐스트라
+    /// 섬 메시는 런타임 생성이라 readable이고, 정점 배치를 IslandGroundGrid가 되짚어 준다.
+    /// 그 격자에서 삼각형 면의 높이를 직접 읽는다. 후보 수만 개 × 섬 50개를 Physics.Raycast로 하면 수백만 캐스트라
     /// 애초에 성립하지 않는 비용이고, 정점 보간은 곱셈 몇 번이다.
     ///
     /// ── rng 불변 (SeabedGenerator와 같은 근거) ──
@@ -119,7 +118,7 @@ namespace MakeGame.Systems
     ///  · 비활성 섬(RegenerateWorld의 SetActive(false) → Destroy 흐름)은 그리지 않고, 파괴된 섬의
     ///    레코드는 조회 시 걸러 제거한다(SeabedGenerator.TrySampleSeabed와 같은 정리 규칙).
     /// </summary>
-    public static class GrassFieldSystem
+    public static partial class GrassFieldSystem
     {
         // ── 밀도/배치 상수 ─────────────────────────────────────────────────────────
 
@@ -273,13 +272,24 @@ namespace MakeGame.Systems
 
         /// <summary>
         /// 꽃 지대 문턱. 보간된 격자 해시 노이즈는 0.5 근처로 몰리므로 0.76 초과는 면적 기준
-        /// 상위 ~12% - 레퍼런스처럼 꽃이 드문드문 무리 지어 핀다.
+        /// 상위 ~12%, 0.68 초과는 약 5분의 1이다. 들판에 꽃밭이 눈에 띄되 바탕은 풀로 남는다.
         /// </summary>
-        private const float FlowerZoneThreshold = 0.76f;
+        private const float FlowerZoneThreshold = 0.68f;
 
         /// <summary>꽃 지대 안에서 잔디→꽃 전환 비율의 하한/상한(문턱 초과 정도로 보간).</summary>
         private const float FlowerRatioMin = 0.08f;
-        private const float FlowerRatioMax = 0.15f;
+        private const float FlowerRatioMax = 0.24f;
+
+        // 풀의 키: 들판에는 허리 높이로 자란 무리와 짧은 풀이 번갈아 나고, 길가와 집터는 짧다.
+        // 숲 그늘에는 고사리와 넓은 잎(ForestDecor)이 자리를 차지하므로 풀이 성기고 낮다.
+        private const float TallGrassWavelength = 17f;
+        private const float TallGrassScale = 1.6f;
+        private const float ShortGrassScale = 0.72f;
+        private const float TroddenScale = 0.55f;
+        private const float ShadeGrassScale = 0.75f;
+        private const float ShadeGrassKeep = 0.45f;
+        private const uint TallGrassSalt = 0x2C1B3C6Du;
+        private const uint ShadeSalt = 0x71D67FFFu;
 
         // ── 렌더/LOD 상수 ──────────────────────────────────────────────────────────
 
@@ -313,6 +323,114 @@ namespace MakeGame.Systems
             /// (RootColorBlockFor 주석). 배치 시 1회 잡고 프레임에서는 참조만 넘긴다(할당 0).
             /// </summary>
             public MaterialPropertyBlock rootProps;
+
+            public TurfField turf; // 발밑에 까는 짧은 풀(GrassFieldSystem.Turf.cs)
+        }
+
+        /// <summary>풀 묶음 구역의 한 변(m).</summary>
+        private const float GrassCellSize = 32f;
+
+        /// <summary>행렬 배열 안의 연속 구간 하나(= 한 구역)와 그 경계.</summary>
+        private struct GrassCell
+        {
+            public int start;
+            public int count;
+            public Bounds bounds;
+            public Matrix4x4[] extra; // 가까울 때만 더 그리는 풀. 처음 필요할 때 만든다
+        }
+
+        /// <summary>가까운 풀을 더하는 거리(m). PM이 정한 한도(40m 안쪽, 1.5배)다.</summary>
+        private const float NearExtraDistance = 40f;
+
+        /// <summary>낮음 단계에서 풀의 나머지 절반(그룹 B)을 그리는 거리(m). 높음에서는 섬 전체에 그린다.</summary>
+        private const float LowDetailDistance = 60f;
+
+        /// <summary>
+        /// 구역의 풀 두 장에 한 장꼴로, 그 옆 15cm 안에 30도 돌린 풀을 하나 더 만든다. 원래 카드가 60도
+        /// 별모양이라 30도를 돌리면 빈 각도가 채워진다. 지면 높이를 다시 재지 않으므로 멀리 옮기지 않고,
+        /// 비탈에서 밑동이 뜨지 않게 3cm 묻는다. 난수 대신 자리 해시를 쓴다(배치 난수와 무관).
+        /// </summary>
+        private static Matrix4x4[] BuildNearExtra(Matrix4x4[] matrices, int start, int count)
+        {
+            var extra = new Matrix4x4[count / 2];
+            Quaternion turn = Quaternion.Euler(0f, 30f, 0f);
+            for (int i = 0; i < extra.Length; i++)
+            {
+                Matrix4x4 source = matrices[start + i * 2];
+                float hash = Mathf.Repeat(Mathf.Sin(source.m03 * 12.9898f + source.m23 * 78.233f) * 437.5453f, 1f);
+                float angle = hash * Mathf.PI * 2f;
+                float size = Mathf.Lerp(0.75f, 1.05f, Mathf.Repeat(hash * 7.31f, 1f));
+
+                Matrix4x4 m = source * Matrix4x4.TRS(Vector3.zero, turn, new Vector3(size, size, size));
+                m.m03 = source.m03 + Mathf.Cos(angle) * 0.15f;
+                m.m13 = source.m13 - 0.03f;
+                m.m23 = source.m23 + Mathf.Sin(angle) * 0.15f;
+                extra[i] = m;
+            }
+            return extra;
+        }
+
+        /// <summary>
+        /// 행렬 배열 → 구역 목록. 배열을 처음 그릴 때 한 번 만들고, 배열이 버려지면 함께 사라진다
+        /// (불시착 현장이 배열을 갈아 끼워도 따로 무효화할 것이 없다).
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Matrix4x4[], GrassCell[]>
+            cellsByGroup = new System.Runtime.CompilerServices.ConditionalWeakTable<Matrix4x4[], GrassCell[]>();
+
+        /// <summary>대리자를 한 번만 만들어 프레임당 할당을 막는다.</summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Matrix4x4[], GrassCell[]>
+            .CreateValueCallback buildCells = BuildGrassCells;
+
+        /// <summary>
+        /// 행렬을 32m 구역 순서로 제자리 정렬하고 구역별 경계를 만든다(계수 정렬, O(n)).
+        /// 풀의 위치·크기·개수는 그대로이고 배열 안의 순서만 바뀐다.
+        /// </summary>
+        private static GrassCell[] BuildGrassCells(Matrix4x4[] matrices)
+        {
+            int n = matrices.Length;
+            float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+            for (int i = 0; i < n; i++)
+            {
+                minX = Mathf.Min(minX, matrices[i].m03); maxX = Mathf.Max(maxX, matrices[i].m03);
+                minZ = Mathf.Min(minZ, matrices[i].m23); maxZ = Mathf.Max(maxZ, matrices[i].m23);
+            }
+
+            int columns = Mathf.FloorToInt((maxX - minX) / GrassCellSize) + 1;
+            int rows = Mathf.FloorToInt((maxZ - minZ) / GrassCellSize) + 1;
+            var keys = new int[n];
+            var offsets = new int[columns * rows + 1];
+            for (int i = 0; i < n; i++)
+            {
+                int cx = Mathf.Min((int)((matrices[i].m03 - minX) / GrassCellSize), columns - 1);
+                int cz = Mathf.Min((int)((matrices[i].m23 - minZ) / GrassCellSize), rows - 1);
+                keys[i] = cz * columns + cx;
+                offsets[keys[i] + 1]++;
+            }
+            for (int i = 1; i < offsets.Length; i++)
+                offsets[i] += offsets[i - 1];
+
+            var sorted = new Matrix4x4[n];
+            var cursor = (int[])offsets.Clone();
+            for (int i = 0; i < n; i++)
+                sorted[cursor[keys[i]]++] = matrices[i];
+            System.Array.Copy(sorted, matrices, n);
+
+            var cells = new List<GrassCell>();
+            for (int c = 0; c < columns * rows; c++)
+            {
+                int count = offsets[c + 1] - offsets[c];
+                if (count == 0)
+                    continue;
+
+                var bounds = new Bounds(matrices[offsets[c]].GetColumn(3), Vector3.zero);
+                for (int i = offsets[c] + 1; i < offsets[c + 1]; i++)
+                    bounds.Encapsulate((Vector3)matrices[i].GetColumn(3));
+
+                // 밑동 좌표만 감쌌으므로 카드 폭·키(최대 1.5m)와 바람·밟힘 변위를 더한다.
+                bounds.Expand(4f);
+                cells.Add(new GrassCell { start = offsets[c], count = count, bounds = bounds });
+            }
+            return cells.ToArray();
         }
 
         private static readonly List<GrassRecord> registry = new List<GrassRecord>();
@@ -328,6 +446,7 @@ namespace MakeGame.Systems
         private static Mesh bladeMesh;
         private static Material grassMaterial;
         private static Material flowerMaterial;  // 카드 텍스처 폴백 시 null - 꽃 배치 자체가 없다.
+        private static Material nearMaterial;    // 40m 안쪽에만 더하는 풀. 셰이더 폴백 시 null.
         private static Material dryMaterial;     // [B57] 전이대 마른 풀(아틀라스 2번 셀 고정). 폴백 시 null.
         private static bool shaderMissing;       // 한 번 실패하면 이후 전부 조용히 무동작(계약)
         private static bool hasCardTexture;      // grass_card 로드 성공 여부(꽃/카드 규격 스위치)
@@ -340,7 +459,8 @@ namespace MakeGame.Systems
         /// 변주"로 정한 그 계수(머티리얼 기본값 (0.30, 0.37, 0.17) ≈ MeadowGreen × 0.56)를
         /// 그대로 쓴다 - 섬 지면색이 무엇이든 밑동이 **같은 색상각의 그늘**로 읽혀 땅에 녹아든다.
         /// </summary>
-        private const float RootColorGroundFactor = 0.56f;
+        // 0.6.03에서 풀밭 색이 평균 약 12% 짙어져(MGTerrain) 0.56 → 0.49로 함께 내렸다.
+        private const float RootColorGroundFactor = 0.49f;
 
         /// <summary>
         /// [R1 규약] 도메인 리로드를 끈 상태에서 이전 플레이 세션의 정적 캐시가 새지 않게 비운다
@@ -351,6 +471,7 @@ namespace MakeGame.Systems
         private static void ResetStaticCache()
         {
             rootColorBlocks = null;
+            waiting.Clear();
         }
 
         // ═══════════════════════════════════════════════════════════════════════════
@@ -395,25 +516,17 @@ namespace MakeGame.Systems
                 if (registry[i].root == islandTransform)
                     return; // 같은 섬에 두 번 불려도(방어) 잔디가 겹으로 깔리지 않게 한다.
             }
+            for (int i = 0; i < waiting.Count; i++)
+            {
+                if (waiting[i].root == islandTransform)
+                    return;
+            }
 
             // ── 메시 정점 격자 복원 ────────────────────────────────────────────────
-            // 정점 순서는 GenerateIslandMesh가 결정적으로 보장한다(클래스 주석). 최외곽 링의
-            // 정점 수를 세어 radialSegments를 얻고(SeabedGenerator.ExtractRimHeights와 같은
-            // 문턱 R-1m - 링 간격이 R/ringCount ≥ 5m라 오분류가 없다) 총 정점 수로 검산한다.
-            Vector3[] verts = islandMesh.vertices;
-            float rimThreshold = radius - 1f;
-            int segments = 0;
-            for (int i = 0; i < verts.Length; i++)
-            {
-                Vector3 v = verts[i];
-                if (Mathf.Sqrt(v.x * v.x + v.z * v.z) >= rimThreshold)
-                    segments++;
-            }
-            if (segments < 8 || (verts.Length - 1) % segments != 0)
+            // 지면의 정점 배치는 IslandGroundGrid가 정하고 메시에 묶어 둔다.
+            IslandGroundGrid grid = IslandGroundGrid.Of(islandMesh);
+            if (grid == null)
                 return; // 절차적 지형이 아닌 구성(placeholder 프리팹 등)이면 조용히 건너뛴다.
-            int rings = (verts.Length - 1) / segments;
-            if (rings < 2)
-                return;
 
             Vector3 center = islandTransform.position;
 
@@ -460,10 +573,46 @@ namespace MakeGame.Systems
                 * GlobalDensityScale
                 * Mathf.Lerp(1f, IslandDensityMin, grassLineT)
                 * Mathf.Max(0.05f, archetype.grassDensityScale)
-                * Mathf.Lerp(12000f, 40000f, Mathf.InverseLerp(50f, 200f, radius));
+                * Mathf.Lerp(12000f, 40000f, Mathf.InverseLerp(80f, 200f, radius));
             if (targetCount < 1f)
                 return;
 
+            var planting = new Planting
+            {
+                root = islandTransform, mesh = islandMesh, grid = grid, center = center, radius = radius,
+                phaseA = phaseA, phaseB = phaseB, rockGrassKeep = rockGrassKeep,
+                forest = IslandMeshGenerator.ForestFieldOf(islandObject), archetype = archetype,
+                islandSalt = islandSalt, targetCount = targetCount, grassHeightScale = grassHeightScale,
+                grassLineBase = grassLineBase, ecoBelow = ecoBelow, ecoBand = ecoBand,
+                hasDry = dryMaterial != null, hasFlowers = flowerMaterial != null,
+            };
+            if (IsStartIsland(islandObject))
+                FinishPlanting(planting);
+            else
+                waiting.Add(planting); // 먼 섬은 카메라가 다가갈 때 심는다(GrassFieldSystem.Planting.cs)
+        }
+
+        /// <summary>시작 섬(0번)인가. 이름 규약은 IslandMeshGenerator.IsStartIslandObject와 같다.</summary>
+        private static bool IsStartIsland(GameObject islandObject)
+        {
+            return islandObject.name.StartsWith("Island_0_");
+        }
+
+        /// <summary>
+        /// 섬 하나의 풀과 꽃 자리를 모두 계산한다. 넘겨받은 값만 읽으므로 다른 스레드에서 불러도 된다.
+        /// 심을 것이 없으면 null이다. 같은 섬은 언제 계산해도 같은 결과다.
+        /// </summary>
+        private static GrassRecord Plant(Planting planting)
+        {
+            Vector3[] verts = planting.verts;
+            IslandGroundGrid grid = planting.grid;
+            Vector3 center = planting.center;
+            float radius = planting.radius, phaseA = planting.phaseA, phaseB = planting.phaseB;
+            System.Func<Vector3, float> rockGrassKeep = planting.rockGrassKeep;
+            ForestField forest = planting.forest;
+            uint islandSalt = planting.islandSalt;
+            float targetCount = planting.targetCount, grassHeightScale = planting.grassHeightScale;
+            float grassLineBase = planting.grassLineBase, ecoBelow = planting.ecoBelow, ecoBand = planting.ecoBand;
             int cellRange = Mathf.CeilToInt(radius / CellSpacing);
             float maxPlaceRadiusSq = radius * 0.98f * radius * 0.98f;
 
@@ -479,14 +628,14 @@ namespace MakeGame.Systems
                 for (int ix = -cellRange; ix <= cellRange; ix++)
                 {
                     float x, z, y, eco;
-                    if (TryGetGrassCandidate(ix, iz, islandSalt, verts, rings, segments, radius,
+                    if (TryGetGrassCandidate(ix, iz, islandSalt, verts, grid,
                             maxPlaceRadiusSq, phaseA, phaseB, grassLineBase, ecoBelow, ecoBand,
                             out x, out z, out y, out eco))
                         eligibleWeight += PatchDensity(x, z, islandSalt) * eco;
                 }
             }
             if (eligibleWeight <= 0f)
-                return;
+                return null;
 
             // [v4] 카드 장수 목표 = 기존 목표 × 1.6(겹침·군집으로 밀도감을 올린다) - 상한 70k
             // 클램프(XL도 1023 배치 ~70개 - RenderMeshInstanced 허용 범위). 목표 개수 계약과
@@ -508,14 +657,14 @@ namespace MakeGame.Systems
             // 금지 파일이고, 퍼 인스턴스 커스텀 데이터도 받지 않는다).
             List<Matrix4x4> dryListA = null;
             List<Matrix4x4> dryListB = null;
-            if (dryMaterial != null)
+            if (planting.hasDry)
             {
                 dryListA = new List<Matrix4x4>(512);
                 dryListB = new List<Matrix4x4>(512);
             }
             List<Matrix4x4> flowerListA = null;
             List<Matrix4x4> flowerListB = null;
-            if (flowerMaterial != null)
+            if (planting.hasFlowers)
             {
                 // 꽃은 전체의 최대 ~2%(면적 12% × 전환 15%) 수준 - 소용량으로 시작해도 충분하다.
                 flowerListA = new List<Matrix4x4>(256);
@@ -529,7 +678,7 @@ namespace MakeGame.Systems
                 for (int ix = -cellRange; ix <= cellRange; ix++)
                 {
                     float x, z, y, eco;
-                    if (!TryGetGrassCandidate(ix, iz, islandSalt, verts, rings, segments, radius,
+                    if (!TryGetGrassCandidate(ix, iz, islandSalt, verts, grid,
                             maxPlaceRadiusSq, phaseA, phaseB, grassLineBase, ecoBelow, ecoBand,
                             out x, out z, out y, out eco))
                         continue;
@@ -544,11 +693,11 @@ namespace MakeGame.Systems
                         continue;
 
                     // 경사 30도 초과 제외(유한 차분). 절벽(P7 메사)·수로 둑 상단 급경사를 걸러낸다.
-                    float gx = (SampleHeight(verts, rings, segments, radius, x + SlopeProbeStep, z)
-                              - SampleHeight(verts, rings, segments, radius, x - SlopeProbeStep, z))
+                    float gx = (SampleHeight(verts, grid, x + SlopeProbeStep, z)
+                              - SampleHeight(verts, grid, x - SlopeProbeStep, z))
                               / (2f * SlopeProbeStep);
-                    float gz = (SampleHeight(verts, rings, segments, radius, x, z + SlopeProbeStep)
-                              - SampleHeight(verts, rings, segments, radius, x, z - SlopeProbeStep))
+                    float gz = (SampleHeight(verts, grid, x, z + SlopeProbeStep)
+                              - SampleHeight(verts, grid, x, z - SlopeProbeStep))
                               / (2f * SlopeProbeStep);
                     if (gx * gx + gz * gz > MaxSlopeTan * MaxSlopeTan)
                         continue;
@@ -575,6 +724,19 @@ namespace MakeGame.Systems
                             continue;
                     }
 
+                    if (forest != null && forest.IsUnderBoulder(x, z))
+                        continue; // 바위벽을 뚫고 나오지 않게 한다
+
+                    // 숲 그늘은 성기고 낮게, 들판은 키 큰 무리와 짧은 풀을 번갈아, 길가는 짧게.
+                    float shade = forest != null ? forest.Forest(x, z, y) : 0f;
+                    if (Hash01(ix, iz, islandSalt ^ ShadeSalt) < shade * (1f - ShadeGrassKeep))
+                        continue;
+                    float tall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.42f, 0.62f,
+                        LatticeNoise(x, z, TallGrassWavelength, islandSalt ^ TallGrassSalt)));
+                    float regionHeight = Mathf.Lerp(Mathf.Lerp(ShortGrassScale, TallGrassScale, tall), ShadeGrassScale, shade);
+                    if (forest != null)
+                        regionHeight = Mathf.Lerp(TroddenScale, regionHeight, Mathf.InverseLerp(-0.5f, 5f, forest.OpenDistance(x, z)));
+
                     // [v4] 다발 군집: 이 셀은 '다발 앵커'다. 카드 2~3장(위치 해시)을 반경 0.22m
                     // 안에 군집 생성한다. [v3] 이봉 스케일의 다발/하층 분류는 앵커 단위(한 다발이
                     // 통째로 솟거나 낮다 - 실측 다발의 응집성), 나머지 변주는 카드 단위다.
@@ -585,8 +747,8 @@ namespace MakeGame.Systems
                     // **앵커마다 한 번만** 구해 그 다발의 카드 2~3장이 공유한다. 반경 0.22m 안에서
                     // 지형 기울기가 달라질 리 없고, 카드마다 구하면 높이 샘플이 배로 늘어 섬 생성이
                     // 그만큼 느려진다(SampleHeight는 sqrt + atan2 + 폴라 조회다).
-                    float hDx = SampleHeight(verts, rings, segments, radius, x + NormalProbeDistance, z);
-                    float hDz = SampleHeight(verts, rings, segments, radius, x, z + NormalProbeDistance);
+                    float hDx = SampleHeight(verts, grid, x + NormalProbeDistance, z);
+                    float hDz = SampleHeight(verts, grid, x, z + NormalProbeDistance);
                     var terrainNormal = new Vector3(y - hDx, NormalProbeDistance, y - hDz).normalized;
                     var groundAlign = Quaternion.Slerp(
                         Quaternion.identity,
@@ -632,7 +794,7 @@ namespace MakeGame.Systems
                         float cx = x + Mathf.Cos(offAngle) * offRadius;
                         float cz = z + Mathf.Sin(offAngle) * offRadius;
                         // 카드 위치에서 높이를 다시 샘플해 경사면에서도 밑동이 뜨지 않는다.
-                        float cy = SampleHeight(verts, rings, segments, radius, cx, cz);
+                        float cy = SampleHeight(verts, grid, cx, cz);
 
                         // 카드 변주(전부 위치 해시): yaw 0~360° + 무작위 기울임 ±8도(축도 해시) +
                         // [v3] 이봉 스케일. 기울임 덕에 위에서 봐도 별모양 교차가 안 읽히고
@@ -657,7 +819,7 @@ namespace MakeGame.Systems
                         // 그대로 두고 결과에만 곱하는 아키타입 배율과 같은 방식이다.
                         float scaleY = (isTuft
                             ? Mathf.Lerp(TuftScaleYMin, TuftScaleYMax, hY)
-                            : Mathf.Lerp(UnderScaleYMin, UnderScaleYMax, hY)) * grassHeightScale * ecoHeight;
+                            : Mathf.Lerp(UnderScaleYMin, UnderScaleYMax, hY)) * grassHeightScale * ecoHeight * regionHeight;
                         float scaleXZ = isTuft
                             ? Mathf.Lerp(TuftScaleXZMin, TuftScaleXZMax, hXZ)
                             : Mathf.Lerp(UnderScaleXZMin, UnderScaleXZMax, hXZ);
@@ -689,20 +851,20 @@ namespace MakeGame.Systems
                 + (dryListA != null ? dryListA.Count + dryListB.Count : 0)
                 + (flowerListA != null ? flowerListA.Count + flowerListB.Count : 0);
             if (total == 0)
-                return;
+                return null;
 
             // worldBounds는 섬 단위 하나. 높이는 최대 신장 + 바람 진폭 여유 - [v3] 다발 스케일
-            // 상한 1.5 × 폴백 blade 높이 1m = 1.5m까지 덮도록 여유를 1.65로 올렸다(카드 0.65m는
+            // 상한 1.5 × 폴백 blade 높이 1m에 키 큰 무리(1.6배)까지 덮도록 여유를 2.4로 둔다(카드 0.65m는
             // 0.975m라 원래도 여유. 컬링 바운즈만 커질 뿐 배치·판정은 불변).
             float boundsMinY = center.y + minY - RootSinkDepth - 0.2f;
-            float boundsMaxY = center.y + maxY + 1.65f;
+            float boundsMaxY = center.y + maxY + 2.4f;
             var bounds = new Bounds(
                 new Vector3(center.x, (boundsMinY + boundsMaxY) * 0.5f, center.z),
                 new Vector3(radius * 2f + 2f, boundsMaxY - boundsMinY, radius * 2f + 2f));
 
-            registry.Add(new GrassRecord
+            return new GrassRecord
             {
-                root = islandTransform,
+                root = planting.root,
                 center = center,
                 radius = radius,
                 groupA = listA.ToArray(),
@@ -712,10 +874,7 @@ namespace MakeGame.Systems
                 flowerA = flowerListA != null && flowerListA.Count > 0 ? flowerListA.ToArray() : null,
                 flowerB = flowerListB != null && flowerListB.Count > 0 ? flowerListB.ToArray() : null,
                 bounds = bounds,
-                // [B54] 뿌리색은 이 섬의 지면색에서 온다. 배치 시 1회 잡아 두고 프레임에서는
-                // 참조만 RenderParams에 꽂는다(프레임당 할당 0 계약 유지).
-                rootProps = RootColorBlockFor(archetype),
-            });
+            };
         }
 
         /// <summary>
@@ -737,6 +896,15 @@ namespace MakeGame.Systems
         {
             if (islandRoot == null)
                 return;
+
+            ForestDecor.AddClearBox(islandRoot, boxCenter, boxRotation, boxHalfExtents);
+
+            // 아직 심지 않은 섬이면 먼저 심어야 상자 안의 풀을 뺄 수 있다.
+            for (int i = waiting.Count - 1; i >= 0; i--)
+            {
+                if (waiting[i].root == islandRoot)
+                    FinishPlanting(waiting[i]);
+            }
 
             Quaternion inverseRotation = Quaternion.Inverse(boxRotation);
             for (int i = 0; i < registry.Count; i++)
@@ -786,7 +954,8 @@ namespace MakeGame.Systems
             if (rootColorBlocks[index] != null)
                 return rootColorBlocks[index];
 
-            Color ground = profile.groundColor;
+            // 지형이 실제로 칠하는 색(채도를 낮춘 초지색)을 따라간다. 상수를 그대로 쓰면 밑동만 형광으로 뜬다.
+            Color ground = IslandMeshGenerator.NaturalGround(profile.groundColor);
             var root = new Color(
                 ground.r * RootColorGroundFactor,
                 ground.g * RootColorGroundFactor,
@@ -832,7 +1001,7 @@ namespace MakeGame.Systems
         /// <param name="eco">[B57] 전이대 계수 0~1(0 = 경계 아래 끝, 1 = 완전한 초지).
         /// 밀도·카드 키·마른 풀 비율·꽃 비율이 전부 이 한 값에서 나온다.</param>
         private static bool TryGetGrassCandidate(int ix, int iz, uint islandSalt, Vector3[] verts,
-            int rings, int segments, float radius, float maxPlaceRadiusSq, float phaseA, float phaseB,
+            IslandGroundGrid grid, float maxPlaceRadiusSq, float phaseA, float phaseB,
             float grassLineBase, float ecoBelow, float ecoBand,
             out float x, out float z, out float y, out float eco)
         {
@@ -845,8 +1014,7 @@ namespace MakeGame.Systems
             if (rSq > maxPlaceRadiusSq)
                 return false;
 
-            float angle = Mathf.Atan2(z, x);
-            y = SampleHeightPolar(verts, rings, segments, radius, Mathf.Sqrt(rSq), angle);
+            y = SampleHeight(verts, grid, x, z);
 
             // 초지 경계: 모래 캡을 실제로 자르는 바로 그 곡선이다(IslandMeshGenerator.GrassBoundaryHeight
             // - 단일 소스. 굽이 항을 여기에 복사해 두면 한쪽만 고쳐 어긋나는 사고가 재발한다).
@@ -898,45 +1066,10 @@ namespace MakeGame.Systems
 
         // ── 메시 정점 격자 높이 샘플러 ────────────────────────────────────────────────
 
-        /// <summary>섬 로컬 (x, z)의 지형 높이. 극좌표로 바꿔 정점 격자를 이중 선형 보간한다.</summary>
-        private static float SampleHeight(Vector3[] verts, int rings, int segments, float radius,
-            float x, float z)
+        /// <summary>섬 로컬 (x, z)의 지형 높이. 지면 삼각형 위의 값이라 풀이 뜨거나 묻히지 않는다.</summary>
+        private static float SampleHeight(Vector3[] verts, IslandGroundGrid grid, float x, float z)
         {
-            return SampleHeightPolar(verts, rings, segments, radius,
-                Mathf.Sqrt(x * x + z * z), Mathf.Atan2(z, x));
-        }
-
-        /// <summary>
-        /// (반경 r, 각도 angle)의 지형 높이. ring 0은 중심 정점(index 0), ring k(1..rings)의
-        /// seg s는 verts[1+(k-1)*segments+s]다(GenerateIslandMesh의 결정적 정점 순서).
-        /// </summary>
-        private static float SampleHeightPolar(Vector3[] verts, int rings, int segments, float radius,
-            float r, float angle)
-        {
-            float ringF = Mathf.Clamp(r / radius * rings, 0f, rings - 0.0001f);
-            int ring0 = (int)ringF;
-            float tRing = ringF - ring0;
-
-            float twoPi = Mathf.PI * 2f;
-            float a = angle - Mathf.Floor(angle / twoPi) * twoPi; // [0, 2π)
-            float segF = a / twoPi * segments;
-            int seg0 = (int)segF;
-            if (seg0 >= segments) seg0 = 0;
-            int seg1 = (seg0 + 1) % segments;
-            float tSeg = segF - (int)segF;
-
-            float h0 = RingHeight(verts, segments, ring0, seg0, seg1, tSeg);
-            float h1 = RingHeight(verts, segments, ring0 + 1, seg0, seg1, tSeg);
-            return Mathf.Lerp(h0, h1, tRing);
-        }
-
-        /// <summary>ring(0 = 중심 정점) 위 각도 보간 높이.</summary>
-        private static float RingHeight(Vector3[] verts, int segments, int ring, int seg0, int seg1, float tSeg)
-        {
-            if (ring <= 0)
-                return verts[0].y;
-            int baseIndex = 1 + (ring - 1) * segments;
-            return Mathf.Lerp(verts[baseIndex + seg0].y, verts[baseIndex + seg1].y, tSeg);
+            return grid.SampleHeight(verts, x, z, -10f);
         }
 
         // ── 결정적 해시 (rng 소비 0 - SeabedGenerator.LatticeHash01과 같은 finalizer 계열) ──
@@ -1010,12 +1143,13 @@ namespace MakeGame.Systems
                 // [B54] 이 값은 이제 **Tropical(= MeadowGreen 지면) 전용 기본값**이다. 다른 7종은
                 // 섬별 MaterialPropertyBlock이 자기 지면색으로 덮어쓴다(RootColorBlockFor).
                 // 머티리얼은 여전히 월드 공유 1장이다 - 아키타입마다 머티리얼을 늘리지 않는다.
-                grassMaterial.SetColor("_RootColor", new Color(0.30f, 0.37f, 0.17f, 1f));
-                grassMaterial.SetColor("_TipColor", new Color(0.45f, 0.62f, 0.28f, 1f));
+                // [표면·지형 d5e46ef] 바닥의 채도가 45% 낮아져, 풀잎도 같은 함수를 거쳐 바닥 위에서 튀지 않게 한다.
+                grassMaterial.SetColor("_RootColor", IslandMeshGenerator.NaturalGround(new Color(0.30f, 0.37f, 0.17f, 1f)));
+                grassMaterial.SetColor("_TipColor", IslandMeshGenerator.NaturalGround(new Color(0.45f, 0.62f, 0.28f, 1f)));
                 grassMaterial.SetColor("_DryTint", new Color(0.55f, 0.52f, 0.30f, 1f));
                 // [v3] 음영: 풀끝 스페큘러 시트 + 역광 투과(셰이더 기본값과 같지만 명시 세팅이 계약).
                 grassMaterial.SetFloat("_SheenStrength", 0.35f);
-                grassMaterial.SetFloat("_TranslucencyStrength", 0.4f);
+                grassMaterial.SetFloat("_TranslucencyStrength", 0.65f);
                 if (hasCardTexture)
                 {
                     grassMaterial.SetTexture("_BaseMap", cardTexture);
@@ -1064,6 +1198,10 @@ namespace MakeGame.Systems
                     flowerMaterial.SetFloat("_TranslucencyStrength", 0.5f);
                 }
 
+                // 가까운 곳에만 더하는 풀. 색·바람은 grassMaterial과 같고 40m에서 키가 0이 되는 것만 다르다.
+                nearMaterial = new Material(grassMaterial) { name = "MGGrassNearMaterial", enableInstancing = true };
+                nearMaterial.SetFloat("_NearFadeEnd", NearExtraDistance);
+
                 windTimeId = Shader.PropertyToID("_MG_WindTime");
                 playerPosId = Shader.PropertyToID("_MG_PlayerPos");
                 rootColorId = Shader.PropertyToID("_RootColor");
@@ -1071,6 +1209,7 @@ namespace MakeGame.Systems
 
             if (bladeMesh == null)
                 bladeMesh = hasCardTexture ? CreateCardMesh() : CreateBladeMesh();
+            EnsureTurfAssets();
             return true;
         }
 
@@ -1285,7 +1424,7 @@ namespace MakeGame.Systems
             /// </summary>
             private void LateUpdate()
             {
-                if (registry.Count == 0 || grassMaterial == null || bladeMesh == null)
+                if ((registry.Count == 0 && waiting.Count == 0) || grassMaterial == null || bladeMesh == null)
                     return; // 셰이더 실패 포함 - 조용히 무동작(계약)
 
                 // 카메라는 파괴/재생성될 수 있으므로 null이면 다시 집는다(파괴된 오브젝트 == null 규칙).
@@ -1304,26 +1443,39 @@ namespace MakeGame.Systems
                 // 매 프레임 주입(계약). 잔디/꽃 머티리얼 둘 다 - 꽃도 같은 바람/밟힘을 받는다.
                 // 플레이어를 아직 못 찾았으면 _MG_PlayerPos는 셰이더 기본값(지하 -10000)에 남아
                 // 밟힘이 없다 - 올바른 무동작이다.
-                float now = Time.time;
+                float now = VisualClock.Now;
                 grassMaterial.SetFloat(windTimeId, now);
+                if (nearMaterial != null)
+                    nearMaterial.SetFloat(windTimeId, now);
                 if (dryMaterial != null)
                     dryMaterial.SetFloat(windTimeId, now);
                 if (flowerMaterial != null)
                     flowerMaterial.SetFloat(windTimeId, now);
+                if (turfMaterial != null)
+                    turfMaterial.SetFloat(windTimeId, now);
+                if (turfDetailMaterial != null)
+                    turfDetailMaterial.SetFloat(windTimeId, now);
                 if (player != null)
                 {
                     Vector3 p = player.transform.position;
                     var packed = new Vector4(p.x, p.y, p.z, 0f);
                     grassMaterial.SetVector(playerPosId, packed);
+                    if (nearMaterial != null)
+                        nearMaterial.SetVector(playerPosId, packed);
                     if (dryMaterial != null)
                         dryMaterial.SetVector(playerPosId, packed);
                     if (flowerMaterial != null)
                         flowerMaterial.SetVector(playerPosId, packed);
+                    if (turfMaterial != null)
+                        turfMaterial.SetVector(playerPosId, packed);
+                    if (turfDetailMaterial != null)
+                        turfDetailMaterial.SetVector(playerPosId, packed);
                 }
 
                 Vector3 camPos = targetCamera.transform.position;
 
                 PushBenders(camPos);
+                PlantAhead(camPos);
 
                 for (int i = registry.Count - 1; i >= 0; i--)
                 {
@@ -1348,6 +1500,7 @@ namespace MakeGame.Systems
                         continue;
 
                     bool fullDetail = edgeDistance <= FullDetailDistance;
+                    float restReach = GraphicsLevel.Low ? LowDetailDistance : MaxRenderDistance;
 
                     // [B54] matProps에 섬의 뿌리색 블록을 꽂는다. 배치 단위가 섬이라 이 드로우에만
                     // 걸린다(열대 섬은 null → 머티리얼 기본값 그대로). 머티리얼은 공유 1장이고
@@ -1361,9 +1514,19 @@ namespace MakeGame.Systems
                     };
 
                     // 간이 LOD: 미리 갈라 둔 그룹을 거리로 선택만 한다(인스턴스 단위 재계산 없음).
-                    RenderGroup(rparams, record.groupA);
+                    RenderGroup(rparams, record.groupA, camPos);
                     if (fullDetail)
-                        RenderGroup(rparams, record.groupB);
+                    {
+                        RenderGroup(rparams, record.groupB, camPos, restReach);
+                        if (nearMaterial != null && !GraphicsLevel.Low)
+                        {
+                            rparams.material = nearMaterial;
+                            RenderNearExtra(rparams, record.groupA, camPos);
+                            RenderNearExtra(rparams, record.groupB, camPos);
+                        }
+                    }
+
+                    RenderTurf(record, camPos);
 
                     // [B57] 전이대 마른 풀. 배열이 없으면(전이대에 마른 다발이 없는 섬) 드로우콜 0이다.
                     // 뿌리색 블록을 걸지 않는 이유는 머티리얼 생성부 주석에 있다(마른 풀은 짚색 고정).
@@ -1375,9 +1538,9 @@ namespace MakeGame.Systems
                             shadowCastingMode = ShadowCastingMode.Off,
                             receiveShadows = true,
                         };
-                        RenderGroup(dryParams, record.dryA);
+                        RenderGroup(dryParams, record.dryA, camPos);
                         if (fullDetail)
-                            RenderGroup(dryParams, record.dryB);
+                            RenderGroup(dryParams, record.dryB, camPos, restReach);
                     }
 
                     // 꽃 배치: 별도 머티리얼((1,1) 셀 고정·틴트 오프), LOD 분할은 잔디와 동일 규칙.
@@ -1391,22 +1554,62 @@ namespace MakeGame.Systems
                             shadowCastingMode = ShadowCastingMode.Off,
                             receiveShadows = true,
                         };
-                        RenderGroup(flowerParams, record.flowerA);
+                        RenderGroup(flowerParams, record.flowerA, camPos);
                         if (fullDetail)
-                            RenderGroup(flowerParams, record.flowerB);
+                            RenderGroup(flowerParams, record.flowerB, camPos, restReach);
                     }
                 }
             }
 
-            /// <summary>행렬 배열을 1023개 단위로 잘라 그린다. 배열 재사용 - 프레임당 할당 0.</summary>
-            private static void RenderGroup(in RenderParams rparams, Matrix4x4[] matrices)
+            /// <summary>
+            /// 카메라 40m 안쪽 구역에만 풀을 반 장씩 더 그린다(합쳐서 1.5배). 행렬은 그 구역에 처음
+            /// 다가갔을 때 한 번 만들어 구역에 붙여 둔다. RenderGroup 뒤에 불러야 구역이 이미 있다.
+            /// </summary>
+            private static void RenderNearExtra(RenderParams rparams, Matrix4x4[] matrices, Vector3 camPos)
             {
-                if (matrices == null)
+                if (matrices == null || !cellsByGroup.TryGetValue(matrices, out GrassCell[] cells))
                     return;
-                for (int start = 0; start < matrices.Length; start += InstancesPerBatch)
+
+                for (int i = 0; i < cells.Length; i++)
                 {
-                    Graphics.RenderMeshInstanced(rparams, bladeMesh, 0, matrices,
-                        Mathf.Min(InstancesPerBatch, matrices.Length - start), start);
+                    if (cells[i].bounds.SqrDistance(camPos) > NearExtraDistance * NearExtraDistance)
+                        continue;
+
+                    if (cells[i].extra == null)
+                        cells[i].extra = BuildNearExtra(matrices, cells[i].start, cells[i].count);
+
+                    Matrix4x4[] extra = cells[i].extra;
+                    rparams.worldBounds = cells[i].bounds;
+                    for (int start = 0; start < extra.Length; start += InstancesPerBatch)
+                    {
+                        Graphics.RenderMeshInstanced(rparams, bladeMesh, 0, extra,
+                            Mathf.Min(InstancesPerBatch, extra.Length - start), start);
+                    }
+                }
+            }
+
+            /// <summary>
+            /// 구역(32m)별로 잘라 그린다. 구역마다 자기 경계를 넘기므로 화면 밖 구역은 유니티가 거른다.
+            /// 300m 밖 구역은 셰이더가 이미 전부 지우는 거리라 아예 보내지 않는다. 프레임당 할당 0.
+            /// </summary>
+            private static void RenderGroup(RenderParams rparams, Matrix4x4[] matrices, Vector3 camPos, float reach = MaxRenderDistance)
+            {
+                if (matrices == null || matrices.Length == 0)
+                    return;
+
+                GrassCell[] cells = cellsByGroup.GetValue(matrices, buildCells);
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    if (cells[i].bounds.SqrDistance(camPos) > reach * reach)
+                        continue;
+
+                    rparams.worldBounds = cells[i].bounds;
+                    int end = cells[i].start + cells[i].count;
+                    for (int start = cells[i].start; start < end; start += InstancesPerBatch)
+                    {
+                        Graphics.RenderMeshInstanced(rparams, bladeMesh, 0, matrices,
+                            Mathf.Min(InstancesPerBatch, end - start), start);
+                    }
                 }
             }
         }

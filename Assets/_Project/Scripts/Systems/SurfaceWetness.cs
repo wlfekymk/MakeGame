@@ -33,8 +33,12 @@ namespace MakeGame.Systems
         /// <summary>완전히 젖었을 때 원래 색에 곱하는 값. 젖은 나무·바위는 눈에 띄게 어두워진다.</summary>
         private const float WetDarken = 0.70f;
 
-        /// <summary>완전히 젖었을 때의 매끈함. 마른 값(보통 0.1 안팎)에서 여기까지 올라간다.</summary>
-        private const float WetSmoothness = 0.62f;
+        /// <summary>
+        /// 완전히 젖었을 때의 매끈함. 마른 값(보통 0.1 안팎)에서 여기까지 올라간다.
+        /// 0.78에서는 나무줄기와 바위가 플라스틱처럼 번들거렸다. 0.50이면 낮은 각도에서만 은은하게 비친다.
+        /// 지형은 MGTerrain이 이 값을 받아 더 낮추고, 웅덩이만 따로 매끈하게 한다.
+        /// </summary>
+        private const float WetSmoothness = 0.50f;
 
         /// <summary>
         /// 이만큼 달라져야 다시 칠한다. 소나기가 시작될 때 젖음이 초당 0.4씩 오르므로, 0.02면
@@ -62,6 +66,12 @@ namespace MakeGame.Systems
         /// </summary>
         private static readonly HashSet<Material> registered = new HashSet<Material>();
 
+        /// <summary>
+        /// 비 오는 중에 등록돼 바로 젖은 것들. 등록한 쪽이 그 뒤에 투명 재질로 바꿀 수 있어
+        /// (건축 미리보기), 다음 Apply에서 한 번 더 확인한다.
+        /// </summary>
+        private static readonly List<Entry> recheck = new List<Entry>();
+
         private static float appliedWetness = -1f;
         private static int lastPruneFrame;
 
@@ -80,6 +90,7 @@ namespace MakeGame.Systems
         {
             entries.Clear();
             registered.Clear();
+            recheck.Clear();
             appliedWetness = -1f;
             lastPruneFrame = 0;
         }
@@ -109,7 +120,24 @@ namespace MakeGame.Systems
 
             // 이미 젖어 있는 상태에서 새로 생긴 것(비 오는 중에 지은 오두막)은 즉시 젖은 모습이어야 한다.
             if (appliedWetness > 0f)
+            {
                 ApplyTo(entry, appliedWetness);
+                recheck.Add(entry);
+            }
+        }
+
+        /// <summary>
+        /// 등록 당시의 마른 색을 돌려준다. 명부에 없으면 지금 색이다. 비 오는 중에 새로 만든 재질에서
+        /// 색의 비율을 구할 때 쓴다(가장 최근에 등록한 것부터 찾으므로 바로 찾는다).
+        /// </summary>
+        public static Color DryColorOf(Material material)
+        {
+            for (int i = entries.Count - 1; i >= 0; i--)
+            {
+                if (ReferenceEquals(entries[i].material, material))
+                    return entries[i].dryColor;
+            }
+            return material.color;
         }
 
         /// <summary>
@@ -119,6 +147,16 @@ namespace MakeGame.Systems
         public static void Apply(float wetness)
         {
             wetness = Mathf.Clamp01(wetness);
+
+            if (recheck.Count > 0)
+            {
+                foreach (Entry entry in recheck)
+                {
+                    if (entry.material != null)
+                        ApplyTo(entry, appliedWetness);
+                }
+                recheck.Clear();
+            }
 
             // ★ 끝점(0과 1)은 임계와 무관하게 반드시 적용한다. 이게 없으면 젖음이 정확히 0으로
             //   돌아와도 appliedWetness가 0.04쯤에 남아 세계가 영영 살짝 어둡고 살짝 번들거린다.
@@ -172,8 +210,15 @@ namespace MakeGame.Systems
             }
         }
 
+        /// <summary>
+        /// 머티리얼 하나를 마른 값에서 다시 계산해 칠한다. 투명 재질(건축 미리보기의 가능/불가 색)은
+        /// 실제 물건이 아니라 표시라서 늘 마른 값으로 둔다. 젖으면 두 색이 구별되지 않는다.
+        /// </summary>
         private static void ApplyTo(Entry entry, float wetness)
         {
+            if (entry.material.renderQueue >= (int)UnityEngine.Rendering.RenderQueue.Transparent)
+                wetness = 0f;
+
             Color dry = entry.dryColor;
             float darken = Mathf.Lerp(1f, WetDarken, wetness);
 

@@ -26,8 +26,8 @@ namespace MakeGame.Systems
     ///  | 손도끼     | 1        | 14           | 20      | 아니오    | -         | 1.0       |
     ///  | 창         | 1        | 18           | 15      | **예**    | **14**    | 1.0       |
     ///  | 정제 칼    | 1        | **12**       | -1      | 아니오    | -         | **2.0**   |
-    ///  | 정제 손도끼| 1        | **20**       | **30**  | 아니오    | -         | **2.0**   |
-    ///  | 정제 창    | 1        | **25**       | **25**  | **예**    | **20**    | 1.0       |
+    ///  | 정제 손도끼| 1        | **20**       | **50**  | 아니오    | -         | **2.0**   |
+    ///  | 정제 창    | 1        | **25**       | **40**  | **예**    | **20**    | 1.0       |
     ///
     ///  · 위 세 줄(칼/손도끼/창)은 **현재 에셋 실측값**이다(Item_칼/손도끼/창.asset). 건드리지 마라.
     ///  · 투척 피해는 에셋에 적는 값이 아니다 — 이 파일의 <see cref="ThrowDamageRatio"/>(0.78)로
@@ -98,6 +98,24 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
+        /// 이 아이템으로 요구 도구(required)를 대신할 수 있는지. 같은 도구이거나 그 도구의 정제 등급이면 참이다.
+        /// 정제 도구는 원본을 재료로 소모하므로, 원본만 인정하면 만드는 순간 원래 하던 일을 못 하게 된다.
+        /// 반대 방향(정제 도구가 필요한 곳에 원본)은 인정하지 않는다. 문자열을 잇지 않아 할당이 없다.
+        /// </summary>
+        public static bool SatisfiesTool(ItemData held, ItemData required)
+        {
+            if (held == null || required == null)
+                return false;
+            if (held == required)
+                return true;
+            if (!IsRefined(held) || string.IsNullOrEmpty(required.itemName))
+                return false;
+
+            return held.itemName.Length == RefinedPrefix.Length + required.itemName.Length
+                && held.itemName.EndsWith(required.itemName, System.StringComparison.Ordinal);
+        }
+
+        /// <summary>
         /// 이 아이템을 던질 수 있는지. 창 계열(기본/정제)만 던질 수 있다.
         /// isWeapon도 함께 확인한다 - 이름만 맞고 무기 플래그가 꺼진 에셋은 근접에서도 안 쓰이므로
         /// 던지기에서만 예외로 인정하면 두 경로의 판정이 갈라진다.
@@ -139,6 +157,29 @@ namespace MakeGame.Systems
         }
 
         // ── 인벤토리 조회 ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 요구 도구로 쓸 수 있는 소지품 하나를 찾는다. 원본이 있으면 원본을 먼저 쓰고(싼 도구부터 닳게 한다),
+        /// 없으면 정제 등급을 쓴다. 둘 다 없으면 null. 채집·사냥 판정과 조준 안내가 함께 쓰는 단일 판정이다.
+        /// </summary>
+        public static InventoryItem FindTool(PlayerInventory inventory, ItemData required)
+        {
+            if (inventory == null || required == null)
+                return null;
+
+            InventoryItem exact = inventory.FindItem(required);
+            if (exact != null)
+                return exact;
+
+            var items = inventory.items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] != null && SatisfiesTool(items[i].data, required))
+                    return items[i];
+            }
+
+            return null;
+        }
 
         /// <summary>
         /// 인벤토리에서 실제로 던질 창 하나를 고른다. 후보가 여럿이면 **피해량이 가장 높은 것**을 쓴다

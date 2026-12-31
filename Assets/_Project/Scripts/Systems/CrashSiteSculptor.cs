@@ -85,20 +85,16 @@ namespace MakeGame.Systems
         /// </summary>
         private const float MinFloorAboveSea = 0.05f;
 
-        /// <summary>모래 캡이 지형 위에 떠 있는 높이(BuildGroundCaps.capOffset과 같은 값). 캡 정점의
-        /// 월드 y에서 이만큼 빼야 실제 지면 높이가 나온다(깊이 클램프가 지형과 같은 기준을 쓰게).</summary>
-        private const float SandCapLift = 0.08f;
-
         /// <summary>흙 톤 개수(서브메시). 0 = 중심(가장 진한 토양), 마지막 = 존 가장자리.</summary>
         private const int SoilToneCount = 3;
 
         // 어두운 토양 팔레트. 중심(고랑 바닥, 젖은 뒤집힌 흙) → 가장자리(마른 흙) 순.
-        // Driftwood(#8C6640)와 같은 갈색 계열을 어둡게 누른 값이라 기존 팔레트와 이질감이 없다.
+        // 짙은 갈색을 쓰면 해변에 밭흙을 부은 듯 보인다. 젖은 모래쯤으로 두고 가장자리는 마른 모래로 이어지게 한다.
         private static readonly Color[] SoilTones =
         {
-            new Color(0.26f, 0.19f, 0.12f), // 중심 - 진한 습토
-            new Color(0.34f, 0.25f, 0.16f), // 중간 - 뒤집힌 흙
-            new Color(0.44f, 0.34f, 0.22f), // 가장자리 - 마른 흙(모래와의 전이)
+            new Color(0.40f, 0.325f, 0.235f), // 중심 - 젖은 모래 섞인 흙
+            new Color(0.47f, 0.385f, 0.28f), // 중간 - 뒤집힌 흙
+            new Color(0.60f, 0.50f, 0.37f), // 가장자리 - 마른 흙(모래와의 전이)
         };
 
         /// <summary>
@@ -134,23 +130,17 @@ namespace MakeGame.Systems
             Vector3 right = new Vector3(forward.z, 0f, -forward.x);
 
             // ── ① 트렌치: 지형 본체 + 모래 캡 전부의 정점 y를 같은 월드 함수로 변형 ─────────
-            // 캡 메시(Dry/Damp/WetSandCap)는 지형 정점을 그대로 복사해 +0.08m 띄운 덮개라
-            // (BuildCapLayer), 지형만 파면 캡이 고랑 위에 다리처럼 떠 버린다 - 반드시 함께 판다.
+            // 캡 메시는 지형 위에 몇 cm 띄운 덮개라(BuildCapLayer), 지형만 파면 캡이 고랑 위에
+            // 다리처럼 떠 버린다 - 콜라이더를 새로 구운 뒤 아래에서 새 지면에 다시 붙인다.
+            // 자원은 고랑을 파기 전에 놓였다. 파기 전 땅 높이를 적어 두었다가 달라진 만큼 함께 옮긴다.
+            ResourceNode[] nodes = Object.FindObjectsByType<ResourceNode>(FindObjectsInactive.Exclude);
+            var groundBefore = new float[nodes.Length];
+            for (int i = 0; i < nodes.Length; i++)
+                groundBefore[i] = TerrainSampler.SnapToGround(nodes[i].transform.position).y;
+
             DeformMesh(islandTransform, terrainMesh, origin, forward, right, 0f);
 
             Transform surfaceRoot = islandTransform.Find(IslandMeshGenerator.SurfaceRootName);
-            if (surfaceRoot != null)
-            {
-                for (int i = 0; i < surfaceRoot.childCount; i++)
-                {
-                    Transform child = surfaceRoot.GetChild(i);
-                    if (!child.name.EndsWith("SandCap"))
-                        continue;
-                    var capFilter = child.GetComponent<MeshFilter>();
-                    if (capFilter != null && capFilter.sharedMesh != null)
-                        DeformMesh(child, capFilter.sharedMesh, origin, forward, right, SandCapLift);
-                }
-            }
 
             // ── MeshCollider 갱신: sharedMesh 재대입으로 물리 셰이프를 다시 굽는다 ───────────
             // 같은 Mesh 참조를 다시 넣기만 하면 PhysX가 변경을 모른다 - null로 비웠다 재대입해야
@@ -164,6 +154,34 @@ namespace MakeGame.Systems
             // Physics.autoSyncTransforms는 기본 false(AGENT_BRIEF의 반복 함정) - 같은 프레임의
             // 후속 SnapToGround(아래 재착지 + 뒤이어 불리는 SpawnBoatWorkbench)가 새 지형을 보게 한다.
             Physics.SyncTransforms();
+
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                float shift = TerrainSampler.SnapToGround(nodes[i].transform.position).y - groundBefore[i];
+                if (Mathf.Abs(shift) > 0.001f)
+                    nodes[i].transform.position += Vector3.up * shift;
+            }
+            Physics.SyncTransforms();
+
+            // 캡 전부(모래, 초지, 바위땅)를 새 지면에 붙인다. 예전에는 모래 캡만, 그것도 정점마다 식으로
+            // 따로 팠다. 그래서 초지와 바위땅은 제자리에 떠 있었고, 잔디선에서 잘려 생긴 정점은 지형 변보다
+            // 높이 솟아 흙자국 한가운데에 연두색 조각으로 보였다.
+            if (surfaceRoot != null)
+            {
+                for (int i = 0; i < surfaceRoot.childCount; i++)
+                {
+                    Transform child = surfaceRoot.GetChild(i);
+                    if (!child.name.EndsWith("Cap"))
+                        continue;
+                    var capFilter = child.GetComponent<MeshFilter>();
+                    if (capFilter == null || capFilter.sharedMesh == null)
+                        continue;
+                    if (terrainCollider != null)
+                        DrapeMesh(child, capFilter.sharedMesh, terrainCollider, origin, forward, right);
+                    else
+                        DeformMesh(child, capFilter.sharedMesh, origin, forward, right, child.localPosition.y);
+                }
+            }
 
             // ── ③ 흙색 오버레이(변형된 지형 삼각형 기준이므로 반드시 변형 후에) ────────────
             BuildSoilOverlay(islandTransform, terrainMesh, origin, forward, right,
@@ -186,6 +204,9 @@ namespace MakeGame.Systems
             Vector3 snapped = TerrainSampler.SnapToGround(origin);
             if (!Mathf.Approximately(snapped.y, origin.y))
                 wreckRoot.position = snapped;
+
+            // 둘레에 흩어진 짐과 파편(겉모습 전용). 충돌체가 다 생긴 뒤 스스로 자리를 잡는다.
+            wreckRoot.gameObject.AddComponent<CrashDebris>();
         }
 
         // ═══════════════════════════════════════════════════════════════════════════
@@ -197,7 +218,7 @@ namespace MakeGame.Systems
         /// 섬 계층은 회전/스케일이 없어(지형 오브젝트는 위치만 갖는다 - CreateProceduralIslandTerrain)
         /// 월드 Δy를 로컬 y에 그대로 더해도 된다. 원본 메시가 RecalculateNormals로 만들어졌으므로
         /// (GenerateIslandMesh/BuildCapLayer 둘 다) 같은 방법으로 다시 계산해야 셰이딩이 일관된다 -
-        /// 이 메시들은 이음매 없는 공유 정점 토폴로지라 부분 재계산이 필요 없다.
+        /// 다만 결과는 움직인 자리 둘레에만 쓴다.
         /// </summary>
         /// <param name="surfaceLift">이 메시가 지형 위에 떠 있는 높이(지형 본체 0, 모래 캡 0.08m).
         /// 월드 y에서 빼서 실제 지면 높이를 구한다 - 깊이 클램프가 지형/캡에서 같은 값이 되어
@@ -206,6 +227,7 @@ namespace MakeGame.Systems
             Vector3 origin, Vector3 forward, Vector3 right, float surfaceLift)
         {
             Vector3[] vertices = mesh.vertices;
+            var moved = new bool[vertices.Length];
             bool changed = false;
 
             for (int i = 0; i < vertices.Length; i++)
@@ -215,15 +237,86 @@ namespace MakeGame.Systems
                 if (delta != 0f)
                 {
                     vertices[i].y += delta;
-                    changed = true;
+                    moved[i] = changed = true;
                 }
             }
 
             if (!changed)
                 return;
 
+            // 움직인 정점과 맞닿은 삼각형의 정점만 새 법선을 쓰고 나머지는 원래 값으로 되돌린다. 동굴 구멍 둘레의
+            // 법선은 원래 지형에서 섞어 온 값(IslandCaves.CutGround)이라, 다시 계산하면 잘게 나뉜 면이 드러난다.
+            Vector3[] before = mesh.normals;
+            var touched = new bool[vertices.Length];
+            int[] triangles = mesh.triangles;
+            for (int t = 0; t < triangles.Length; t += 3)
+            {
+                int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
+                if (moved[a] || moved[b] || moved[c])
+                    touched[a] = touched[b] = touched[c] = true;
+            }
+
             mesh.vertices = vertices;
             mesh.RecalculateNormals();
+            Vector3[] normals = mesh.normals;
+            for (int i = 0; i < normals.Length && i < before.Length; i++)
+            {
+                if (!touched[i])
+                    normals[i] = before[i];
+            }
+            mesh.normals = normals;
+            mesh.RecalculateBounds();
+        }
+
+        /// <summary>
+        /// 덮개 메시의 정점을 지형 콜라이더 표면에 다시 붙인다. 덮개의 띄운 높이는 트랜스폼에 있으므로
+        /// 정점은 지형 높이 그대로면 된다. 지형 삼각형의 변 위에 있는 정점도 정확히 그 변 위에 놓인다.
+        /// 변형된 꼭짓점에 이어진 변까지 닿도록 존보다 DrapeMargin만큼 넓게 훑는다(그 밖은 높이가 같다).
+        /// </summary>
+        private static void DrapeMesh(Transform meshTransform, Mesh mesh, MeshCollider terrain,
+            Vector3 origin, Vector3 forward, Vector3 right)
+        {
+            const float DrapeMargin = 15f; // 지형 삼각형의 가장 긴 변(약 14m)보다 크다.
+            const float RayLift = 60f;
+            Vector3[] vertices = mesh.vertices;
+            Vector3[] normals = mesh.normals;
+            Vector3[] terrainNormals = terrain.sharedMesh.normals;
+            int[] terrainTriangles = terrain.sharedMesh.triangles;
+            float lift = meshTransform.localPosition.y;
+            bool changed = false;
+
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                Vector3 world = meshTransform.TransformPoint(vertices[i]);
+                Vector3 p = world - origin;
+                float s = p.x * forward.x + p.z * forward.z;
+                float t = p.x * right.x + p.z * right.z;
+                if (s < TailEndLocalZ - DrapeMargin || s > NoseEndLocalZ + DrapeMargin
+                    || Mathf.Abs(t) > TrenchHalfWidth + BermWidth + DrapeMargin)
+                    continue;
+
+                var ray = new Ray(world + Vector3.up * RayLift, Vector3.down);
+                if (!terrain.Raycast(ray, out RaycastHit hit, RayLift * 2f))
+                    continue;
+
+                vertices[i].y += hit.point.y + lift - world.y;
+                changed = true;
+
+                // 법선도 지형 것을 보간해 옮긴다. 덮개마다 따로 계산하면 덮개 경계에서 명암이 끊긴다.
+                int corner = hit.triangleIndex * 3;
+                if (corner < 0 || corner + 2 >= terrainTriangles.Length || normals.Length != vertices.Length)
+                    continue;
+                Vector3 weight = hit.barycentricCoordinate;
+                normals[i] = (terrainNormals[terrainTriangles[corner]] * weight.x
+                    + terrainNormals[terrainTriangles[corner + 1]] * weight.y
+                    + terrainNormals[terrainTriangles[corner + 2]] * weight.z).normalized;
+            }
+
+            if (!changed)
+                return;
+
+            mesh.vertices = vertices;
+            mesh.normals = normals;
             mesh.RecalculateBounds();
         }
 
@@ -308,6 +401,9 @@ namespace MakeGame.Systems
             Vector2[] sourceUvs = terrainMesh.uv;
             bool hasUv = sourceUvs != null && sourceUvs.Length == sourceVertices.Length;
 
+            // 부드러운 덮개를 쓸 수 있으면 존에 걸친 삼각형을 넉넉히 담고, 경계와 톤은 셰이더가 픽셀마다 정한다.
+            bool soft = IslandMeshGenerator.CanUseGroundPatch("sand");
+
             var remap = new Dictionary<int, int>(256);
             var vertices = new List<Vector3>();
             var uvs = new List<Vector2>();
@@ -323,6 +419,17 @@ namespace MakeGame.Systems
 
                 Vector3 centroidLocal = (sourceVertices[i0] + sourceVertices[i1] + sourceVertices[i2]) / 3f;
                 Vector3 centroidWorld = islandTransform.TransformPoint(centroidLocal);
+
+                if (soft)
+                {
+                    if (!IsNearSoil(centroidWorld, origin, forward, right))
+                        continue;
+                    var all = toneTriangles[0];
+                    all.Add(RemapVertex(i0, remap, sourceVertices, sourceUvs, hasUv, vertices, uvs));
+                    all.Add(RemapVertex(i1, remap, sourceVertices, sourceUvs, hasUv, vertices, uvs));
+                    all.Add(RemapVertex(i2, remap, sourceVertices, sourceUvs, hasUv, vertices, uvs));
+                    continue;
+                }
 
                 float strength = SoilStrength(centroidWorld, origin, forward, right);
                 if (strength <= 0.02f)
@@ -360,6 +467,8 @@ namespace MakeGame.Systems
                 mesh.SetTriangles(toneTriangles[usedTones[sub]], sub);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            // 노멀맵은 접선이 있어야 요철로 보인다(UV와 법선이 확정된 뒤에 계산한다).
+            mesh.RecalculateTangents();
 
             overlayGo.AddComponent<MeshFilter>().sharedMesh = mesh;
 
@@ -374,6 +483,16 @@ namespace MakeGame.Systems
                 material.mainTextureScale = new Vector2(radius * 1.5f, radius * 1.5f);
                 // 톤마다 위상을 어긋내 같은 그레인 무늬가 경계에서 그대로 이어지지 않게 한다(캡과 동일).
                 material.mainTextureOffset = new Vector2(tone * 0.37f, tone * 0.19f);
+                if (soft && IslandMeshGenerator.TryApplyGroundPatchShader(material, "sand",
+                    SoilTones[SoilToneCount - 1], 2.6f, 1.1f))
+                {
+                    material.SetFloat("_PatchMode", 1f);
+                    material.SetVector("_SoilFrame", new Vector4(origin.x, origin.z, forward.x, forward.z));
+                    material.SetVector("_SoilShape", new Vector4(TailEndLocalZ, NoseEndLocalZ,
+                        TrenchHalfWidth + BermWidth + SoilMargin, 0f));
+                    // 바위땅(+10) 다음에 그려 흙이 바위땅도 덮게 한다.
+                    material.renderQueue = material.shader.renderQueue + 1;
+                }
                 materials[sub] = material;
             }
             renderer.sharedMaterials = materials;
@@ -381,6 +500,20 @@ namespace MakeGame.Systems
             // 지면에서 12cm 떠 있는 덮개라 그림자를 드리우면 자기 그림자로 얼룩진다(캡과 같은 규칙).
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = true;
+        }
+
+        /// <summary>
+        /// 삼각형이 흙자국에 걸칠 수 있는가(무게중심 기준). 지형 삼각형의 무게중심에서 꼭짓점까지가 최대 10m쯤이라
+        /// 그만큼 넓게 본다. 넘치게 담긴 부분은 셰이더에서 완전히 투명하다.
+        /// </summary>
+        private static bool IsNearSoil(Vector3 world, Vector3 origin, Vector3 forward, Vector3 right)
+        {
+            const float Reach = 10f;
+            Vector3 p = world - origin;
+            float s = p.x * forward.x + p.z * forward.z;
+            float t = p.x * right.x + p.z * right.z;
+            return s > TailEndLocalZ - Reach && s < NoseEndLocalZ + Reach
+                && Mathf.Abs(t) < TrenchHalfWidth + BermWidth + SoilMargin + Reach;
         }
 
         /// <summary>
@@ -447,7 +580,7 @@ namespace MakeGame.Systems
                 if (!decorative)
                     continue;
 
-                if (IsInClearZone(child.position, origin, forward, right))
+                if (IsInClearZone(child.position, origin, forward, right) || StartSpot.IsNear(child.position, 4f))
                     Object.Destroy(child.gameObject);
             }
         }

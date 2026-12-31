@@ -125,7 +125,7 @@ namespace MakeGame.Systems
         // 성체와 **같은 UV 아틀라스**를 쓴다 → 머티리얼은 BearModelMaterial() 한 장을 그대로 재사용한다
         // (MG~BearModel 캐시. 새 머티리얼을 만들면 이 세션의 곰 머티리얼이 두 장이 되어 SRP 배처가 갈린다).
         // 좌표 계약도 성체와 동일하다: 미터 · +Y 위 · +Z 정면 · 발바닥 y = 0 · X/Z 중심 정렬.
-        // 실측 0.452 × 0.644 × 1.734 m / 6,999 삼각형.
+        // 실측 0.45 × 0.73(귀 끝) × 1.20 m / 약 9,000 삼각형.
         //
         // ⚠️ 아래 두 상수는 **새끼 전용**이다. 성체 규격(BearProcedural* / BearModel*)은 이번 배치에서
         //    한 글자도 건드리지 않았다 - 두 규격이 섞이면 곰이 조용히 늘어나거나 눌린다(이 파일의 상습 사고).
@@ -156,8 +156,8 @@ namespace MakeGame.Systems
             get { return BearCubModelPrefab != null; }
         }
 
-        /// <summary>새끼 곰 모델의 몸통 규격(m). 모델 실측(0.452 × 0.644 × 1.734)에 여유를 얹은 히트박스.</summary>
-        private static readonly Vector3 BearCubModelBodyScale = new Vector3(0.45f, 0.65f, 1.73f);
+        /// <summary>새끼 곰 모델의 몸통 규격(m). 모델 실측(0.45 × 0.73 × 1.20)에 맞춘 히트박스. 높이는 귀를 뺀 머리 아래까지다.</summary>
+        private static readonly Vector3 BearCubModelBodyScale = new Vector3(0.45f, 0.65f, 1.25f);
 
         /// <summary>새끼 곰 모델의 피벗 높이(m) = 히트박스 높이의 절반 → 콜라이더 바닥 = 지면 = 발바닥.</summary>
         private const float BearCubModelGroundOffset = 0.325f;
@@ -291,7 +291,7 @@ namespace MakeGame.Systems
         ///
         /// ── 좌표 계약(에셋이 이미 이렇게 구워져 있다. 여기서 배율/회전을 다시 만지지 않는다) ────
         ///   단위 = 미터 · +Y 위 · +Z 정면(주둥이) · +X 오른쪽 · **발바닥이 정확히 y = 0** · X/Z 중심 정렬.
-        ///   실측 0.981 × 1.219 × 2.562 m.
+        ///   실측 0.88 × 1.32(어깨 혹) × 2.41 m.
         ///
         /// ── 비균등 부모 스케일 처리(이 파일에서 사고가 나는 유일한 지점) ────────────────────
         ///   루트 localScale = BearBodyScale(0.86 × 1.22 × 2.56) × sizeJitter로 **비균등**이다.
@@ -481,7 +481,7 @@ namespace MakeGame.Systems
             var material = new Material(shader != null ? shader : Shader.Find("Standard"));
             material.name = StructureVisualBuilder.RuntimeMaterialPrefix + "BearModel";
 
-            // 알베도가 색을 전부 담고 있으므로 틴트는 흰색이다(곱해져 어두워지면 텍스처가 죽는다).
+            // 갈색 털은 그림(bear_albedo, Tools/blender/units/bear_sculpt.py)에 담겨 있으므로 틴트는 흰색이다.
             material.color = Color.white;
 
             var albedo = Resources.Load<Texture2D>("Textures/bear_albedo");

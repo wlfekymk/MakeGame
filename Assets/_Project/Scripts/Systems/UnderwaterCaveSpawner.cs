@@ -41,6 +41,10 @@ namespace MakeGame.Systems
     /// 한 바이트도 들어가지 않고, 로드마다 같은 시드로 그대로 재생성될 뿐이다. 배치물 루트는 섬
     /// 루트("Island_{id}_{size}")의 자식이라 RegenerateWorld의 섬 파괴에 함께 편승한다.
     ///
+    /// ── 모델 (2027-01 새로 만듦) ─────────────────────────────────────────────────
+    /// Tools/blender/units/sea_cave.py가 바위 무더기를 쌓고 속을 파낸다. 빈 곳의 크기와 자리는 예전 모델과 같아
+    /// 아래 좌표를 그대로 쓴다. 벽이 바닥 아래 3m까지 내려가고, 루트는 바다 밑 비탈만큼 기운다(SeabedTilt).
+    ///
     /// ── 에어포켓 로컬 좌표 (모델 실측 - OBJ 정점/BVH 레이 실측값) ─────────────────
     /// cave_a: 공동 천장(중앙 ~4.5m) 위로 파인 에어포켓 돔(cave.py pocket: 중심 (0, 3.78, -0.60),
     ///   반경 (2.30, 1.50, 2.10)). 내보낸 OBJ 실측으로 (0, ·, -0.6) 기둥의 공동 천장 y≈5.28,
@@ -68,11 +72,9 @@ namespace MakeGame.Systems
         private const float DepthMin = 8f;
         private const float DepthMax = 14f;
 
-        /// <summary>셸 밑단(y=0, 바닥 개방)을 모래 기복(±0.6m)/경사에 파묻는 침하량(m).</summary>
+        /// <summary>셸을 모래 기복(±0.6m)/경사에 파묻는 침하량(m).</summary>
         private const float RootSink = 0.30f;
 
-        /// <summary>에미시브 HDR 강도(은은한 발광 - 요구 ~1.5).</summary>
-        private const float GlowIntensity = 1.5f;
 
         // ── 모델 카탈로그 (Resources/Models, 확장자 없음) ──────────────────────────
 
@@ -80,12 +82,12 @@ namespace MakeGame.Systems
         private static readonly string[] CaveModelNames = { "cave_a", "cave_b" };
 
         /// <summary>모델 실측 전체 높이(m, OBJ 정점 maxY - 밑면 y=0). "높이+1m 수면 아래" 판정 소스다.</summary>
-        private static readonly float[] CaveModelHeights = { 6.25f, 4.72f };
+        private static readonly float[] CaveModelHeights = { 6.32f, 5.83f };
 
-        /// <summary>동굴 내부 발광 산호 4종(기존 coral 메시 재사용 - 계열별 1종씩 실루엣이 다르게).</summary>
-        private static readonly string[] GlowCoralModelNames =
+        /// <summary>동굴 내부 발광 산호 4종(바닷속 군락과 같은 모델. 실루엣이 서로 다르게).</summary>
+        private static readonly SeabedGarden.Coral[] GlowCorals =
         {
-            "coral_branch_b", "coral_fan_a", "coral_tube_b", "coral_brain_a",
+            SeabedGarden.Coral.Staghorn, SeabedGarden.Coral.Fan, SeabedGarden.Coral.Tubes, SeabedGarden.Coral.Brain,
         };
 
         /// <summary>보물 더미 화물 2종(crate_a/barrel_a). 실측 크기는 SeabedFloraSpawner.CargoModelSizes와
@@ -97,7 +99,7 @@ namespace MakeGame.Systems
             new Vector3(0.60f, 0.86f, 0.60f), // barrel_a
         };
 
-        // ── 발광 팔레트 (CoralPalette의 청록[4]/보라[5]/호박[11] 값 사본 - 순수 Color 상수) ──
+        // ── 발광 팔레트 (순수 Color 상수) ──
         private static readonly Color[] GlowPalette =
         {
             new Color(0.30f, 0.75f, 0.70f), // 청록
@@ -107,20 +109,11 @@ namespace MakeGame.Systems
 
         // ── 공유 메시/머티리얼 캐시 (프레임 프로브 + R1 리셋 - SeabedFloraSpawner와 같은 규칙) ──
         private static readonly Mesh[] caveMeshes = new Mesh[2];
-        // 산호는 body/tip 두 장(병합 임포트면 primary 한 장에 서브메시 2, secondary는 null).
-        private static readonly Mesh[] glowCoralPrimary = new Mesh[4];
-        private static readonly Mesh[] glowCoralSecondary = new Mesh[4];
         private static readonly Mesh[] cargoMeshes = new Mesh[2];
 
         /// <summary>프레임당 1회 프로브 가드(SeabedFloraSpawner.probeFrame과 같은 규칙 - 실패를
         /// 영구 래치하지 않으므로 임포트가 한 프레임 늦어도 다음 월드에서 자연 복구된다).</summary>
         private static int probeFrame = -1;
-
-        /// <summary>발광 산호 에미시브 머티리얼(GlowPalette와 일대일 - 월드 전체 최대 3장).
-        /// ResourceVisualLibrary.GetMaterial 공유 캐시는 **절대 변조하지 않는다** - 그 캐시의
-        /// 머티리얼에 에미션을 켜면 같은 (색+텍스처)를 쓰는 다른 배치물까지 전부 발광해 버린다.
-        /// 그래서 CreateColorMaterial로 전용 인스턴스를 만들어 여기서만 캐시한다.</summary>
-        private static readonly Material[] glowMaterials = new Material[3];
 
         /// <summary>
         /// 도메인 리로드를 끈 플레이 모드에서 static 캐시가 이전 실행의 파괴된 자원을 들고
@@ -130,10 +123,7 @@ namespace MakeGame.Systems
         static void ResetStaticCache()
         {
             System.Array.Clear(caveMeshes, 0, caveMeshes.Length);
-            System.Array.Clear(glowCoralPrimary, 0, glowCoralPrimary.Length);
-            System.Array.Clear(glowCoralSecondary, 0, glowCoralSecondary.Length);
             System.Array.Clear(cargoMeshes, 0, cargoMeshes.Length);
-            System.Array.Clear(glowMaterials, 0, glowMaterials.Length);
             probeFrame = -1;
         }
 
@@ -148,11 +138,11 @@ namespace MakeGame.Systems
             if (islandObject == null || radius <= 0f)
                 return;
 
-            // 대형(115~170)/특대(170~)만. 경계는 SeabedFloraSpawner.SizeScale/SpawnSunkenCargo와
-            // 같은 반지름 중간값(115/170)이다.
-            if (radius < 115f)
+            // 대형/특대만. 규모 판정은 SeabedFloraSpawner.SizeScale/SpawnSunkenCargo와 같은
+            // IslandArchetypes.SizeFromRadius다.
+            if (IslandArchetypes.SizeFromRadius(radius) < IslandSize.Large)
                 return;
-            int caveCount = radius < 170f ? 1 : 2;
+            int caveCount = IslandArchetypes.SizeFromRadius(radius) == IslandSize.Large ? 1 : 2;
 
             // 같은 섬에 두 번 불려도(방어) 동굴이 겹으로 생기지 않게 한다(SeabedGenerator.Build와 동일).
             if (islandObject.transform.Find(CaveRootPrefix + "0") != null)
@@ -203,7 +193,7 @@ namespace MakeGame.Systems
             {
                 coralA[i] = rng.NextFloat(0f, 1f);
                 coralB[i] = rng.NextFloat(0f, 1f);
-                coralVariants[i] = rng.NextInt(0, GlowCoralModelNames.Length);
+                coralVariants[i] = rng.NextInt(0, GlowCorals.Length);
                 coralColors[i] = rng.NextInt(0, GlowPalette.Length);
                 coralYaws[i] = rng.NextFloat(0f, 360f);
                 coralScales[i] = rng.NextFloat(0.7f, 1.1f);
@@ -292,22 +282,24 @@ namespace MakeGame.Systems
             root.transform.localPosition = cavePos - center + new Vector3(0f, -RootSink, 0f);
             Vector3 toIsland = center - cavePos;
             toIsland.y = 0f;
-            root.transform.localRotation = Quaternion.LookRotation(toIsland.normalized, Vector3.up);
+            root.transform.localRotation = SeabedTilt(cavePos, toIsland.normalized)
+                * Quaternion.LookRotation(toIsland.normalized, Vector3.up);
 
             // 셸: 어두운 현무암(기존 "rock" 텍스처, GetMaterial 공유 캐시 - 월드 전체 1장) +
             // 비볼록 정적 MeshCollider(sharedMesh = 렌더 메시). 이름이 "CaveShell_"이라
             // TerrainSampler 지형 판정("Island_" 필터)에는 구조적으로 안 잡힌다(클래스 상단 근거).
-            Material shellMaterial = ResourceVisualLibrary.GetMaterial(
-                new Color(0.20f, 0.21f, 0.22f), "rock");
+            // 모델의 UV는 그늘짐과 모서리 값이라 바위 전용 재질(MG/Rock)로 그린다. 윗면에는 이끼색이 앉는다.
+            Material shellMaterial = RockLook.Get(new Color(0.27f, 0.30f, 0.23f), 0, 0.35f);
             var shell = StructureVisualBuilder.CreateMeshPart(root.transform,
                 "CaveShell_" + CaveModelNames[model], caveMeshes[model],
                 Vector3.zero, Vector3.one, Quaternion.identity, shellMaterial);
             var shellRenderer = shell.GetComponent<MeshRenderer>();
             if (shellRenderer != null)
             {
-                // 수중이라 그림자 캐스팅/수신 모두 끈다(해저 스커트/생태와 같은 이유).
-                shellRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                shellRenderer.receiveShadows = false;
+                // 그림자가 없으면 굴 안이 바깥만큼 밝아 속이 빈 껍데기로 보인다.
+                shellRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                shellRenderer.receiveShadows = true;
+                RockLook.AddFarMeshes(shell, CaveModelNames[model]);
             }
             shell.AddComponent<MeshCollider>().sharedMesh = caveMeshes[model]; // convex 기본 false
 
@@ -357,10 +349,30 @@ namespace MakeGame.Systems
                 : new Vector3(0f, 2.2f, -0.1f);
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Point;
-            light.range = 7f;
-            light.intensity = 1.1f;
-            light.color = GlowPalette[lightColor];
+            // 1.1에서는 3m 떨어진 벽이 검게 묻혔다(0.7.01의 157, 159번). 벽과 천장의 굴곡이 읽힐 만큼 밝히고,
+            // 산호 색만으로는 나무 상자까지 한 색이 되므로 물빛을 섞는다.
+            light.range = 10f;
+            light.intensity = 5f;
+            light.color = Color.Lerp(GlowPalette[lightColor], new Color(0.60f, 0.88f, 0.95f), 0.5f);
             light.shadows = LightShadows.None;
+        }
+
+        /// <summary>
+        /// 바다 밑 비탈에 맞춰 동굴을 기울이는 회전. 똑바로 세우면 바다 쪽 밑동이 몇 미터씩 떠서 잘린 관처럼 보인다.
+        /// 앞뒤와 옆 5m의 높이로 비탈을 재고, 24도를 넘으면 거기서 멈춘다(남는 틈은 바닥 아래로 뻗은 벽이 가린다).
+        /// </summary>
+        private static Quaternion SeabedTilt(Vector3 at, Vector3 forward)
+        {
+            const float Reach = 5f;
+            Vector3 right = new Vector3(forward.z, 0f, -forward.x);
+            float front = 0f, back = 0f, east = 0f, west = 0f;
+            if (!SeabedGenerator.TrySampleSeabed(at + forward * Reach, out front)
+                || !SeabedGenerator.TrySampleSeabed(at - forward * Reach, out back)
+                || !SeabedGenerator.TrySampleSeabed(at + right * Reach, out east)
+                || !SeabedGenerator.TrySampleSeabed(at - right * Reach, out west))
+                return Quaternion.identity;
+            Vector3 normal = Vector3.up - forward * ((front - back) / (2f * Reach)) - right * ((east - west) / (2f * Reach));
+            return Quaternion.RotateTowards(Quaternion.identity, Quaternion.FromToRotation(Vector3.up, normal), 24f);
         }
 
         // ── 내부 앵커 (모델 실측 좌표계 - 클래스 상단 산출 근거) ──────────────────────
@@ -418,45 +430,19 @@ namespace MakeGame.Systems
 
         // ── 개별 배치물 ─────────────────────────────────────────────────────────────
 
-        /// <summary>
-        /// 발광 산호 하나. 접지는 실제 해저 높이(TrySampleSeabed - 동굴 바닥이 곧 해저 모래)이고,
-        /// 병합 임포트(서브메시 2)면 렌더러 하나에 같은 발광 머티리얼 2장을 준다(PlaceCoral 분기와
-        /// 같은 규칙 - 발광이라 body/tip 명도 차이는 에미션에 묻히므로 한 장으로 통일).
-        /// </summary>
+        /// <summary>다른 곳(깊은 난파선 안)에 같은 발광 산호를 붙인다. variant는 0~3, colorIndex는 0 청록, 1 보라, 2 호박.</summary>
+        internal static void AttachGlowCoral(Transform parent, Vector3 localPosition, int variant, int colorIndex, float scale)
+        {
+            SeabedGarden.PlaceCoral(parent, "WreckCoral", GlowCorals[variant], localPosition, variant * 77f, scale, GlowPalette[colorIndex]);
+        }
+
+        /// <summary>발광 산호 하나. 접지는 실제 해저 높이다(TrySampleSeabed - 동굴 바닥이 곧 해저 모래).</summary>
         private static void PlaceGlowCoral(Transform caveRoot, Vector2 anchor, int variant,
             int colorIndex, float yaw, float scale)
         {
-            Mesh body = glowCoralPrimary[variant];
-            if (body == null)
-                return; // 이 변종만 아직 안 로드됨 - 조용히 건너뛴다(래치 없음, 다음 월드에서 복구)
-            if (!TryGroundLocal(caveRoot, anchor.x, anchor.y, 0.08f, out Vector3 localPos))
+            if (!TryGroundLocal(caveRoot, anchor.x, anchor.y, 0.05f, out Vector3 localPos))
                 return;
-
-            Material glow = GetGlowMaterial(colorIndex);
-            var part = StructureVisualBuilder.CreateMeshPart(caveRoot,
-                "CaveCoral_" + GlowCoralModelNames[variant], body,
-                localPos, Vector3.one * scale, Quaternion.Euler(0f, yaw, 0f), glow);
-            var renderer = part.GetComponent<MeshRenderer>();
-            if (renderer != null)
-            {
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
-                if (glowCoralSecondary[variant] == null && body.subMeshCount >= 2)
-                    renderer.sharedMaterials = new[] { glow, glow };
-            }
-            if (glowCoralSecondary[variant] != null)
-            {
-                // 개별 메시 임포트 방어: tip을 같은 위치/회전/스케일 파츠로 하나 더.
-                var tip = StructureVisualBuilder.CreateMeshPart(caveRoot,
-                    "CaveCoral_" + GlowCoralModelNames[variant] + "_tip", glowCoralSecondary[variant],
-                    localPos, Vector3.one * scale, Quaternion.Euler(0f, yaw, 0f), glow);
-                var tipRenderer = tip.GetComponent<MeshRenderer>();
-                if (tipRenderer != null)
-                {
-                    tipRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    tipRenderer.receiveShadows = false;
-                }
-            }
+            SeabedGarden.PlaceCoral(caveRoot, "CaveCoral_" + GlowCorals[variant], GlowCorals[variant], localPos, yaw, scale, GlowPalette[colorIndex]);
         }
 
         /// <summary>
@@ -563,30 +549,7 @@ namespace MakeGame.Systems
         // ── 재질/로더 ───────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 발광 산호 머티리얼(색당 1장, 월드 전체 최대 3장). URP Lit의 에미션은 _EMISSION 키워드 +
-        /// _EmissionColor(HDR = 색 × 1.5)로 켠다. 전부 런타임 생성물이라 GI 베이크와 무관하다.
-        /// 파괴된 머티리얼은 Unity == 오버로드가 null로 알려주므로 다시 만든다(GetMaterial과 같은 검사).
-        /// </summary>
-        private static Material GetGlowMaterial(int colorIndex)
-        {
-            Material cached = glowMaterials[colorIndex];
-            if (cached != null)
-                return cached;
-
-            Color color = GlowPalette[colorIndex];
-            var material = StructureVisualBuilder.CreateColorMaterial(color, "noise");
-            material.name = StructureVisualBuilder.RuntimeMaterialPrefix + "CaveGlow_" + colorIndex;
-            material.EnableKeyword("_EMISSION");
-            if (material.HasProperty("_EmissionColor"))
-                material.SetColor("_EmissionColor", color * GlowIntensity);
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
-            material.enableInstancing = true;
-            glowMaterials[colorIndex] = material;
-            return material;
-        }
-
-        /// <summary>
-        /// 셸/산호/화물 메시를 채운다. ResourceVisualLibrary.TryLoadTwoPartModel(검증된
+        /// 셸/화물 메시를 채운다. ResourceVisualLibrary.TryLoadTwoPartModel(검증된
         /// Load&lt;GameObject&gt;+MeshFilter 로더 - Instantiate 금지) + 프레임당 1회 프로브 +
         /// 실패 영구 래치 없음(SeabedFloraSpawner.EnsureModelsLoaded와 같은 규칙).
         /// 동굴 OBJ는 `o` 1개(shell)라 첫 out으로 그대로 온다.
@@ -596,8 +559,6 @@ namespace MakeGame.Systems
             bool anyMissing = false;
             for (int i = 0; i < caveMeshes.Length && !anyMissing; i++)
                 anyMissing = caveMeshes[i] == null;
-            for (int i = 0; i < glowCoralPrimary.Length && !anyMissing; i++)
-                anyMissing = glowCoralPrimary[i] == null;
             for (int i = 0; i < cargoMeshes.Length && !anyMissing; i++)
                 anyMissing = cargoMeshes[i] == null;
 
@@ -612,18 +573,6 @@ namespace MakeGame.Systems
                 if (ResourceVisualLibrary.TryLoadTwoPartModel("Models/" + CaveModelNames[i],
                         out Mesh shell, out _))
                     caveMeshes[i] = shell;
-            }
-
-            for (int i = 0; i < GlowCoralModelNames.Length; i++)
-            {
-                if (glowCoralPrimary[i] != null)
-                    continue;
-                if (ResourceVisualLibrary.TryLoadTwoPartModel("Models/" + GlowCoralModelNames[i],
-                        out Mesh body, out Mesh tip))
-                {
-                    glowCoralPrimary[i] = body;
-                    glowCoralSecondary[i] = tip; // 병합 임포트면 null - PlaceGlowCoral 분기가 처리
-                }
             }
 
             for (int i = 0; i < CargoModelNames.Length; i++)

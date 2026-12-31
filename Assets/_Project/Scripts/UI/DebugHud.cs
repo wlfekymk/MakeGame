@@ -97,7 +97,7 @@ namespace MakeGame.UI
         {
             ("나뭇가지", 20), ("노끈", 20), ("대나무", 20), ("야자잎", 20), ("돌조각", 20),
             ("천조각", 20), ("금속조각", 20), ("부싯돌", 10), ("코코넛", 5), ("생수", 5),
-            ("칼", 1), ("손도끼", 1), ("창", 1),
+            ("칼", 1), ("손도끼", 1), ("창", 1), ("다이너마이트", 5),
         };
 
         // ── QA 치트 토글 (생명/일사병/산소/허기·갈증 무제한) ─────────────────────────────────
@@ -136,6 +136,7 @@ namespace MakeGame.UI
 
         /// <summary>지금 미리보기로 띄워둔 엔딩이 경비행기인지. 같은 키를 다시 누르면 닫기 위한 상태다.</summary>
         private bool previewingAircraftEnding = false;
+        private bool previewingStayEnding = false;
 #endif
 
         // 문자열 조립용 버퍼. 갱신 때마다 새 StringBuilder를 만들지 않고 Clear해서 재사용한다.
@@ -347,7 +348,7 @@ namespace MakeGame.UI
             if (showControlsHelp)
             {
                 builder.Append('\n');
-                builder.Append("[E] 상호작용/공격(무기 필요)   [R] 조리   [C] 섭취   [G] 설치\n");
+                builder.Append("[E] 상호작용   [좌클릭] 공격   [R] 조리   [C] 섭취   [G] 설치\n");
                 builder.Append("[Tab] 인벤토리(열린 상태에서 [F] 카테고리 필터)   [V] 제작   [M] 섬 목록/이동\n");
                 builder.Append("[수영중] [Space] 위로   [Ctrl] 잠수\n");
                 builder.Append("[F5] 저장   [F9] 불러오기   [Esc] 설정\n");
@@ -362,6 +363,7 @@ namespace MakeGame.UI
                 builder.Append("── 결말 화면 미리보기 (상태 변경 없음) ──\n");
                 builder.Append('[').Append(PreviewBoatEndingKey.ToString()).Append("] 뗏목 엔딩   ")
                     .Append('[').Append(PreviewAircraftEndingKey.ToString()).Append("] 비행기 엔딩   ")
+                    .Append("[Shift+").Append(PreviewBoatEndingKey.ToString()).Append("] 정착 엔딩\n")
                     .Append('[').Append(PreviewGameOverKey.ToString()).Append("] 사망 화면\n");
                 builder.Append("같은 키를 다시 누르면 닫힘\n");
                 builder.Append('[').Append(ToggleFullMapKey.ToString()).Append("] 전체 지도 표시+자유 이동 (지금 ")
@@ -399,7 +401,8 @@ namespace MakeGame.UI
                 return;
 
             if (Input.GetKeyDown(PreviewBoatEndingKey))
-                ToggleEndingPreview(aircraft: false);
+                ToggleEndingPreview(aircraft: false,
+                    stay: Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
             else if (Input.GetKeyDown(PreviewAircraftEndingKey))
                 ToggleEndingPreview(aircraft: true);
             else if (Input.GetKeyDown(PreviewGameOverKey))
@@ -581,21 +584,23 @@ namespace MakeGame.UI
         /// EndingUI/GameOverUI는 씬 오브젝트가 아니라 sceneLoaded에서 런타임 생성되므로 Start()에서
         /// 미리 찾지 않고, 실제로 필요할 때 찾아서 캐시한다(씬 리로드 시 죽은 참조는 null 검사로 걸린다).
         /// </summary>
-        private void ToggleEndingPreview(bool aircraft)
+        private void ToggleEndingPreview(bool aircraft, bool stay = false)
         {
             if (cachedEndingUI == null)
                 cachedEndingUI = FindAnyObjectByType<EndingUI>();
             if (cachedEndingUI == null)
                 return;
 
-            if (cachedEndingUI.IsPreviewing && previewingAircraftEnding == aircraft)
+            if (cachedEndingUI.IsPreviewing && previewingAircraftEnding == aircraft
+                && previewingStayEnding == stay)
             {
                 cachedEndingUI.ClosePreview();
                 return;
             }
 
             previewingAircraftEnding = aircraft;
-            cachedEndingUI.DebugPreviewEnding(aircraft);
+            previewingStayEnding = stay;
+            cachedEndingUI.DebugPreviewEnding(aircraft, stay);
         }
 
         /// <summary>사망 화면 미리보기를 켜고 끈다.</summary>

@@ -167,6 +167,13 @@ namespace MakeGame.Player
             AddTrauma(scaled, duration);
         }
 
+        /// <summary>플레이어가 때리거나 맞은 순간처럼 거리와 상관없는 충격. 세기는 0~1이다.</summary>
+        public void Shake(float strength, float duration)
+        {
+            if (Time.timeScale > 0f && isActiveAndEnabled)
+                AddTrauma(strength, duration);
+        }
+
         /// <summary>
         /// 흔들림을 누적한다. 겹쳐 들어와도 0~1로 클램프되므로 진폭 상한을 넘지 않고,
         /// 감쇠 속도는 둘 중 느린 쪽(= 지속시간이 긴 쪽)을 따라 꼬리가 잘리지 않게 한다.

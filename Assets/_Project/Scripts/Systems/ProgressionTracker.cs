@@ -113,7 +113,10 @@ namespace MakeGame.Systems
                 }
 
                 case ProgressionStage.Escape:
-                    return "탈출 준비 완료 — 시작 섬에서 탈출하세요";
+                    // 경비행기는 저절로 떠나지만 뗏목은 직접 출항해야 한다(EndingChecker.TryDepart).
+                    return raft != null && raft.IsOceanReady
+                        ? "뗏목 준비 완료 — 비축 물자를 채우고 뗏목에서 Shift+E로 출항하세요"
+                        : "탈출 준비 완료 — 시작 섬에서 탈출하세요";
 
                 case ProgressionStage.Survival:
                 default:

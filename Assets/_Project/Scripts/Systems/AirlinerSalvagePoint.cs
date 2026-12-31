@@ -51,6 +51,19 @@ namespace MakeGame.Systems
         /// <summary>아직 수거로 얻을 부품이 남아 있는가(수거 전이면 true). InteractionPromptUI가 쓴다.</summary>
         public bool HasLoot => pendingLoot == null || pendingLoot.Count > 0;
 
+        /// <summary>남은 개수. 아직 손대지 않았으면 -1.</summary>
+        public int RemainingCount => pendingLoot == null ? -1 : pendingLoot.Count;
+
+        /// <summary>저장된 남은 개수로 되돌린다. 지급은 앞에서부터 하므로 뒤쪽 remaining개가 남는다.</summary>
+        public void RestoreRemaining(int remaining)
+        {
+            var built = BuildLootList(loot, "[AirlinerSalvagePoint:" + displayName + "]");
+            if (built == null)
+                return;
+            built.RemoveRange(0, Mathf.Clamp(built.Count - remaining, 0, built.Count));
+            pendingLoot = built;
+        }
+
         /// <summary>
         /// 이 지점의 부품을 수거한다(1회 한정). InteractionController가 부른다.
         /// AirlinerWreck.TrySearch와 같은 규칙: 레지스트리 로드 실패면 수거를 소모하지 않고 false,

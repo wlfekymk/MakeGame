@@ -37,7 +37,7 @@ namespace MakeGame.UI
 
         // 팔레트(ArtDirection.md 1.1): 가능/불가 상태를 색으로만 구분한다(폰트는 크기·색 위계만 사용).
         private static readonly Color AvailableColor = Color.white;
-        private static readonly Color BlockedColor = new Color(0.6f, 0.6f, 0.6f, 1f);   // 회색: 지금은 못 한다(사유 문구 포함)
+        private static readonly Color BlockedColor = new Color(0.72f, 0.72f, 0.72f, 1f);   // 회색: 지금은 못 한다(사유 문구 포함)
         private static readonly Color SubInfoColor = new Color(0.8f, 0.8f, 0.8f, 1f);   // 보조 정보(본문)
 
         private InteractionController interaction;
@@ -48,6 +48,15 @@ namespace MakeGame.UI
         private GameObject panelRoot;
         private Text mainLabel;
         private Text subLabel;
+        private Image keyCap;
+        private Text keyLabel;
+        private LayoutElement mainLayout;
+        private LayoutElement subLayout;
+        private string lastMain;
+
+        /// <summary>문구가 이보다 길면 줄을 바꾼다(px).</summary>
+        private const float MaxTextWidth = 560f;
+        private static readonly Color KeyTextColor = new Color(0.08f, 0.09f, 0.10f, 1f);
 
         private float refreshTimer = 0f;
 
@@ -89,9 +98,16 @@ namespace MakeGame.UI
             var panel = UIBuilder.CreatePanel(
                 canvas.transform, "InteractionPromptPanel",
                 anchorMin: new Vector2(0.5f, 0.5f), anchorMax: new Vector2(0.5f, 0.5f),
-                offsetMin: new Vector2(-300f, -152f), offsetMax: new Vector2(300f, -80f),
-                color: new Color(0f, 0f, 0f, 0.55f),
-                addTopBorder: true);
+                offsetMin: Vector2.zero, offsetMax: Vector2.zero,
+                color: new Color(0.04f, 0.05f, 0.06f, 0.86f));
+            // 위쪽 모서리를 고정하고 문구 길이에 맞춰 줄어든다. 짧은 문구에 600px 상자가 뜨지 않게 한다.
+            panel.pivot = new Vector2(0.5f, 1f);
+            panel.anchoredPosition = new Vector2(0f, -80f);
+            UIBuilder.ApplyRounded(panel.GetComponent<Image>());
+            UIBuilder.ApplyDriftwoodPanel(panel.GetComponent<Image>(), slim: true);
+            var fitter = panel.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             panelRoot = panel.gameObject;
 
@@ -103,12 +119,40 @@ namespace MakeGame.UI
             vlg.childAlignment = TextAnchor.MiddleCenter;
 
             // 주 문구(H2 16): "[E] 대나무 채집"처럼 키 + 대상 + 동사를 한 줄로.
-            mainLabel = UIBuilder.CreateText(panel, "Main", "", 16, AvailableColor, TextAnchor.MiddleCenter);
-            mainLabel.gameObject.AddComponent<LayoutElement>().minHeight = 22f;
+            // 맨 앞의 키는 글자 대신 키캡으로 그린다(SplitKey).
+            var rowGo = new GameObject("MainRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            rowGo.transform.SetParent(panel, false);
+            var row = rowGo.GetComponent<HorizontalLayoutGroup>();
+            row.spacing = 10f;
+            row.childForceExpandWidth = false;
+            row.childForceExpandHeight = false;
+            row.childAlignment = TextAnchor.MiddleCenter;
+
+            var capGo = new GameObject("KeyCap", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image),
+                typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            capGo.transform.SetParent(rowGo.transform, false);
+            keyCap = capGo.GetComponent<Image>();
+            UIBuilder.ApplyRounded(keyCap);
+            var capLayout = capGo.GetComponent<HorizontalLayoutGroup>();
+            capLayout.padding = new RectOffset(8, 8, 2, 2);
+            capLayout.childAlignment = TextAnchor.MiddleCenter;
+            // 켜져 있으면(기본값) 아래 줄이 길 때 남는 폭을 키캡이 가져가 옆으로 늘어난다.
+            capLayout.childForceExpandWidth = false;
+            capLayout.childForceExpandHeight = false;
+            var capSize = capGo.GetComponent<LayoutElement>();
+            capSize.minWidth = 28f;
+            capSize.minHeight = 28f;
+            keyLabel = UIBuilder.CreateText(capGo.transform, "Key", "", 16, KeyTextColor, TextAnchor.MiddleCenter);
+            keyLabel.fontStyle = FontStyle.Bold;
+
+            mainLabel = UIBuilder.CreateText(rowGo.transform, "Main", "", 18, AvailableColor, TextAnchor.MiddleCenter);
+            mainLayout = mainLabel.gameObject.AddComponent<LayoutElement>();
+            mainLayout.minHeight = 26f;
 
             // 보조 문구(Body 12): 불가 사유 또는 부가 정보(남은 채집 횟수, 부족한 재료 등).
-            subLabel = UIBuilder.CreateText(panel, "Sub", "", 12, SubInfoColor, TextAnchor.MiddleCenter);
-            subLabel.gameObject.AddComponent<LayoutElement>().minHeight = 18f;
+            subLabel = UIBuilder.CreateText(panel, "Sub", "", 14, SubInfoColor, TextAnchor.MiddleCenter);
+            subLayout = subLabel.gameObject.AddComponent<LayoutElement>();
+            subLayout.minHeight = 20f;
 
             // 이 패널은 순수 정보 표시용이라 클릭을 절대 받아선 안 된다. 화면 정중앙 근처에 있어서
             // raycastTarget을 켜둔 채 두면 다른 UI(버튼)나 마우스 입력을 가로챌 위험이 있다.
@@ -163,6 +207,14 @@ namespace MakeGame.UI
                 return;
             }
 
+            // [애완동물] 먹이를 내미는 동안에는 조준 대상과 무관하게 그 상태를 보여 준다.
+            var petSystem = PetSystem.Instance;
+            if (petSystem != null && petSystem.TryBuildOfferPrompt(out string offerMain, out string offerSub, out bool offerBlocked))
+            {
+                ShowPrompt(offerMain, offerSub, offerBlocked);
+                return;
+            }
+
             // 조준 판정은 InteractionController가 실제 상호작용에 쓰는 그 메서드를 그대로 부른다
             // (UI 전용 레이캐스트 사본 금지 - 클래스 주석 참고).
             // 조준 대상이 없거나(바다를 바라보는 경우 - 바다 평면은 콜라이더가 지워져 있고 레이도
@@ -182,7 +234,24 @@ namespace MakeGame.UI
                 return;
             }
 
-            if (TryBuildFishingPrompt(out string fishMain, out string fishSub, out bool fishBlocked))
+            // 싸우는 동안에는 곁의 동물에게 먹이 주기나 낚시를 권하지 않는다. 겨눈 대상의 안내는 위에서 이미 나갔다.
+            if (CombatHudUI.InFight)
+            {
+                SetOpen(false);
+                return;
+            }
+
+            if (petSystem != null && !MakeGame.Systems.CursorLockController.IsWindowOpen
+                && petSystem.TryBuildNearbyPrompt(out string petMain, out string petSub, out bool petBlocked))
+            {
+                ShowPrompt(petMain, petSub, petBlocked);
+                return;
+            }
+
+            // 낚시 안내는 겨눈 대상 없이 뜨므로 창을 보는 동안에는 숨긴다. 위의 조준 안내는 남긴다 -
+            // 창이 열려 있어도 E는 그대로 동작한다.
+            if (!MakeGame.Systems.CursorLockController.IsWindowOpen
+                && TryBuildFishingPrompt(out string fishMain, out string fishSub, out bool fishBlocked))
             {
                 ShowPrompt(fishMain, fishSub, fishBlocked);
                 return;
@@ -206,10 +275,48 @@ namespace MakeGame.UI
             mainLabel.color = blocked ? BlockedColor : AvailableColor;
             subLabel.color = blocked ? BlockedColor : SubInfoColor;
 
-            if (mainLabel.text != main)
-                mainLabel.text = main;
+            keyCap.color = blocked ? BlockedColor : Color.white;
+
+            if (lastMain != main)
+            {
+                lastMain = main;
+                SplitKey(main, out string key, out string rest);
+                keyLabel.text = key;
+                keyCap.gameObject.SetActive(key.Length > 0);
+                SetTextFitted(mainLabel, mainLayout, rest);
+            }
             if (subLabel.text != sub)
-                subLabel.text = sub;
+                SetTextFitted(subLabel, subLayout, sub);
+
+            bool hasSub = !string.IsNullOrEmpty(sub);
+            if (subLabel.gameObject.activeSelf != hasSub)
+                subLabel.gameObject.SetActive(hasSub);
+        }
+
+        /// <summary>글자를 넣고 폭을 내용에 맞춘다. 너무 길면 MaxTextWidth에서 줄이 바뀐다.</summary>
+        private static void SetTextFitted(Text label, LayoutElement layout, string value)
+        {
+            label.text = value;
+            layout.preferredWidth = Mathf.Min(Mathf.Ceil(label.preferredWidth) + 1f, MaxTextWidth);
+        }
+
+        /// <summary>
+        /// "[E] 대나무 채집"을 키("E")와 나머지("대나무 채집")로 나눈다. 키로 시작하지 않는 문구는
+        /// 그대로 두고 키를 비운다. 문구를 만드는 쪽의 형식은 바꾸지 않는다.
+        /// </summary>
+        public static void SplitKey(string main, out string key, out string rest)
+        {
+            key = "";
+            rest = main ?? "";
+            if (rest.Length < 4 || rest[0] != '[')
+                return;
+
+            int close = rest.IndexOf("] ", System.StringComparison.Ordinal);
+            if (close < 2 || close > 14)
+                return;
+
+            key = rest.Substring(1, close - 1);
+            rest = rest.Substring(close + 2);
         }
 
         /// <summary>
@@ -249,9 +356,11 @@ namespace MakeGame.UI
                     return false;
 
                 string yieldName = creature.yieldItem != null ? creature.yieldItem.itemName : "사냥감";
+                if (!string.IsNullOrEmpty(creature.displayName))
+                    yieldName = creature.displayName;   // "생고기 사냥" 대신 "멧돼지 사냥"
                 main = $"{key} {yieldName} 사냥";
 
-                if (creature.requiredTool != null && (inventory == null || inventory.FindItem(creature.requiredTool) == null))
+                if (creature.requiredTool != null && CombatSystem.FindTool(inventory, creature.requiredTool) == null)
                 {
                     blocked = true;
                     sub = $"{creature.requiredTool.itemName} 필요";
@@ -261,6 +370,15 @@ namespace MakeGame.UI
                     sub = $"성공률 {Mathf.RoundToInt(creature.successChance * 100f)}% · 실패해도 도망간다"
                         + BuildThrowHint(inventory);
                 }
+                if (PetSystem.Instance != null)
+                    sub += PetSystem.Instance.DescribeTaming(target);
+                return true;
+            }
+
+            var pet = target.GetComponent<PetCompanion>();
+            if (pet != null && PetSystem.Instance != null)
+            {
+                PetSystem.Instance.BuildPetPrompt(pet, key, out main, out sub);
                 return true;
             }
 
@@ -308,6 +426,16 @@ namespace MakeGame.UI
             var wreck = target.GetComponent<AircraftWreck>();
             if (wreck != null)
                 return BuildAircraftWreckPrompt(wreck, inventory, key, out main, out sub, out blocked);
+
+            // 칼이 꽂힌 가방. 칼을 챙기면 충돌체가 꺼지므로 여기 온 것은 칼이 남아 있다는 뜻이다.
+            var wreckKnife = target.GetComponentInParent<WreckKnife>();
+            if (wreckKnife != null && wreckKnife.IsCase(target))
+            {
+                main = $"{key} 칼 챙기기";
+                sub = "여행 가방에 칼이 꽂혀 있다";
+                blocked = false;
+                return true;
+            }
 
             // 여객기 내부 부품 수거 지점: InteractionController와 같은 이유로 **AirlinerWreck 분기보다
             // 먼저** 검사한다 - 지점은 잔해의 자식이라 순서가 바뀌면 프롬프트가 항상 "잔해 수색"으로
@@ -372,6 +500,10 @@ namespace MakeGame.UI
             {
                 main = helm.sailing.GetHelmHeadline(key);
                 sub = helm.sailing.GetHelmDetail(out blocked);
+                // 조종을 시작할 수 없을 때는 붙이지 않는다 - 회색이 풀려 "조종 시작"이 되는 것처럼 보인다.
+                if (!blocked)
+                    AppendDepartHint(target.GetComponentInParent<RaftStructure>(), key, showBlocker: false,
+                        ref sub, ref blocked);
                 return true;
             }
 
@@ -430,7 +562,7 @@ namespace MakeGame.UI
         /// <summary>
         /// [농사] 밭 프롬프트. 밭의 상태가 곧 E가 하는 일이라 세 갈래로 갈린다.
         ///  · 빈 밭  → "[E] 야자씨앗 심기"      / "야자 묘목 · 3일이면 다 자란다"
-        ///  · 자라는 중 → "[E] 야자 묘목 물주기" / "성장 중 62% · 비가 오면 더 빨리 자란다"
+        ///  · 자라는 중 → "[E] 야자 묘목 물주기" / "성장 중 62% · 약 1.1일 남음"
         ///    (물을 줄 수 없으면 회색으로 "야자 묘목 성장 중 62%" + 사유)
         ///  · 다 자람 → "[E] 야자 묘목 수확"     / "코코넛 2~3개 · 씨앗을 일부 돌려받는다"
         ///
@@ -438,7 +570,8 @@ namespace MakeGame.UI
         /// 물주기 가능 여부는 FarmPlot.CanWater, 수확 가능 여부는 FarmPlot.CanHarvest, 비 보정은
         /// FarmPlot.IsRainBoostActive — 전부 FarmPlot이 실제 동작에 쓰는 바로 그 메서드다
         /// (ResourceNode.GetHarvestFailure의 결론만 받아 옮기는 것과 같은 규칙).
-        /// 넷 다 상태를 바꾸지 않아 매 갱신마다 호출해도 안전하다.
+        /// 물을 줄 수 없고 해조류가 있으면 거름 주기를 안내한다(FarmPlot.Interact의 순서 그대로).
+        /// 모두 상태를 바꾸지 않아 매 갱신마다 호출해도 안전하다.
         /// </summary>
         private bool BuildFarmPlotPrompt(FarmPlot plot, PlayerInventory inventory, string key,
             out string main, out string sub, out bool blocked)
@@ -453,13 +586,16 @@ namespace MakeGame.UI
                 if (!FarmPlot.TryFindPlantableSeed(inventory, out ItemData seed, out FarmCropKind seedKind))
                 {
                     blocked = true;
-                    sub = "심을 씨앗이 없다 - 야자씨앗 / 해조류씨앗 / 약초씨앗을 만들어라";
+                    sub = "심을 씨앗이 없다 - 고구마나 열매로 씨앗을 만든다 (제작 V)";
                     return true;
                 }
 
                 main = $"{key} {seed.itemName} 심기";
                 sub = $"{FarmPlot.GetCropDisplayName(seedKind)} · " +
                     $"{FormatGrowDays(FarmPlot.GetGrowDays(seedKind))}일이면 다 자란다";
+                ItemData nextSeed = FarmPlot.FindNextSeed(inventory);
+                if (nextSeed != null)
+                    sub += $" · [{FarmPlot.SwitchSeedKey}] {nextSeed.itemName}(으)로 바꾸기";
                 return true;
             }
 
@@ -485,19 +621,30 @@ namespace MakeGame.UI
                 }
 
                 main = $"{key} {cropName} 수확";
-                sub = $"{harvestName} {yieldText} · 씨앗을 일부 돌려받는다";
+                sub = plot.HarvestsAfterThis > 0
+                    ? $"{harvestName} {yieldText} · 앞으로 {plot.HarvestsAfterThis}번 더 열린다"
+                    : $"{harvestName} {yieldText} · 씨앗을 일부 돌려받는다";
                 return true;
             }
 
             // ── 자라는 중: 물주기 ────────────────────────────────────────────────
             // 진행도는 FarmPlot.Progress01(외형 단계가 보는 것과 같은 값)을 그대로 백분율로 옮긴다.
             int percent = Mathf.Clamp(Mathf.FloorToInt(plot.Progress01 * 100f), 0, 99);
-            string growthText = $"성장 중 {percent}%";
+            string growthText = $"성장 중 {percent}% · 약 {FormatGrowDays(Mathf.Max(0.1f, plot.DaysUntilRipe))}일 남음";
 
             if (FarmPlot.IsRainBoostActive)
                 growthText += " · 비가 와서 빨리 자란다";
             else if (plot.IsWatered)
-                growthText += " · 물이 대어져 있다";
+                growthText += " · 흙이 젖어 있다";
+            if (plot.IsFertilized)
+                growthText += " · 거름을 줬다";
+
+            if (!plot.CanWater(inventory) && plot.CanFertilize(inventory))
+            {
+                main = $"{key} {cropName} 거름 주기";
+                sub = $"{growthText} · {FarmPlot.FertilizerItemName} 1개로 다음 수확이 {FarmPlot.FertilizerBonusYield}개 늘어난다";
+                return true;
+            }
 
             if (!plot.CanWater(inventory))
             {
@@ -602,7 +749,31 @@ namespace MakeGame.UI
             // [낚시] 갑판 위에서는 어디를 봐도 뗏목이 조준되므로 "대상 없음" 분기에 닿지 못한다.
             // 물 위에서 낚시를 발견할 수 있는 유일한 자리라 꼬리말만 덧붙인다(조건이 안 맞으면 빈 문자열).
             sub = raft.DescribeState() + BuildFishHint();
+            AppendDepartHint(raft, key, showBlocker: true, ref sub, ref blocked);
             return true;
+        }
+
+        /// <summary>
+        /// 뗏목 안내 둘째 줄에 출항(배 엔딩) 안내를 붙인다. 판정은 EndingChecker가 하고 여기서는
+        /// 결과만 옮긴다. 이미 본 결말이면 붙이지 않는다.
+        /// </summary>
+        private static void AppendDepartHint(RaftStructure raft, string key, bool showBlocker,
+            ref string sub, ref bool blocked)
+        {
+            var ending = EndingChecker.Active;
+            if (ending == null || raft == null || !ending.CanChooseDepart)
+                return;
+
+            string blocker = ending.GetDepartBlocker(raft);
+            if (blocker == null)
+            {
+                sub += $"\n[Shift]+{key} 출항하기";
+                blocked = false;
+            }
+            else if (showBlocker)
+            {
+                sub += $"\n출항하려면: {blocker}";
+            }
         }
 
         /// <summary>
@@ -686,6 +857,7 @@ namespace MakeGame.UI
                 main = $"{key} 집 짓기 (Lv{shelter.level})";
                 sub = next;
                 blocked = !next.EndsWith("가능");
+                AppendStayHint(shelter, key, showBlocker: true, ref sub, ref blocked);
                 return true;
             }
 
@@ -704,7 +876,32 @@ namespace MakeGame.UI
             // HUD의 "N일차"와 같은 기준(0 = 1일차)으로 눈뜰 날짜를 표기한다.
             main = $"{key} 쉼터에서 취침 - {FormatSkipDuration(skipped)} 건너뛰기";
             sub = $"{wakeDay + 1}일차 아침으로 이동 · 체력 {shelter.CurrentSleepHealAmount:F0} 회복 · 자는 동안 허기·갈증 소모 없음";
+            AppendStayHint(shelter, key, showBlocker: false, ref sub, ref blocked);
             return true;
+        }
+
+        /// <summary>
+        /// [섬에 남는 결말] 쉼터 Lv3의 보조 문구에 둘째 줄을 붙인다. 고를 수 있으면 누를 키를, 아직이면
+        /// (showBlocker일 때만) 모자란 조건 하나를 알려준다. 판정은 EndingChecker가 하고 여기서는 옮기기만 한다.
+        /// </summary>
+        private static void AppendStayHint(Shelter shelter, string key, bool showBlocker,
+            ref string sub, ref bool blocked)
+        {
+            var ending = EndingChecker.Active;
+            if (ending == null || shelter.level < ending.stayRequiredShelterLevel
+                || ending.HasSeenEnding(EndingKind.Stay))
+                return;
+
+            string blocker = ending.GetStayBlocker(shelter);
+            if (blocker == null)
+            {
+                sub += $"\n[Shift]+{key} 이 섬에 남기로 한다";
+                blocked = false;
+            }
+            else if (showBlocker)
+            {
+                sub += $"\n섬에 남으려면: {blocker}";
+            }
         }
 
         /// <summary>
@@ -756,7 +953,9 @@ namespace MakeGame.UI
             switch (failure)
             {
                 case ResourceNode.HarvestFailure.Depleted:
-                    return "지금은 고갈됨 - 잠시 뒤 다시 자란다";
+                    return node.handPicked
+                        ? "다 땄다 - 며칠 지나면 다시 열린다"
+                        : "지금은 고갈됨 - 잠시 뒤 다시 자란다";
 
                 case ResourceNode.HarvestFailure.MissingTool:
                     // 실측(Balance_SceneSnapshot.md): 금속조각은 손도끼가 있어야 채집된다.
@@ -926,7 +1125,7 @@ namespace MakeGame.UI
             }
 
             // 켜져 있을 때: 연료가 있으면 장작 추가가 주 행동, 없으면 조리라도 안내한다("아무 반응 없음" 방지).
-            ItemData rawFood = FindFirstCookableFood(inventory);
+            ItemData rawFood = Campfire.FindCookable(inventory);
             if (hasFuel)
             {
                 main = $"{key} 모닥불에 {fuelName} 넣기";
@@ -1032,7 +1231,7 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 위험 요소 프롬프트. 전투 대상이 아닌 위험 요소(벌떼/함정 등)는 "공격할 수 없다"는 사실 자체가
+        /// 위험 요소 프롬프트. 전투 대상이 아닌 위험 요소(함정)는 "공격할 수 없다"는 사실 자체가
         /// 정보이므로 회색으로 알려준다 - 때려도 아무 일이 없는 것이 가장 나쁜 경험이기 때문이다.
         /// </summary>
         private bool BuildHazardPrompt(HazardSource hazard, PlayerInventory inventory, string key,
@@ -1055,17 +1254,14 @@ namespace MakeGame.UI
                 return true;
             }
 
-            InventoryItem weapon = FindBestWeapon(inventory);
-            main = $"{key} {hazardName} 공격";
+            // 싸우는 동안에는 이름과 체력이 화면 위에 나온다. 가운데 안내는 휘두르는 무기와 겹치므로 감춘다.
+            if (CombatHudUI.IsShowing(hazard))
+                return false;
 
-            if (weapon == null)
-            {
-                blocked = true;
-                sub = "무기 필요";
-                return true;
-            }
-
-            sub = $"{weapon.data.itemName} 사용 · 남은 체력 {hazard.currentHealth:F0}/{hazard.maxHealth:F0}"
+            InventoryItem weapon = WeaponSelection.Current(inventory);
+            string weaponName = weapon != null ? weapon.data.itemName : "맨손";
+            main = $"[좌클릭] {hazardName} 공격";
+            sub = $"{weaponName} · 길게 눌러 세게 · 남은 체력 {hazard.currentHealth:F0}/{hazard.maxHealth:F0}"
                 + BuildThrowHint(inventory);
             return true;
         }
@@ -1168,44 +1364,6 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 인벤토리에서 모닥불로 구울 수 있는(생음식 + 조리 결과가 지정된) 첫 아이템을 찾는다.
-        /// InteractionController.CookFirstRawFoodAtTarget이 실제로 고르는 것과 같은 "첫 생음식"이다.
-        /// </summary>
-        private static ItemData FindFirstCookableFood(PlayerInventory inventory)
-        {
-            if (inventory == null)
-                return null;
-
-            foreach (var item in inventory.items)
-            {
-                if (item.data != null && item.data.isRawFood && item.data.cookedResult != null)
-                    return item.data;
-            }
-            return null;
-        }
-
-        /// <summary>
-        /// 인벤토리에서 공격에 실제로 쓰일 무기(피해량이 가장 큰 무기)를 찾는다.
-        /// HazardSource.TryAttack이 무기가 없으면 조용히 실패하므로, "무기 필요"를 미리 알려주기 위해 필요하다.
-        /// </summary>
-        private static InventoryItem FindBestWeapon(PlayerInventory inventory)
-        {
-            if (inventory == null)
-                return null;
-
-            InventoryItem best = null;
-            foreach (var item in inventory.items)
-            {
-                if (item.data == null || !item.data.isWeapon)
-                    continue;
-
-                if (best == null || item.data.weaponDamage > best.data.weaponDamage)
-                    best = item;
-            }
-            return best;
-        }
-
-        /// <summary>
         /// 조준한 위험 요소의 표시 이름. **보스면 보스 이름을 쓴다.**
         ///
         /// 보스 3종(거대 상어 / 대왕 곰치 / 심해 괴수)은 전부 HazardSource를 얹고 hazardType을
@@ -1214,7 +1372,7 @@ namespace MakeGame.UI
         /// 여기서 BossCreature가 붙어 있는지만 한 번 더 보고 이름을 바로잡는다 - 전투 규칙은 한 줄도
         /// 건드리지 않고 표시 문자열만 고르는 것이라 UI에 두는 것이 맞다.
         /// </summary>
-        private static string GetHazardDisplayName(HazardSource hazard)
+        public static string GetHazardDisplayName(HazardSource hazard)
         {
             var boss = hazard.GetComponent<BossCreature>();
             if (boss != null)
@@ -1296,7 +1454,7 @@ namespace MakeGame.UI
         /// 위험 요소 종류의 한국어 표시 이름. HazardType 자체에는 표시용 이름이 없어 UI 쪽에서만 매핑한다
         /// (게임 규칙이 아니라 순수 표시 문자열이므로 여기 두는 것이 맞다).
         /// </summary>
-        private static string GetHazardDisplayName(HazardType type)
+        public static string GetHazardDisplayName(HazardType type)
         {
             switch (type)
             {
@@ -1310,6 +1468,7 @@ namespace MakeGame.UI
                 // [전투 깊이 확장] 대왕 크랩(HazardType 9)이 빠져 있어 조준하면 "위험 요소"로만 떴다.
                 // 순수 표시 문자열이라 게임 규칙에는 영향이 없다.
                 case HazardType.GiantCrab: return "대왕 크랩";
+                case HazardType.Crocodile: return "바다악어";
                 default: return "위험 요소";
             }
         }

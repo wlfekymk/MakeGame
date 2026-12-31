@@ -68,7 +68,7 @@ namespace MakeGame.Systems
     ///
     /// ── 비용 ───────────────────────────────────────────────────────────────────
     ///  · 섬당 드로우콜 +1. 리본은 서브메시 1개 + **월드 공유 머티리얼 1장**이라 SRP Batcher가 묶는다.
-    ///  · 정점은 섬당 3000개 상한. 넘칠 것 같으면 정거장 간격을 늘려(폴리라인 단순화) 맞춘다.
+    ///  · 정점은 섬당 5500개 상한. 넘칠 것 같으면 정거장 간격을 늘려(폴리라인 단순화) 맞춘다.
     ///  · 프레임당 할당 0. 드라이버는 미리 만든 레지스트리를 for로 훑고 renderer.enabled만 토글한다.
     ///  · 카메라에서 섬 테두리까지 300m를 넘으면 렌더를 끈다(GrassFieldSystem.MaxRenderDistance 관례).
     ///  · 물보라는 **월드 전체에 파티클 시스템 1개**뿐이다(가장 가까운 섬의 부서지는 지점 3곳에만,
@@ -84,26 +84,21 @@ namespace MakeGame.Systems
         /// <summary>물가에서 바다 쪽으로 뻗는 리본 폭(m). 마루는 물 위에서 부서지므로 전부 바다 쪽이다.</summary>
         private const float RibbonWidth = 6f;
 
-        /// <summary>가로(연안 직교) 줄 수(요구 범위 4~6의 상단).</summary>
-        private const int RowCount = 6;
+        /// <summary>가로(연안 직교) 줄 수.</summary>
+        private const int RowCount = 11;
 
         /// <summary>
-        /// 줄의 v 위치. **등간격이 아니다** - 마루가 실제로 솟고 부서지는 구간에 줄을 몰아 준다.
-        /// 셰이더 기준값으로 그 구간은 v = 0.16(_BreakV, 무너지는 자리) ~ 0.30(_ShoalPeakV, 최고점)이고,
-        /// 마루 앞면 폭은 1.4m = v로 0.23이다. 등간격 6줄이면 줄 간격이 1.2m라 앞면(1.4m)이 겨우 한 칸에
-        /// 걸려 마루가 삼각형 하나로 접힌 것처럼 보인다. 이 배치는 그 구간의 줄 간격이 0.78~1.08m라
-        /// 앞면이 두 칸에 걸치고, 대신 바깥(v &gt; 0.7 - 아직 평평하거나 이미 알파가 0인 구간)이 성겨진다.
-        /// 정점 수는 그대로다.
-        ///   v =   0.00  0.13  0.28  0.46  0.70  1.00
-        ///   m  =   0.00  0.78  1.68  2.76  4.20  6.00 (폭 6m 기준)
+        /// 줄의 v 위치. **등간격이 아니다** - 마루가 솟고 부서지는 구간(v = 0.16 ~ 0.30)에 줄을 몰아 준다.
+        /// 마루 앞면 폭은 1.4m = v로 0.23이다. 여섯 줄일 때는 앞면이 한두 칸에 걸려 마루가 접힌 판처럼 보였다.
+        /// 지금은 그 구간의 줄 간격이 0.42m 안팎이라 앞면에 세 칸이 걸린다.
         /// </summary>
-        private static readonly float[] RowProgress = { 0f, 0.13f, 0.28f, 0.46f, 0.70f, 1f };
+        private static readonly float[] RowProgress = { 0f, 0.07f, 0.14f, 0.21f, 0.28f, 0.35f, 0.43f, 0.52f, 0.63f, 0.79f, 1f };
 
         /// <summary>기본 정거장 간격(m). 정점 상한에 걸리면 이 값이 커진다(폴리라인 단순화).</summary>
         private const float BaseStationSpacing = 2f;
 
         /// <summary>섬당 정점 상한.</summary>
-        private const int MaxVerticesPerIsland = 3000;
+        private const int MaxVerticesPerIsland = 5500;
 
         /// <summary>정점 상한에서 역산한 정거장 상한.</summary>
         private const int MaxStationsPerIsland = MaxVerticesPerIsland / RowCount;
@@ -497,7 +492,7 @@ namespace MakeGame.Systems
         // ═══════════════════════════════════════════════════════════════════════════
 
         /// <summary>
-        /// 조각들을 정거장 간격으로 재표본해 격자 띠를 만든다. 정점 상한(3000)을 넘길 것 같으면
+        /// 조각들을 정거장 간격으로 재표본해 격자 띠를 만든다. 정점 상한(5500)을 넘길 것 같으면
         /// **간격을 늘려**(폴리라인 단순화) 맞춘다 - 조각을 버리는 것보다 형태 손실이 작다.
         /// 그래도 남는 예산이 없으면 짧은 조각부터 버린다(긴 조각 우선).
         /// </summary>
@@ -917,7 +912,7 @@ namespace MakeGame.Systems
                 if (foamProbeFrame == Time.frameCount)
                     return;
                 foamProbeFrame = Time.frameCount;
-                foamTexture = Resources.Load<Texture2D>("Textures/shore_foam");
+                foamTexture = Resources.Load<Texture2D>("Textures/shore_lace");
                 if (foamTexture == null)
                     return;
             }
@@ -1072,7 +1067,7 @@ namespace MakeGame.Systems
 
                 float period = Mathf.Max(ShorelineWaves.Period, 0.5f);
                 float celerity = Mathf.Max(ShorelineWaves.FrontSpeed, 0.2f);
-                float now = Time.time;
+                float now = VisualClock.Now;
 
                 for (int k = 0; k < record.sprayAnchors.Length; k++)
                 {

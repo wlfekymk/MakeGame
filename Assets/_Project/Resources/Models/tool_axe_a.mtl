@@ -1,0 +1,9 @@
+newmtl wood
+Kd 0.8 0.8 0.8
+
+newmtl metal
+Kd 0.8 0.8 0.8
+
+newmtl wrap
+Kd 0.8 0.8 0.8
+

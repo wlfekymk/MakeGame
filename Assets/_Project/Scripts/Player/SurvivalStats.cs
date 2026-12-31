@@ -17,6 +17,7 @@ namespace MakeGame.Player
         Drowning,
         Predator,
         SharkAttack, // 수영/잠수 중 상어 습격 (Predator와 분리 - 육지 포식자와 다른 사망 문구를 보여주기 위함)
+        Explosion,   // 자기가 던진 다이너마이트에 휘말림
     }
 
     /// <summary>
@@ -102,6 +103,12 @@ namespace MakeGame.Player
         /// <summary>산소 비율이 이 값 미만이면 위험 경고를 표시한다.</summary>
         public const float LowOxygenRatio = 0.25f;
 
+        /// <summary>
+        /// 숨이 줄어드는 속도에 곱하는 값. 씬에 저장된 초당 5로는 20초밖에 못 버텨, 산소통 없이 30초
+        /// (산소통이 있으면 60초) 잠수하도록 늦춘다. 에어포켓과 수면에서 차오르는 속도는 그대로다.
+        /// </summary>
+        private const float BreathDrainScale = 2f / 3f;
+
         // 추가 작업(B2-9): SurvivalHudUI가 허기/갈증/일사병/산소의 최대치 100을 UI 쪽에서 직접 알고
         // 있다가 자체적으로 나눠 써서(비율 계산), 이 시스템의 최대치가 바뀌면 UI가 조용히 어긋날 위험이
         // 있었다. LowHealthRatio 등과 동일한 이유로 게임 규칙에 속하는 값이므로 SurvivalStats가 단일
@@ -139,9 +146,9 @@ namespace MakeGame.Player
         public float sunstrokeDamagePerSecond = 0.5f;
 
         [Header("상태 이상")]
-        [Tooltip("중독 상태 여부 (바다뱀/성게 등). 치료 전까지 체력이 지속적으로 깎인다.")]
+        [Tooltip("중독 상태 여부 (바다뱀/성게 등). 치료하거나 poisonDurationSeconds가 지날 때까지 체력이 깎인다.")]
         public bool isPoisoned = false;
-        [Tooltip("출혈 상태 여부 (상어 등). 붕대 처리 전까지 체력이 지속적으로 깎인다.")]
+        [Tooltip("출혈 상태 여부 (상어 등). 붕대를 감거나 bleedingDurationSeconds가 지날 때까지 체력이 깎인다.")]
         public bool isBleeding = false;
         [Tooltip("골절 상태 여부. 치료 전까지 이동 속도가 감소한다.")]
         public bool hasBrokenBone = false;
@@ -150,6 +157,17 @@ namespace MakeGame.Player
         public float poisonDamagePerSecond = 0.8f;
         [Tooltip("출혈 상태일 때 초당 입는 피해량")]
         public float bleedingDamagePerSecond = 1.2f;
+
+        [Tooltip("중독이 저절로 낫기까지 걸리는 시간(초). 다시 중독되면 처음부터 다시 센다.")]
+        public float poisonDurationSeconds = 45f;
+        [Tooltip("출혈이 저절로 멎기까지 걸리는 시간(초). 다시 다치면 처음부터 다시 센다.")]
+        public float bleedingDurationSeconds = 30f;
+
+        /// <summary>중독이 저절로 나을 때까지 남은 시간(초). 중독이 아니면 0이다.</summary>
+        public float PoisonSecondsRemaining { get; private set; }
+
+        /// <summary>출혈이 저절로 멎을 때까지 남은 시간(초). 출혈이 아니면 0이다.</summary>
+        public float BleedingSecondsRemaining { get; private set; }
 
         [Header("체력 자연 회복")]
         [Tooltip("허기/갈증이 모두 이 수치 이상이고 출혈/중독 상태가 아닐 때 체력이 서서히 자연 회복된다.")]
@@ -444,7 +462,7 @@ namespace MakeGame.Player
             float drainMultiplier = oxygenDrainMultiplier > 0f ? oxygenDrainMultiplier : 1f;
 
             if (isUnderwater)
-                oxygen = Mathf.Max(0f, oxygen - oxygenDrainPerSecond * drainMultiplier * deltaTime);
+                oxygen = Mathf.Max(0f, oxygen - oxygenDrainPerSecond * BreathDrainScale * drainMultiplier * deltaTime);
             else
                 oxygen = Mathf.Min(MaxStatValue, oxygen + oxygenRecoveryPerSecond * deltaTime);
 
@@ -508,15 +526,46 @@ namespace MakeGame.Player
         }
 
         /// <summary>
-        /// 중독/출혈 상태 이상에 의한 지속 피해를 처리한다.
+        /// 중독/출혈 상태 이상에 의한 지속 피해를 처리하고, 정해진 시간이 지나면 저절로 낫게 한다.
         /// </summary>
         private void UpdateStatusEffectDamage(float deltaTime)
         {
             if (isPoisoned)
+            {
                 TakeDamage(poisonDamagePerSecond * deltaTime, DamageCause.Poison);
+                PoisonSecondsRemaining -= deltaTime;
+                if (PoisonSecondsRemaining <= 0f)
+                    CurePoison();
+            }
 
             if (isBleeding)
+            {
                 TakeDamage(bleedingDamagePerSecond * deltaTime, DamageCause.Bleeding);
+                BleedingSecondsRemaining -= deltaTime;
+                if (BleedingSecondsRemaining <= 0f)
+                    BandageBleeding();
+            }
+        }
+
+        /// <summary>
+        /// 저장 파일에서 읽은 중독/출혈 상태를 되돌린다. 남은 시간이 없는(0 이하) 옛 저장에서 상태가
+        /// 켜져 있으면 처음 값으로 채우고, 손상된 파일의 지나치게 긴 시간은 처음 값까지로 자른다.
+        /// </summary>
+        public void RestoreStatusEffects(bool poisoned, float poisonSeconds, bool bleeding, float bleedingSeconds)
+        {
+            isPoisoned = poisoned;
+            PoisonSecondsRemaining = RestoredSeconds(poisoned, poisonSeconds, poisonDurationSeconds);
+            isBleeding = bleeding;
+            BleedingSecondsRemaining = RestoredSeconds(bleeding, bleedingSeconds, bleedingDurationSeconds);
+        }
+
+        /// <summary>복원할 남은 시간을 정한다(RestoreStatusEffects의 규칙 한 줄).</summary>
+        private static float RestoredSeconds(bool active, float saved, float duration)
+        {
+            if (!active)
+                return 0f;
+
+            return saved > 0f ? Mathf.Min(saved, duration) : duration;
         }
 
         /// <summary>
@@ -648,10 +697,12 @@ namespace MakeGame.Player
 
         /// <summary>
         /// 중독 상태로 만든다 (바다뱀/성게 등에게 공격받았을 때 호출).
+        /// 이미 중독이면 남은 시간을 더하지 않고 처음 값으로 되돌린다.
         /// </summary>
         public void ApplyPoison()
         {
             isPoisoned = true;
+            PoisonSecondsRemaining = poisonDurationSeconds;
         }
 
         /// <summary>
@@ -660,14 +711,17 @@ namespace MakeGame.Player
         public void CurePoison()
         {
             isPoisoned = false;
+            PoisonSecondsRemaining = 0f;
         }
 
         /// <summary>
         /// 출혈 상태로 만든다 (상어 등에게 공격받았을 때 호출).
+        /// 이미 출혈이면 남은 시간을 더하지 않고 처음 값으로 되돌린다.
         /// </summary>
         public void ApplyBleeding()
         {
             isBleeding = true;
+            BleedingSecondsRemaining = bleedingDurationSeconds;
         }
 
         /// <summary>
@@ -676,6 +730,7 @@ namespace MakeGame.Player
         public void BandageBleeding()
         {
             isBleeding = false;
+            BleedingSecondsRemaining = 0f;
         }
 
         /// <summary>

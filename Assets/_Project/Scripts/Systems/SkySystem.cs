@@ -42,19 +42,32 @@ namespace MakeGame.Systems
         private const int CoverageResolution = 256;
 
         /// <summary>
-        /// 격자 노이즈의 기본 주기(칸). 이 값이 텍스처 한 변을 나누어떨어져야 이음매 없이 타일링된다
-        /// (256 / 8 = 32). 옥타브마다 2배씩 잘게 쪼개도 나누어떨어짐이 유지된다.
+        /// 격자 노이즈의 기본 주기(칸). 해시를 이 주기로 감으므로 정수이기만 하면 이음매 없이 타일링된다.
+        /// 작을수록 구름이 크고 드문드문하다. 4200m 타일에서 4칸이면 덩어리 하나가 약 1km다.
         /// </summary>
-        private const int BasePeriod = 8;
+        private const int BasePeriod = 4;
 
         private const int Octaves = 4;
+
+        /// <summary>
+        /// 뭉게뭉게한 둥근 덩어리(셀 노이즈) 두 겹의 주기(칸). 서로 배수가 아니어야 구름의 크기가 고르게 되지 않는다.
+        /// 더 잔 무늬는 넣지 않는다. 높이로 그대로 뻗어 구름 옆면에 커튼 같은 세로 주름이 생긴다(잔 굴곡은 3D 무늬가 맡는다).
+        /// </summary>
+        private const int PuffPeriod = 7;
+        private const int SmallPuffPeriod = 16;
+
+        /// <summary>구름의 양을 넓게 볼 때 평균하는 반경(칸, 1칸은 약 16m). 세 번 거듭해 둥글게 번지게 한다.</summary>
+        private const int MassBlurRadius = 10;
 
         [Header("구름")]
         [Tooltip("구름층 높이(m). 시차의 세기를 정한다 - 낮을수록 머리 위 구름이 빨리 지나간다.")]
         public float cloudHeight = 900f;
 
+        [Tooltip("구름층 두께(m). 클수록 구름이 위로 높이 솟아 옆면이 많이 보인다.")]
+        public float cloudThickness = 620f;
+
         [Tooltip("커버리지 텍스처 한 장이 덮는 월드 크기(m). 클수록 구름 덩어리가 커진다.")]
-        public float cloudTileMeters = 2600f;
+        public float cloudTileMeters = 4200f;
 
         [Tooltip("바람 위상 1당 구름이 흐르는 거리(m). 구름은 지상 바람보다 빠르다.")]
         public float driftMetersPerPhase = 14f;
@@ -65,6 +78,9 @@ namespace MakeGame.Systems
         [Tooltip("폭풍일 때의 구름 양(0~1)")]
         public float stormCoverage = 0.82f;
 
+        [Tooltip("비가 최대일 때의 구름 양(0~1). 하늘이 거의 다 덮인다.")]
+        public float rainCoverage = 0.97f;
+
         [Tooltip("구름 양이 목표를 따라가는 시간(초). 하늘은 천천히 흐려진다.")]
         public float coverageFollowSeconds = 40f;
 
@@ -73,7 +89,7 @@ namespace MakeGame.Systems
         public float shadowFloor = 0.55f;
 
         [Tooltip("쿠키 한 장이 덮는 월드 크기(m). 작을수록 그림자 덩어리가 작아 지나가는 게 눈에 띈다.")]
-        public float cookieTileMeters = 1400f;
+        public float cookieTileMeters = 800f;
 
         /// <summary>지금 살아 있는 인스턴스.</summary>
         public static SkySystem Active { get; private set; }
@@ -85,13 +101,20 @@ namespace MakeGame.Systems
         private static readonly int CoverageProperty = Shader.PropertyToID("_Coverage");
         private static readonly int EdgeProperty = Shader.PropertyToID("_CloudEdge");
         private static readonly int CloudTexProperty = Shader.PropertyToID("_CoverageTex");
+        private static readonly int PuffTexProperty = Shader.PropertyToID("_PuffTex");
         private static readonly int CloudHeightProperty = Shader.PropertyToID("_CloudHeight");
+        private static readonly int CloudThicknessProperty = Shader.PropertyToID("_CloudThickness");
         private static readonly int TileProperty = Shader.PropertyToID("_TileMeters");
+
+        private static readonly int OvercastProperty = Shader.PropertyToID("_Overcast");
+        private static readonly int FlashProperty = Shader.PropertyToID("_Flash");
 
         private static float coverage01 = 0.34f;
 
         // 노이즈 원본. 텍스처를 다시 굽더라도 노이즈는 다시 계산하지 않는다(굽기는 문턱값 매핑뿐).
         private float[] coverageField;
+        private float[] massField;           // 둘레까지 넓게 본 구름의 양. 큰 무리만 높이 솟게 한다
+
 
         /// <summary>
         /// "구름 양 c일 때 쓸 문턱값"을 담은 표(인덱스 0~128 = 구름 양 0~1).
@@ -106,9 +129,12 @@ namespace MakeGame.Systems
         /// </summary>
         private float[] thresholdTable;
 
-        private Texture2D coverageTexture;   // R = 구름 두께(돔이 읽는다)
+        private Texture2D coverageTexture;   // R = 구름 두께, G = 둘레까지 넓게 본 양(돔이 읽는다)
+        private Texture3D puffTexture;       // 구름 겉을 깎는 둥근 덩어리 무늬(돔이 읽는다)
         private Texture2D cookieTexture;     // RGB = 남는 빛(라이트 쿠키)
         private Color32[] cookiePixels;
+        private float sunHeight = 1f;        // 구름 그림자를 짙게 할 만큼 해가 높은 정도(0~1)
+        private float bakedSunHeight = -1f;  // 지금 쿠키를 구울 때의 값
 
         private Light sunLight;
         private UniversalAdditionalLightData sunLightData;
@@ -149,6 +175,7 @@ namespace MakeGame.Systems
             Active = this;
             BuildCoverageField();
             BuildTextures();
+            BuildPuffTexture();
             BuildDome();
             ResolveSun();
         }
@@ -163,6 +190,7 @@ namespace MakeGame.Systems
             RestoreSunCookie();
 
             if (coverageTexture != null) Destroy(coverageTexture);
+            if (puffTexture != null) Destroy(puffTexture);
             if (cookieTexture != null) Destroy(cookieTexture);
             if (domeMaterial != null) Destroy(domeMaterial);
             if (domeMesh != null) Destroy(domeMesh);
@@ -220,7 +248,13 @@ namespace MakeGame.Systems
                         period *= 2;
                     }
 
-                    float value = sum / Mathf.Max(total, 0.0001f);
+                    // 값 노이즈만으로는 찢어진 조각 모양이 된다. 둥근 덩어리를 섞어 뭉게구름의 윤곽을 만든다.
+                    float puff = TileablePuffs(u * PuffPeriod, v * PuffPeriod, PuffPeriod);
+                    float small = TileablePuffs(u * SmallPuffPeriod, v * SmallPuffPeriod, SmallPuffPeriod);
+                    float value = sum / Mathf.Max(total, 0.0001f) * 0.66f + puff * 0.24f + small * 0.10f;
+                    // 아주 큰 무늬로 몰린 곳과 트인 곳을 나눈다. 고르게 흩어지면 벽지처럼 보인다.
+                    value += (TileableValueNoise(u * 2f, v * 2f, 2) - 0.5f) * 0.40f
+                        + (TileableValueNoise(u * 3f, v * 3f, 3) - 0.5f) * 0.25f;
                     coverageField[y * CoverageResolution + x] = value;
 
                     if (value < min) min = value;
@@ -233,7 +267,37 @@ namespace MakeGame.Systems
             for (int i = 0; i < coverageField.Length; i++)
                 coverageField[i] = (coverageField[i] - min) / range;
 
+            massField = BlurWrapped(coverageField, CoverageResolution, MassBlurRadius);
             BuildThresholdTable();
+        }
+
+        /// <summary>이음매 없이 이어지는 정사각 격자를 가로세로로 세 번씩 평균해 둥글게 번지게 한다.</summary>
+        private static float[] BlurWrapped(float[] source, int size, int radius)
+        {
+            var from = (float[])source.Clone();
+            var to = new float[from.Length];
+            float weight = 1f / (radius * 2 + 1);
+            for (int pass = 0; pass < 6; pass++)
+            {
+                bool alongX = pass % 2 == 0;
+                int step = alongX ? 1 : size;
+                int lineStep = alongX ? size : 1;
+                for (int line = 0; line < size; line++)
+                {
+                    int start = line * lineStep;
+                    // 한 칸 옮길 때마다 하나를 더하고 하나를 빼면 반경이 커도 시간이 늘지 않는다.
+                    float sum = 0f;
+                    for (int i = -radius; i <= radius; i++)
+                        sum += from[start + (i + size) % size * step];
+                    for (int i = 0; i < size; i++)
+                    {
+                        to[start + i * step] = sum * weight;
+                        sum += from[start + (i + radius + 1) % size * step] - from[start + (i - radius + size) % size * step];
+                    }
+                }
+                (from, to) = (to, from);
+            }
+            return from;
         }
 
         /// <summary>
@@ -289,6 +353,103 @@ namespace MakeGame.Systems
             return Mathf.Lerp(Mathf.Lerp(a, b, fx), Mathf.Lerp(c, d, fx), fy);
         }
 
+        /// <summary>
+        /// 주기 period로 타일링되는 둥근 덩어리 무늬. 칸마다 점을 하나씩 흩어 두고 가장 가까운 점까지의
+        /// 거리를 뒤집은 값이라, 점 둘레가 볼록하게 솟는다.
+        /// </summary>
+        private static float TileablePuffs(float x, float y, int period)
+        {
+            int x0 = Mathf.FloorToInt(x);
+            int y0 = Mathf.FloorToInt(y);
+            float nearest = 2f;
+            for (int j = -1; j <= 1; j++)
+            {
+                for (int i = -1; i <= 1; i++)
+                {
+                    float dx = x0 + i + LatticeHash(x0 + i, y0 + j, period) - x;
+                    float dy = y0 + j + LatticeHash(x0 + i + 7, y0 + j + 3, period) - y;
+                    nearest = Mathf.Min(nearest, dx * dx + dy * dy);
+                }
+            }
+            return 1f - Mathf.Clamp01(nearest * 1.15f); // 거리의 제곱을 쓰면 꼭대기가 뾰족하지 않고 둥글다
+        }
+
+        /// <summary>
+        /// 구름 겉을 뭉게뭉게 깎는 3D 무늬. 크기가 다른 둥근 덩어리 세 겹이고 사방으로 이어진다.
+        /// 한 변이 32칸이라 시작할 때 수십 ms 안에 끝난다.
+        /// </summary>
+        private void BuildPuffTexture()
+        {
+            const int Size = 32;
+            var values = new float[Size * Size * Size];
+            AddPuffLayer(values, Size, 4, 0.55f);
+            AddPuffLayer(values, Size, 8, 0.30f);
+            AddPuffLayer(values, Size, 16, 0.15f);
+
+            float min = float.MaxValue, max = float.MinValue;
+            foreach (float v in values)
+            {
+                min = Mathf.Min(min, v);
+                max = Mathf.Max(max, v);
+            }
+
+            var bytes = new byte[values.Length * 4];
+            for (int i = 0; i < values.Length; i++)
+            {
+                byte v = (byte)Mathf.RoundToInt((values[i] - min) / Mathf.Max(max - min, 0.0001f) * 255f);
+                bytes[i * 4] = bytes[i * 4 + 1] = bytes[i * 4 + 2] = v;
+                bytes[i * 4 + 3] = 255;
+            }
+
+            puffTexture = new Texture3D(Size, Size, Size, TextureFormat.RGBA32, true)
+            {
+                name = "MG_CloudPuffs",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            puffTexture.SetPixelData(bytes, 0);
+            puffTexture.Apply(true, true);
+        }
+
+        /// <summary>한 변을 period칸으로 나눠 칸마다 점을 하나 흩고, 가까운 점일수록 큰 값을 더한다.</summary>
+        private static void AddPuffLayer(float[] values, int size, int period, float weight)
+        {
+            // 칸마다의 점은 미리 구해 둔다. 겹마다 이웃 27칸을 보므로 매번 해시를 돌리면 느리다.
+            var points = new Vector3[period * period * period];
+            for (int i = 0; i < points.Length; i++)
+            {
+                int x = i % period, y = i / period % period, z = i / (period * period);
+                points[i] = new Vector3(LatticeHash(x + z * period, y, 4096),
+                    LatticeHash(x + z * period, y + period, 4096), LatticeHash(x + z * period, y + period * 2, 4096));
+            }
+
+            float scale = period / (float)size;
+            for (int i = 0; i < values.Length; i++)
+            {
+                float px = i % size * scale, py = i / size % size * scale, pz = i / (size * size) * scale;
+                int cx = (int)px, cy = (int)py, cz = (int)pz;
+                float nearest = 1f;
+                for (int z = cz - 1; z <= cz + 1; z++)
+                {
+                    int wz = (z + period) % period * period * period;
+                    for (int y = cy - 1; y <= cy + 1; y++)
+                    {
+                        int wy = (y + period) % period * period;
+                        for (int x = cx - 1; x <= cx + 1; x++)
+                        {
+                            Vector3 p = points[wz + wy + (x + period) % period];
+                            float dx = x + p.x - px, dy = y + p.y - py, dz = z + p.z - pz;
+                            float d = dx * dx + dy * dy + dz * dz;
+                            if (d < nearest)
+                                nearest = d;
+                        }
+                    }
+                }
+                values[i] += weight * (1f - nearest);
+            }
+        }
+
         private static float LatticeHash(int x, int y, int period)
         {
             // 나머지 연산이 타일링의 전부다. period로 감아 주면 양 끝이 같은 값을 받는다.
@@ -307,7 +468,8 @@ namespace MakeGame.Systems
 
         private void BuildTextures()
         {
-            coverageTexture = new Texture2D(CoverageResolution, CoverageResolution, TextureFormat.RGBA32, true, true)
+            // 8비트로는 완만한 높이가 계단으로 끊겨 구름 옆면에 가는 줄이 생기므로 16비트 실수로 둔다.
+            coverageTexture = new Texture2D(CoverageResolution, CoverageResolution, TextureFormat.RGHalf, true, true)
             {
                 name = "MG_CloudCoverage",
                 wrapMode = TextureWrapMode.Repeat,
@@ -315,13 +477,13 @@ namespace MakeGame.Systems
                 hideFlags = HideFlags.HideAndDontSave
             };
 
-            var pixels = new Color32[coverageField.Length];
+            var texels = new ushort[coverageField.Length * 2];
             for (int i = 0; i < coverageField.Length; i++)
             {
-                byte v = (byte)Mathf.RoundToInt(Mathf.Clamp01(coverageField[i]) * 255f);
-                pixels[i] = new Color32(v, v, v, 255);
+                texels[i * 2] = Mathf.FloatToHalf(coverageField[i]);
+                texels[i * 2 + 1] = Mathf.FloatToHalf(massField[i]);
             }
-            coverageTexture.SetPixels32(pixels);
+            coverageTexture.SetPixelData(texels, 0);
             coverageTexture.Apply(true, false);
 
             cookieTexture = new Texture2D(CoverageResolution, CoverageResolution, TextureFormat.RGBA32, true, true)
@@ -343,7 +505,11 @@ namespace MakeGame.Systems
         /// </summary>
         private void BakeCookie(float coverage)
         {
-            float floor = Mathf.Clamp01(shadowFloor);
+            // 하늘이 다 덮이면 그림자 얼룩이 아니라 고른 그늘이다. 그 어두움은 rainDimFactor가 이미 내므로
+            // 여기서 한 번 더 깎지 않게 옅게 한다.
+            // 해가 낮으면 빛이 구름 옆으로 길게 돌아 들어와 그림자가 옅다. 아침 첫 화면이 구름 그늘에 묻히지도 않는다.
+            float clearFloor = Mathf.Lerp(Mathf.Max(shadowFloor, 0.80f), Mathf.Clamp01(shadowFloor), sunHeight);
+            float floor = Mathf.Lerp(clearFloor, 0.88f, Mathf.InverseLerp(0.6f, 0.95f, coverage));
 
             // 문턱은 백분위 표에서 온다 - "면적 coverage만큼이 그림자"가 정확히 성립한다.
             // 램프 폭 0.055는 그림자 가장자리가 칼로 자른 듯 서지 않을 만큼만 부드럽게 하는 값이다.
@@ -360,6 +526,7 @@ namespace MakeGame.Systems
             cookieTexture.SetPixels32(cookiePixels);
             cookieTexture.Apply(true, false);
             bakedCoverage = coverage;
+            bakedSunHeight = sunHeight;
         }
 
         // ────────────────────────────────────────────────────────
@@ -417,17 +584,28 @@ namespace MakeGame.Systems
 
             // 하늘은 천천히 흐려진다. 구름 양이 몇 초 만에 두 배가 되면 "구름이 몰려온다"가 아니라
             // "구름이 켜졌다"로 보인다.
-            coverage01 = coverageFollowSeconds > 0f
+            coverage01 = coverageFollowSeconds > 0f && !VisualClock.JustChanged
                 ? Mathf.MoveTowards(coverage01, target, Time.unscaledDeltaTime / coverageFollowSeconds)
                 : target;
 
-            if (Mathf.Abs(coverage01 - bakedCoverage) > 0.06f)
+            // 비가 내리는데 구름이 40초에 걸쳐 모이면, 빗줄기 뒤로 맑은 날의 흩어진 구름이 남는다.
+            // 비 세기는 이미 서서히 오르는 값이라 최소한 그만큼은 바로 덮는다. 개는 속도는 그대로다.
+            float rain01 = weather != null ? Mathf.Clamp01(weather.RainIntensity01) : 0f;
+            coverage01 = Mathf.Max(coverage01, Mathf.Lerp(clearCoverage, rainCoverage, rain01));
+
+            // 해의 높이도 그림자 짙기를 바꾼다(34도 이하 0, 53도 이상 1). 하루에 몇 번만 다시 굽는다.
+            if (sunLight != null)
+                sunHeight = Mathf.InverseLerp(0.56f, 0.80f, -sunLight.transform.forward.y);
+
+            if (Mathf.Abs(coverage01 - bakedCoverage) > 0.06f || Mathf.Abs(sunHeight - bakedSunHeight) > 0.2f)
                 BakeCookie(coverage01);
 
             if (domeMaterial != null)
             {
                 domeMaterial.SetFloat(CoverageProperty, coverage01);
                 domeMaterial.SetFloat(EdgeProperty, CloudThreshold(coverage01));
+                domeMaterial.SetFloat(OvercastProperty, rain01);
+                domeMaterial.SetFloat(FlashProperty, StormEffects.FlashIntensity01);
             }
         }
 
@@ -473,7 +651,9 @@ namespace MakeGame.Systems
 
             domeMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             domeMaterial.SetTexture(CloudTexProperty, coverageTexture);
+            domeMaterial.SetTexture(PuffTexProperty, puffTexture);
             domeMaterial.SetFloat(CloudHeightProperty, cloudHeight);
+            domeMaterial.SetFloat(CloudThicknessProperty, Mathf.Max(1f, cloudThickness));
             domeMaterial.SetFloat(TileProperty, Mathf.Max(1f, cloudTileMeters));
             domeMaterial.SetFloat(CoverageProperty, coverage01);
             domeMaterial.SetFloat(EdgeProperty, CloudThreshold(coverage01));

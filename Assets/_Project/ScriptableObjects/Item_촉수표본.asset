@@ -14,6 +14,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: "촉수 표본"
   description: "심해 괴수에게서 잘라낸 촉수 한 토막. 자줏빛 살가죽이 아직 미약하게 꿈틀거리는 것 같다. 세상 어디에도 기록이 없는 생물이다."
-  icon: {fileID: 21300000, guid: 4d2b909b038bca71fb03a9b038bf02fe, type: 3}
+  icon: {fileID: 21300000, guid: 34b602b0acc0044ccdc4fe564c16d287, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0

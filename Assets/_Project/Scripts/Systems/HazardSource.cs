@@ -74,6 +74,16 @@ namespace MakeGame.Systems
         private const float MaxHitKnockbackDriftMeters = 2f;
 
         private float hitStaggerTimer;
+
+        /// <summary>맞아서 경직된 동안 true. 스스로 움직이는 생물(CrocodileBrain)이 이 동안 멈춘다.
+        /// 넉백은 넣지 않는다. 경직과 달리 쿨다운이 없어, 넣으면 연타로 영원히 묶어 둘 수 있다.</summary>
+        public bool IsStaggered => hitStaggerTimer > 0f;
+
+        /// <summary>true인 동안에는 닿아도 피해가 없다. 바다악어는 돌진할 때만 풀고, 예고하고 때리는 종류는 늘 true다.</summary>
+        public bool ContactSuspended { get; set; }
+
+        /// <summary>지금까지 접촉 피해를 준 횟수. 한 번 물었는지 알아보는 데만 쓴다.</summary>
+        public int ContactCount { get; private set; }
         private float hitStaggerCooldownTimer;
         private float hitKnockbackRemaining;
         private Vector3 hitKnockbackDirection;
@@ -136,8 +146,8 @@ namespace MakeGame.Systems
         [Tooltip("처음 서 있던 자리에서 이 거리(m) 이상 벌어지면 추격을 포기하고 복귀한다.")]
         public float bearLeashRadius = 42f;
 
-        [Tooltip("추격 최고 속도(m/s). Start에서 PlayerController.moveSpeed를 읽어 그보다 아주 조금 빠르게 덮어쓴다.")]
-        public float bearChaseSpeed = 5.3f;
+        [Tooltip("추격 최고 속도(m/s). Start에서 PlayerController.moveSpeed를 읽어 걷기보다 빠르고 달리기보다 느리게 덮어쓴다.")]
+        public float bearChaseSpeed = 6.5f;
 
         [Tooltip("배회/복귀할 때의 속도(m/s). 무거운 짐승의 어슬렁거림이라 걷기보다 느리다.")]
         public float bearWanderSpeed = 1.2f;
@@ -248,6 +258,12 @@ namespace MakeGame.Systems
                     maxHealth = 60f;
                     directDamage = 8f;
                     break;
+                case HazardType.Crocodile:
+                    // 바다악어: 곰(50)과 식인종(35) 사이의 맷집, 곰과 같은 물기 피해(10) + 출혈. 무는 때는 CrocodileBrain이 정한다.
+                    isCombatTarget = true;
+                    maxHealth = 45f;
+                    directDamage = 10f;
+                    break;
                 case HazardType.Cannibal:
                     // 식인종: 곰보다는 약하지만 여전히 위협적이다.
                     isCombatTarget = true;
@@ -265,8 +281,17 @@ namespace MakeGame.Systems
                     maxHealth = 25f;
                     directDamage = 18f;
                     break;
+                case HazardType.VenomousSnake:
+                    // 독사와 전갈: 한두 번이면 잡히지만, 예고를 놓치면 중독된다.
+                    isCombatTarget = true;
+                    maxHealth = 10f;
+                    break;
+                case HazardType.Scorpion:
+                    isCombatTarget = true;
+                    maxHealth = 8f;
+                    break;
                 default:
-                    // 독사/전갈/함정: 전투 대상이 아니라 피하거나 감수해야 하는 위험 요소다.
+                    // 함정: 전투 대상이 아니라 피하거나 감수해야 하는 위험 요소다.
                     isCombatTarget = false;
                     break;
             }
@@ -303,6 +328,12 @@ namespace MakeGame.Systems
         }
 
         private void OnDisable()
+        {
+            if (!asleep)      // 멀어서 쉬는 것은 월드에 있는 것이다(HazardSource.Sleep)
+                activeHazards.Remove(this);
+        }
+
+        private void OnDestroy()
         {
             activeHazards.Remove(this);
         }
@@ -353,6 +384,7 @@ namespace MakeGame.Systems
             // 아래 조기 반환에 걸리는 다른 종류들도 이 값을 갖는다.
             hitHomePosition = transform.position;
             hitHomeCaptured = true;
+            SetupCombat();
 
             if (hazardType != HazardType.Bear)
                 return;
@@ -446,12 +478,18 @@ namespace MakeGame.Systems
                     UpdateBearAI(Time.deltaTime);
             }
 
+            if (flashTimer > 0f && (flashTimer -= Time.unscaledDeltaTime) <= 0f)
+                EndFlash();
+
             if (!isDefeated)
                 return;
 
+            UpdateDeath(Time.deltaTime);
             respawnTimer += Time.deltaTime;
             if (respawnTimer >= respawnSeconds)
             {
+                if (IsDying)
+                    FinishDeath();
                 isDefeated = false;
                 currentHealth = maxHealth;
                 respawnTimer = 0f;
@@ -542,6 +580,7 @@ namespace MakeGame.Systems
                     goto case HazardType.Cannibal;
 
                 case HazardType.Cannibal:
+                case HazardType.Crocodile:
                 case HazardType.GiantCrab:
                     // 곰/식인종/대왕 크랩: 직접 피해 + 출혈을 유발한다.
                     // 대왕 크랩의 피해량은 곰보다 낮게(8) ConfigureForType에서 정해지고, 여기서는
@@ -594,6 +633,7 @@ namespace MakeGame.Systems
                 case HazardType.BeeSwarm:
                 case HazardType.Shark:
                 case HazardType.GiantCrab:
+                case HazardType.Crocodile:
                     return directDamage;
 
                 default:
@@ -603,147 +643,24 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 인벤토리에서 가장 피해량이 높은 무기(isWeapon)를 찾아 이 위험 요소를 공격한다.
-        /// 무기가 없으면 공격할 수 없다. 체력이 0이 되면 물리쳐서 일정 시간 동안 비활성화된다.
-        /// 버그 수정: 손도끼(20회)/창(15회)/칼(10회)처럼 무기 ItemData에 이미 maxUses(최대 사용 횟수)가
-        /// 설정되어 있고 세이브/로드·인벤토리 UI 표시("최대 N회 사용")까지 다 준비되어 있었는데,
-        /// 정작 전투에서는 무기를 소모하는 코드가 없어 무기가 절대 닳지 않던 문제를 고쳤다.
-        /// 공격이 성공할 때마다 PlayerInventory.UseItem으로 실제 내구도를 1 소모시킨다.
-        /// </summary>
-        public bool TryAttack(PlayerInventory inventory, PlayerSkills skills)
-        {
-            if (!isCombatTarget || isDefeated || inventory == null)
-                return false;
-
-            InventoryItem bestWeaponItem = FindBestWeapon(inventory);
-            if (bestWeaponItem == null)
-                return false;
-
-            // [전투 깊이 확장] 근접 공격에도 피격 반응(경직/넉백 + 국소 이펙트)을 붙인다.
-            // 공격이 날아온 방향은 인벤토리를 들고 있는 오브젝트 = 플레이어의 위치에서 구한다.
-            ReactToHit(inventory.transform.position);
-
-            ApplyCombatDamageStart(bestWeaponItem.data.weaponDamage);
-
-            // 내구도 소모: 무제한(IsUnlimited) 무기는 자동으로 소모되지 않는다. 사용 횟수가 다하면
-            // UseItem이 인벤토리에서 자동으로 제거해 "무기가 파손되었다"를 자연스럽게 표현한다.
-            // ★ 순서 주의: 이 줄은 반드시 피해 적용(Start)과 후처리(End) **사이**에 있어야 한다.
-            //   예전 코드의 순서를 그대로 보존한 것이다.
-            inventory.UseItem(bestWeaponItem);
-
-            ApplyCombatDamageEnd(bestWeaponItem.data.weaponDamage, skills);
-            return true;
-        }
-
-        /// <summary>
-        /// [전투 깊이 확장 - 원거리] 던진 창에 맞았을 때의 처리(ThrownWeapon이 부른다).
+        /// [전투 깊이 확장 - 피격 반응] 맞은 순간의 경직과 넉백을 건다. 피해 계산과는 분리돼 있어,
+        /// 체력이 없는 함정도 이것만은 받는다.
         ///
-        /// TryAttack과 다른 점은 두 가지뿐이다:
-        ///  · **인벤토리를 전혀 거치지 않는다.** 무기 선택도 내구도 소모도 던지는 순간 이미 끝났다.
-        ///  · **전투 대상이 아닌 위험 요소도 반응한다.** 독사·전갈·함정은 체력이 없어 피해는 들어가지
-        ///    않지만, 맞았으면 물러나는 것이 맞다(감독 지시 "접촉 판정만 있는 것들이 피격에 반응").
-        ///    이 경우 false를 돌려준다 - "피해를 입혔는가"의 답은 아니오이기 때문이다.
-        /// </summary>
-        /// <param name="damage">투척 피해량(CombatSystem.GetThrowDamage).</param>
-        /// <param name="fromPosition">창이 날아온 지점. 넉백 방향과 이펙트 위치에 쓴다.</param>
-        /// <param name="skills">물리쳤을 때 경험치를 받을 스킬(없어도 된다).</param>
-        /// <returns>실제로 체력을 깎았으면 true.</returns>
-        public bool TakeProjectileHit(float damage, Vector3 fromPosition, PlayerSkills skills)
-        {
-            if (isDefeated)
-                return false;
-
-            ReactToHit(fromPosition);
-
-            if (!isCombatTarget)
-            {
-                // 체력이 없는 위험 요소. 물러나기만 하고 피해는 없다는 사실을 화면에도 알린다
-                // (0을 "적중 아님"으로 버리면 예전의 무반응 문제가 그대로 돌아온다 - GetContactDamage 주석).
-                CombatFeedbackUI.Instance?.TriggerAttackConfirm(0f, false);
-                return false;
-            }
-
-            ApplyCombatDamageStart(damage);
-            ApplyCombatDamageEnd(damage, skills);
-            return true;
-        }
-
-        /// <summary>
-        /// 피해 적용의 앞부분. 체력 차감 · 적중음 · 새끼 곰의 어미 호출까지다.
-        /// 근접(TryAttack)과 원거리(TakeProjectileHit)가 **같은 순서**를 밟도록 뽑아낸 것이며,
-        /// 내용은 예전 TryAttack에서 한 줄도 바꾸지 않았다.
-        /// </summary>
-        private void ApplyCombatDamageStart(float damage)
-        {
-            currentHealth = Mathf.Max(0f, currentHealth - damage);
-            AudioManager.Instance?.PlayHit(); // 공격 적중 효과음
-
-            // [B37] 새끼를 때리면 죽든 살든 **즉시** 어미가 온다. 쿨다운을 0으로 밀어 확실히 통과시킨다
-            // (플레이어가 접근만 해서 이미 한 번 불렀더라도, 때린 것은 별개의 사건이다).
-            if (isBearCub)
-            {
-                cubAlarmTimer = 0f;
-                AlarmNearbyAdults();
-            }
-        }
-
-        /// <summary>
-        /// 피해 적용의 뒷부분. 처치 판정 · 경험치 · 맞고 버틴 개체의 반응(도망/포효)이다.
-        /// 근접에서는 내구도 소모 뒤에 불려야 예전 동작과 100% 같다(TryAttack의 순서 주석 참고).
-        /// </summary>
-        private void ApplyCombatDamageEnd(float damage, PlayerSkills skills)
-        {
-            // [전투 깊이 확장] 무엇을 얼마나 때렸는지 화면 중앙에 짧게 표시한다(적중 표식).
-            // 처치한 순간에는 더 강한 표식으로 덮어써 "쓰러뜨렸다"가 따로 읽히게 한다.
-            CombatFeedbackUI.Instance?.TriggerAttackConfirm(damage, currentHealth <= 0f);
-
-            if (currentHealth <= 0f)
-            {
-                isDefeated = true;
-                respawnTimer = 0f;
-                SetVisualActive(false);
-
-                // [B34 패배] 모션을 끊고 파츠를 원자세로 되돌린 뒤 정지시킨다. 되돌리지 않으면
-                // 재등장(respawnSeconds 뒤)했을 때 몸통이 마지막 프레임 자세로 어긋난 채 나타난다.
-                if (bearMotion != null)
-                {
-                    bearMotion.StopAndReset();
-                    bearMotion.enabled = false;
-                }
-
-                if (skills != null)
-                    skills.AddExperience(SkillType.Physical, defeatExperience);
-            }
-            else if (isBearCub)
-            {
-                // [B37] 맞고 살아남은 새끼는 포효가 아니라 **도망**으로 반응한다(포효/돌진/슬램 없음).
-                EnterBearCubState(BearState.Chase);
-            }
-            else if (bearMotion != null)
-            {
-                // [B34 피격 후 생존] 맞고도 버틴 곰은 포효로 반응한다. 지금 이 프로젝트에 상태 기계가
-                // 없으므로, "공격받음"을 알 수 있는 유일한 지점이 여기다. 시퀀스가 이미 재생 중이면
-                // CreatureMotion이 알아서 무시하므로 연타로 눌러도 동작이 되감기지 않는다.
-                bearMotion.PlayRoar();
-            }
-        }
-
-        /// <summary>
-        /// [전투 깊이 확장 - 피격 반응] 맞은 순간의 경직/넉백/국소 이펙트를 건다.
-        /// 피해 계산과는 완전히 분리돼 있어, 체력이 없는 위험 요소(독사·전갈·함정)도 이것만은 받는다.
-        ///
-        /// 넉백은 <see cref="hitStaggerSeconds"/> 동안 나눠서 밀린다(순간이동이 아니다).
-        /// 곰은 자기 이동 코드가 지형/물가/장애물을 검사하므로 밖에서 좌표를 밀지 않고 경직만 준다.
-        /// 함정은 땅에 박힌 장치라 역시 밀지 않는다. 나머지는 밀리되 **y는 유지**한다.
+        /// 스스로 움직이는 종류(HazardBrain)는 밀려나는 것도 그쪽이 지형을 보며 처리한다. 나머지는
+        /// <see cref="hitStaggerSeconds"/> 동안 나눠서 밀리고 **y는 유지**한다. 곰과 함정은 밀지 않는다.
         /// </summary>
         /// <param name="fromPosition">공격이 날아온 지점(플레이어 또는 던진 창의 위치).</param>
-        private void ReactToHit(Vector3 fromPosition)
+        /// <param name="pushMeters">밀려나는 거리(m).</param>
+        /// <param name="staggerScale">경직 시간의 배수. 무기마다 다르다.</param>
+        /// <param name="heavy">센 공격인가. 경직 쿨다운을 무시하고, 준비하던 공격을 끊는다.</param>
+        private void ReactToHit(Vector3 fromPosition, float pushMeters, float staggerScale, bool heavy)
         {
+            WakeUp();
             // 경직은 쿨다운이 지났을 때만 새로 걸린다(위 HitStaggerCooldownMultiplier 주석 - 연타 잠금 방지).
-            // 넉백과 이펙트는 쿨다운과 무관하게 매번 일어난다 - 그건 "맞았다"의 표현이지 제어권이 아니다.
-            if (hitStaggerCooldownTimer <= 0f)
+            // 센 공격은 기력을 쓰므로 예외다. 넉백은 쿨다운과 무관하게 매번 일어난다.
+            if (hitStaggerCooldownTimer <= 0f || heavy)
             {
-                hitStaggerTimer = Mathf.Max(0f, hitStaggerSeconds);
+                hitStaggerTimer = Mathf.Max(0f, hitStaggerSeconds * staggerScale);
                 hitStaggerCooldownTimer = hitStaggerTimer * HitStaggerCooldownMultiplier;
             }
 
@@ -754,12 +671,17 @@ namespace MakeGame.Systems
             away.y = 0f;
             hitKnockbackDirection = away.sqrMagnitude > 0.0001f ? away.normalized : Vector3.forward;
 
-            bool canPush = hazardType != HazardType.Bear && hazardType != HazardType.Trap;
-            hitKnockbackRemaining = canPush ? Mathf.Max(0f, hitKnockbackDistance) : 0f;
+            if (brain != null)
+            {
+                brain.OnHit(hitKnockbackDirection, heavy ? pushMeters * 1.8f : pushMeters, heavy);
+                return;
+            }
+            if (heavy)
+                InterruptBearSlam();
 
-            // 어디서 맞았는지 알려 주는 월드 공간 국소 이펙트. 화면 전체 연출이 아니고
-            // 공격이 적중한 그 순간에만 터지므로 ApplyHazardEffect의 PlayHitBurst와 규칙이 같다.
-            EffectBuilder.PlayHitBurst(transform.position + Vector3.up * 0.8f);
+            // 보스는 hitKnockbackDistance가 0이다. 자기 이동 계산과 싸우지 않게 밀지 않는다.
+            bool canPush = hazardType != HazardType.Bear && hazardType != HazardType.Trap && hitKnockbackDistance > 0f;
+            hitKnockbackRemaining = canPush ? Mathf.Max(0f, pushMeters) : 0f;
         }
 
         /// <summary>
@@ -823,6 +745,10 @@ namespace MakeGame.Systems
         /// </summary>
         public void RestoreDefeatedState(bool defeated)
         {
+            WakeUp();
+            if (IsDying)
+                FinishDeath();
+            EndFlash();
             isDefeated = defeated;
             respawnTimer = 0f;
             ClearHitReaction();   // [전투 깊이 확장] 세이브 복원은 전투 이전 상태다 - 경직/넉백을 남기지 않는다
@@ -849,24 +775,6 @@ namespace MakeGame.Systems
             // 시드로 같은 자리에 다시 놓는다) 이 메서드는 Start보다 먼저 불릴 수 있으므로,
             // bearAiReady가 아직 false면 ResetBearAI가 알아서 아무 일도 하지 않는다.
             ResetBearAI(!defeated);
-        }
-
-        /// <summary>
-        /// 인벤토리에 보유한 무기(isWeapon) 중 피해량이 가장 높은 InventoryItem 인스턴스를 찾는다. 없으면 null.
-        /// ItemData가 아니라 InventoryItem을 반환해야 TryAttack에서 그 무기 하나의 내구도를 실제로 소모시킬 수 있다.
-        /// </summary>
-        private InventoryItem FindBestWeapon(PlayerInventory inventory)
-        {
-            InventoryItem best = null;
-            foreach (var item in inventory.items)
-            {
-                if (item.data == null || !item.data.isWeapon)
-                    continue;
-
-                if (best == null || item.data.weaponDamage > best.data.weaponDamage)
-                    best = item;
-            }
-            return best;
         }
 
         /// <summary>
@@ -921,32 +829,28 @@ namespace MakeGame.Systems
         /// [B35] 예전에 있던 firstContact 분기(첫 접촉 = PlayCharge)를 제거했다. 그건 추격 AI가 없던
         /// 시절 "달려온다"를 표현할 자리가 접촉뿐이라 임시로 걸어 둔 것이고(B34 주석), 이제 돌진은
         /// 실제 추격이 시작되는 지점(EnterBearState의 Chase 진입)에서 재생된다.
-        /// 접촉 순간에 남는 연출은 앞발 내려치기 하나뿐이다 - 실제로 맞은 순간이 그것이다.
-        /// 피해 계산은 예전과 1도 달라지지 않았다(두 진입 경로가 원래부터 완전히 같았다).
+        /// 스스로 싸우는 종류와 다 큰 곰은 접촉이 아니라 예고한 공격이 닿는 순간(Strike)에만 다친다.
         /// </summary>
         private void TryApplyContactDamage(Collider other)
         {
-            if (isDefeated)
+            if (isDefeated || ContactSuspended)
                 return;
 
             SurvivalStats stats = other.GetComponent<SurvivalStats>();
             if (stats == null)
                 return;
 
-            ApplyHazardEffect(stats);
             contactCooldownTimer = contactDamageCooldown;
-            AudioManager.Instance?.PlayDamage(); // 피해를 입었을 때 경고 효과음
-
-            // [B37] 새끼는 앞발을 내려치지 않는다(때리는 동작 자체가 없다 - 도망만 친다).
-            // 대신 이만큼 붙었다는 것은 어미를 부르고도 남을 거리라, 여기서도 한 번 부른다.
-            if (isBearCub)
-            {
-                AlarmNearbyAdults();
+            ContactCount++;
+            // 구르는 동안에는 물리지 않는다. 땅에 박힌 함정은 굴러도 밟힌다.
+            if (hazardType != HazardType.Trap && PlayerCombat.TryEvade())
                 return;
-            }
+            ApplyHazardEffect(stats);
+            PlayerCombat.NotifyHurt(transform.position, isBearCub || hazardType == HazardType.Trap ? 0f : 3f);
 
-            if (bearMotion != null)
-                bearMotion.PlaySlam(); // 앞발을 내려친다(이미 시퀀스 중이면 CreatureMotion이 무시한다)
+            // [B37] 새끼가 이만큼 붙었다는 것은 어미를 부르고도 남을 거리라, 여기서도 한 번 부른다.
+            if (isBearCub)
+                AlarmNearbyAdults();
         }
 
     }
