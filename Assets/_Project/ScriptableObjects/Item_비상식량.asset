@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Item_비상식량
   m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
   itemName: 비상식량
-  description: "난파선 잔해에서 발견되는 상하지 않는 비상식량. 배 엔딩(탈출)에 필요한 30일치 비축 식량으로 쓰인다."
+  description: "상하지 않는 건빵과 통조림 꾸러미. 그냥 먹을 수도 있지만, 배를 타고 떠나려면 12개를 모아 두어야 한다."
   icon: {fileID: 21300000, guid: a03169bb121f41a5bfc9fa348659e9ee, type: 3}
   maxUses: 1
   blockedFromLargeIslandsByCurrent: 0

@@ -288,6 +288,9 @@ namespace MakeGame.Systems
             // [깊은 난파선] 정해진 섬에만, 스커트 바깥의 더 깊은 바닥과 함께 놓는다. 난수를 쓰지 않는다.
             DeepWreckSpawner.Spawn(islandObject, record.outerRadius);
 
+            // [해구] 난파선과 같은 방식으로 정해진 세 섬에만 수심 45m의 골을 붙인다. 난수를 쓰지 않는다.
+            DeepTrench.Spawn(islandObject, record.outerRadius);
+
             // 정점 수 총합 로그 예약(프레임당 1줄). 로거의 Start는 이 프레임의 모든 섬 생성이 끝난 뒤 돈다.
             pendingVertexTotal += vertexCount;
             pendingSkirtCount++;

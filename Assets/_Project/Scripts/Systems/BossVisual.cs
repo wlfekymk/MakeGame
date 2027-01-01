@@ -64,6 +64,7 @@ namespace MakeGame.Systems
         private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
         private static readonly int GlowId = Shader.PropertyToID("_GlowColor");
+        private static readonly int RimGlowId = Shader.PropertyToID("_RimGlow");
         private static readonly int ModeId = Shader.PropertyToID("_Mode");
         private static readonly int PivotId = Shader.PropertyToID("_Pivot");
         private static readonly int WaveId = Shader.PropertyToID("_Wave");
@@ -114,6 +115,7 @@ namespace MakeGame.Systems
             visual = container.AddComponent<BossVisual>();
             visual.rig = rig;
             visual.bodyMaterial = CreateMaterial(shader, rig, "BossBody", color, normal, rig.smoothness, rig.glow, pivot);
+            visual.bodyMaterial.SetFloat(RimGlowId, rig.tentacles ? 0.08f : 0f);   // 해구의 어둠에서 몸집이 보이게
             visual.detailMaterial = CreateMaterial(shader, rig, "BossDetail", detailMap, null, 0.72f,
                 rig.tentacles ? EyeGlow : Color.black, pivot);
 

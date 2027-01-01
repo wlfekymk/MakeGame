@@ -92,6 +92,7 @@ namespace MakeGame.Systems
         private void Awake()
         {
             ApplyBalanceConfigFallback();
+            DeckSeat.TrySeat(transform, true);
 
             // B4-11: 불꽃/연기/불빛 이펙트를 코드로 붙인다. CampfireEffect는 isLit을 읽기만 하는
             // 시각 전용 컴포넌트라 연료/조리 로직에는 아무 영향이 없다(이 한 줄을 지우면 이펙트만

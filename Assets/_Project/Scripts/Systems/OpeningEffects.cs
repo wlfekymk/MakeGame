@@ -149,13 +149,13 @@ namespace MakeGame.Systems
             Emitter(foam, 3f, 10f);
             foam.GetComponent<ParticleSystemRenderer>().renderMode = ParticleSystemRenderMode.HorizontalBillboard;
 
-            sand = Make("Sand", root, Vector3.zero, blend, 900);
+            sand = Make("Sand", root, Vector3.zero, blend, 1100);
             Shape(sand, 13f, 0.9f, 2.2f, 2f, 5.5f, new Color(0.72f, 0.60f, 0.43f, 0.8f), new Color(0.52f, 0.41f, 0.28f, 0.65f));
             Grow(sand, 0.5f, 1.9f, 0.03f);
             sand.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
             Emitter(sand, 3f, 42f);
             var sandMain = sand.main;
-            sandMain.gravityModifier = 0.7f;
+            sandMain.gravityModifier = 0.45f; // 흙덩이보다 오래 떠 있다
 
             clods = Make("Clods", root, Vector3.zero, blend, 900);
             Grow(clods, 1f, 0.8f, 0f);
@@ -298,7 +298,8 @@ namespace MakeGame.Systems
             float due = Mathf.Min(seconds, 0.1f) * 60f;
             int jets = Mathf.FloorToInt(due + Next());
             float speed = SlideDirtSpeed;
-            Throw(sand, jets, 3, ground + Vector3.up * 0.3f, 0.55f, speed, DustLook);
+            // 먼지는 큰 덩이라 줄기를 적게 뿌려도 이어진다. 동체 옆구리를 가릴 만큼 부풀린다.
+            Throw(sand, Mathf.FloorToInt(due * 0.7f + Next()), 3, ground + Vector3.up * 0.3f, 0.62f, speed, DustLook);
             Throw(clods, jets, 3, ground + Vector3.up * 0.2f, 0.75f, speed, ClodLook);
         }
 
@@ -321,7 +322,7 @@ namespace MakeGame.Systems
         };
         private static readonly SprayLook DustLook = new SprayLook
         {
-            size = new Vector2(1.2f, 3.8f), life = new Vector2(0.9f, 2.0f), alpha = new Vector2(0.45f, 0.75f),
+            size = new Vector2(2.6f, 6.5f), life = new Vector2(1.4f, 3.0f), alpha = new Vector2(0.45f, 0.72f),
             tint = new Color(0.64f, 0.54f, 0.41f),
         };
         private static readonly SprayLook ClodLook = new SprayLook
@@ -521,7 +522,7 @@ namespace MakeGame.Systems
         }
 
         /// <summary>공기에 막혀 빠르게 느려지게 한다. 불덩이가 끝없이 퍼지지 않고 한자리에서 부푼다.</summary>
-        private static void Drag(ParticleSystem ps, float drag)
+        internal static void Drag(ParticleSystem ps, float drag)
         {
             var limit = ps.limitVelocityOverLifetime;
             limit.enabled = true;
@@ -575,7 +576,7 @@ namespace MakeGame.Systems
         }
 
         /// <summary>잘게 부서진 물방울 뭉치 한 장(128x128). 어느 쪽으로 늘여도 어색하지 않게 방향이 없다.</summary>
-        private static Texture2D BakeDrops()
+        internal static Texture2D BakeDrops()
         {
             const int Size = 128;
             var texture = new Texture2D(Size, Size, TextureFormat.RGBA32, true) { name = "MG_OpeningDrops" };

@@ -45,7 +45,17 @@ namespace MakeGame.UI
         private const float MessageHeight = 18f;
         private const float HintHeight = 16f;
 
-        private const float BodyWidth = 532f;
+        private const float RowsWidth = 532f;
+
+        /// <summary>오른쪽 칸 고르기 그림의 한 칸 크기와 간격, 전체 폭.</summary>
+        private const float CellSize = 34f;
+        private const float CellPitch = 38f;
+        private const int GridSide = RaftStructure.CellMax - RaftStructure.CellMin + 1;
+        private const float GridWidth = GridSide * CellPitch;
+        private const float GridLeft = RowsWidth + 18f;
+        private const float GridTop = 44f;
+
+        private const float BodyWidth = GridLeft + GridWidth;
 
         private const float NameWidth = 190f;
         private const float CostWidth = 250f;
@@ -268,6 +278,8 @@ namespace MakeGame.UI
                 return;
 
             panelRoot.SetActive(open);
+            if (raft != null)
+                raft.ShowBuildCell(open);
 
             if (!open)
                 return;
@@ -387,6 +399,11 @@ namespace MakeGame.UI
             }
 
             HandleNumberKeys();
+            if (Input.GetKeyDown(CycleCellKey))
+            {
+                raft.CycleBuildCell();
+                RefreshAll();
+            }
 
             // timeScale 0 화면 위에서도 멈추지 않도록 unscaled로 센다(프로젝트 공통 규칙).
             refreshTimer -= Time.unscaledDeltaTime;
@@ -494,10 +511,12 @@ namespace MakeGame.UI
             for (int i = 0; i < rows.Length; i++)
                 rows[i] = CreateRow(i);
 
+            BuildGrid();
+
             messageLabel = CreateLine("Message", MessageTop, MessageHeight, UITheme.FontBody, SunstrokeGold);
 
             var hint = CreateLine("Hint", HintTop, HintHeight, UITheme.FontBody, UITheme.TextDim);
-            hint.text = "숫자키 1~9 또는 [만들기] 클릭 · 제목 표시줄 드래그로 창 이동 · E 또는 X로 닫기";
+            hint.text = "숫자키 1~9 또는 [만들기] 클릭 · 바닥판 자리는 오른쪽 칸 클릭 또는 Q · E 또는 X로 닫기";
         }
 
         /// <summary>본문 폭을 가득 채우는 한 줄짜리 글자(문구/안내). ChestUI.CreateRow와 같은 배치다.</summary>
@@ -531,7 +550,7 @@ namespace MakeGame.UI
                 offsetMin: Vector2.zero, offsetMax: Vector2.zero,
                 color: RowBackground);
             panel.pivot = new Vector2(0f, 1f);
-            panel.sizeDelta = new Vector2(BodyWidth, RowHeight);
+            panel.sizeDelta = new Vector2(RowsWidth, RowHeight);
             panel.anchoredPosition = new Vector2(0f, -(index * (RowHeight + RowSpacing)));
 
             row.background = panel.GetComponent<Image>();
@@ -590,6 +609,108 @@ namespace MakeGame.UI
 
             for (int i = 0; i < rows.Length; i++)
                 UpdateRow(rows[i]);
+
+            RefreshGrid();
+        }
+
+        // ── 바닥판 자리 고르기 ───────────────────────────────────────────────
+
+        private const KeyCode CycleCellKey = KeyCode.Q;
+        private static readonly Color CellBuilt = new Color(0.55f, 0.40f, 0.25f, 1f);
+        private static readonly Color CellFree = new Color(0.30f, 0.33f, 0.34f, 1f);
+        private static readonly Color CellEmpty = new Color(0.10f, 0.11f, 0.12f, 0.6f);
+
+        private readonly Image[] cellImages = new Image[GridSide * GridSide];
+        private readonly Button[] cellButtons = new Button[GridSide * GridSide];
+        private RectTransform weightDot;
+        private Image weightDotImage;
+        private Text balanceLabel;
+
+        /// <summary>위에서 본 뗏목(위쪽이 뱃머리). 빈 칸을 눌러 다음 바닥판 자리를 고르고, 점은 무게중심이다.</summary>
+        private void BuildGrid()
+        {
+            CreateCell(bodyRt, "GridTitle", "바닥판 자리", UITheme.FontHeading, UITheme.TextPrimary,
+                new Vector2(GridLeft, -2f), new Vector2(GridWidth, 20f));
+            CreateCell(bodyRt, "GridBow", "▲ 뱃머리", UITheme.FontBody, UITheme.TextDim,
+                new Vector2(GridLeft, -23f), new Vector2(GridWidth, 16f));
+
+            for (int i = 0; i < cellButtons.Length; i++)
+            {
+                int cellX = RaftStructure.CellMin + i % GridSide;
+                int cellZ = RaftStructure.CellMin + i / GridSide;
+                Button button = UIBuilder.CreateButton(bodyRt, $"Cell{cellX}_{cellZ}", "", () => ChooseCell(cellX, cellZ));
+                var rt = button.GetComponent<RectTransform>();
+                rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.sizeDelta = new Vector2(CellSize, CellSize);
+                rt.anchoredPosition = GridPoint((cellX + 0.5f) * RaftStructure.BaseTilePitch,
+                    (cellZ + 0.5f) * RaftStructure.BaseTilePitch);
+
+                ColorBlock colors = button.colors;
+                colors.disabledColor = Color.white;     // 이미 깐 칸은 흐려지지 않는다
+                button.colors = colors;
+                cellButtons[i] = button;
+                cellImages[i] = button.GetComponent<Image>();
+            }
+
+            weightDot = UIBuilder.CreatePanel(bodyRt, "WeightDot", new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, Vector2.zero, SunstrokeGold);
+            weightDot.pivot = new Vector2(0.5f, 0.5f);
+            weightDot.sizeDelta = new Vector2(10f, 10f);
+            weightDotImage = weightDot.GetComponent<Image>();
+            weightDotImage.raycastTarget = false;
+
+            balanceLabel = CreateCell(bodyRt, "Balance", "", UITheme.FontBody, UITheme.TextPrimary,
+                new Vector2(GridLeft, -(GridTop + GridWidth + 6f)), new Vector2(GridWidth, 48f));
+            balanceLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+            balanceLabel.alignment = TextAnchor.UpperLeft;
+        }
+
+        /// <summary>뗏목 로컬 좌표(m)를 그림 위의 자리로 옮긴다.</summary>
+        private static Vector2 GridPoint(float localX, float localZ)
+        {
+            const float Half = GridWidth * 0.5f;
+            const float PixelsPerMeter = CellPitch / RaftStructure.BaseTilePitch;
+            return new Vector2(GridLeft + Half + localX * PixelsPerMeter, -(GridTop + Half - localZ * PixelsPerMeter));
+        }
+
+        private void ChooseCell(int cellX, int cellZ)
+        {
+            if (raft == null || !raft.ChooseBuildCell(cellX, cellZ))
+                return;
+
+            RefreshAll();
+        }
+
+        private void RefreshGrid()
+        {
+            if (raft == null || weightDot == null)
+                return;
+
+            bool any = raft.TryGetBuildCell(out int nextX, out int nextZ);
+            for (int i = 0; i < cellButtons.Length; i++)
+            {
+                int cellX = RaftStructure.CellMin + i % GridSide;
+                int cellZ = RaftStructure.CellMin + i / GridSide;
+                bool built = raft.HasBaseTileAt(cellX, cellZ);
+                bool free = !built && raft.CanAddBaseTileAt(cellX, cellZ, out _);
+                bool next = any && cellX == nextX && cellZ == nextZ;
+                cellButtons[i].interactable = free;
+                cellImages[i].color = built ? CellBuilt : next ? SunstrokeGold : free ? CellFree : CellEmpty;
+            }
+
+            raft.ShowBuildCell(true);
+
+            RaftSailing sailing = raft.Sailing;
+            bool weighed = sailing != null && raft.BaseTileCount > 0;
+            weightDot.gameObject.SetActive(weighed);
+            balanceLabel.text = weighed ? "● 무게중심\n" + sailing.DescribeBalance() : string.Empty;
+            if (weighed)
+            {
+                weightDot.anchoredPosition = GridPoint(sailing.WeightCenterLocal.x, sailing.WeightCenterLocal.y);
+                weightDotImage.color = sailing.ListMagnitudeDegrees() > RaftSailing.ListNoticeDegrees
+                    ? Color.red : Color.white;
+            }
         }
 
         /// <summary>

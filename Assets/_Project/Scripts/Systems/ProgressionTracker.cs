@@ -107,8 +107,8 @@ namespace MakeGame.Systems
                         : 0;
 
                     // 뗏목(A)을 먼저 쓴다 - Design_Progression 4장의 결정(기본 안내 경로를 배로 둔다).
-                    // 작업대가 사라졌으므로 위치 표기는 "시작 섬 해안"으로 바꿨다 - 틀린 길 안내가 더 나쁘다.
-                    return $"탈출 경로 A — 뗏목 건조 (시작 섬 해안)  [바닥판 {raftTiles}/{RaftStructure.MaxBaseTiles}칸]\n" +
+                    // 작업대가 사라졌으므로 위치 표기는 "물가 어디서나"로 바꿨다 - 틀린 길 안내가 더 나쁘다.
+                    return $"탈출 경로 A — 뗏목 건조 (물가 어디서나)  [바닥판 {raftTiles}/{RaftStructure.OceanReadyTileCount}칸]\n" +
                            $"탈출 경로 B — 경비행기 수리 (잔해: 특대 섬)  [재료 {aircraftPercent}%]";
                 }
 

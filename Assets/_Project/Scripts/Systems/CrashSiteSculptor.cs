@@ -139,6 +139,7 @@ namespace MakeGame.Systems
                 groundBefore[i] = TerrainSampler.SnapToGround(nodes[i].transform.position).y;
 
             DeformMesh(islandTransform, terrainMesh, origin, forward, right, 0f);
+            ClearCabinFloor(islandTransform, terrainMesh, origin, forward, right);
 
             Transform surfaceRoot = islandTransform.Find(IslandMeshGenerator.SurfaceRootName);
 
@@ -241,9 +242,13 @@ namespace MakeGame.Systems
                 }
             }
 
-            if (!changed)
-                return;
+            if (changed)
+                WriteMoved(mesh, vertices, moved);
+        }
 
+        /// <summary>움직인 정점을 메시에 쓰고, 그 둘레의 법선만 다시 계산한다.</summary>
+        private static void WriteMoved(Mesh mesh, Vector3[] vertices, bool[] moved)
+        {
             // 움직인 정점과 맞닿은 삼각형의 정점만 새 법선을 쓰고 나머지는 원래 값으로 되돌린다. 동굴 구멍 둘레의
             // 법선은 원래 지형에서 섞어 온 값(IslandCaves.CutGround)이라, 다시 계산하면 잘게 나뉜 면이 드러난다.
             Vector3[] before = mesh.normals;
@@ -266,6 +271,114 @@ namespace MakeGame.Systems
             }
             mesh.normals = normals;
             mesh.RecalculateBounds();
+        }
+
+        /// <summary>객실 바닥판 윗면은 잔해 원점에서 0.95m 위다. 흙 덮개(+0.12m)까지 그 밑에 남게 하는 땅의 높이 한도.</summary>
+        private const float CabinGroundLimit = 0.70f;
+
+        /// <summary>
+        /// 객실 안으로 밀려든 땅을 바닥판 밑으로 내린다. 고랑의 한가운데는 잔해 원점을 지나지만 앞쪽 동체는 거기서 옆으로
+        /// 2.8m 비켜나 있고 땅은 섬 안쪽으로 높아지므로, 그대로 두면 멀쩡한 객실 앞쪽에 흙이 무릎까지 찬다.
+        /// 바닥을 0.7m 간격으로 짚어, 한도보다 높은 자리의 삼각형을 넘친 만큼 내린다.
+        /// </summary>
+        private static void ClearCabinFloor(Transform meshTransform, Mesh mesh, Vector3 origin, Vector3 forward, Vector3 right)
+        {
+            var spots = new List<Vector2>();
+            for (float x = -1.6f; x <= 1.61f; x += 0.8f)
+            {
+                for (float z = 1.4f; z <= 17.5f; z += 0.7f)
+                    spots.Add(CabinSpot(new Vector3(x, 0f, z), origin, forward, right));
+                for (float z = -11.0f; z <= -0.6f; z += 0.7f)
+                    spots.Add(CabinSpot(new Vector3(-4.2f, 0f, 0f) + Quaternion.Euler(0f, 24f, 0f) * new Vector3(x, 0f, z), origin, forward, right));
+            }
+
+            Vector3[] vertices = mesh.vertices;
+            var moved = new bool[vertices.Length];
+            Vector3 shift = meshTransform.position; // 섬은 회전과 크기가 없다
+            for (int i = 0; i < spots.Count; i++)
+                spots[i] -= new Vector2(shift.x, shift.z);
+            if (LowerUnder(vertices, mesh.triangles, spots, new Vector2(origin.x - shift.x, origin.z - shift.z), moved))
+                WriteMoved(mesh, vertices, moved);
+        }
+
+        /// <summary>짚은 자리마다 땅이 원점 지면보다 CabinGroundLimit 넘게 높으면 그 삼각형의 정점을 내린다. 내렸으면 true.</summary>
+        private static bool LowerUnder(Vector3[] vertices, int[] triangles, List<Vector2> spots, Vector2 center, bool[] moved)
+        {
+            // 정점은 위아래로만 움직이므로 자리마다 삼각형과 무게 좌표를 한 번만 찾는다.
+            int rootTriangle = FindTriangle(vertices, triangles, center, out Vector3 rootWeight);
+            if (rootTriangle < 0)
+                return false;
+            var hits = new int[spots.Count];
+            var weights = new Vector3[spots.Count];
+            for (int i = 0; i < spots.Count; i++)
+                hits[i] = FindTriangle(vertices, triangles, spots[i], out weights[i]);
+
+            bool changed = false;
+            for (int pass = 0; pass < 24; pass++)
+            {
+                // 잔해는 고랑을 판 뒤 원점의 새 지면에 다시 앉으므로 한도도 그 높이를 따라간다.
+                float limit = HeightAt(vertices, triangles, rootTriangle, rootWeight) + CabinGroundLimit;
+                bool over = false;
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    if (hits[i] < 0)
+                        continue;
+                    float excess = HeightAt(vertices, triangles, hits[i], weights[i]) - limit;
+                    if (excess <= 0.01f)
+                        continue;
+                    // 짚은 자리가 꼭 넘친 만큼 내려가도록 가까운 꼭짓점일수록 많이 내린다.
+                    Vector3 w = weights[i];
+                    float scale = excess / (w.x * w.x + w.y * w.y + w.z * w.z);
+                    for (int c = 0; c < 3; c++)
+                    {
+                        int v = triangles[hits[i] + c];
+                        // 가장자리 정점이 바닷물 아래로 꺼지지 않게 한다(섬의 높이 0이 해수면).
+                        vertices[v].y = Mathf.Max(vertices[v].y - scale * w[c], Mathf.Min(vertices[v].y, MinFloorAboveSea));
+                        moved[v] = true;
+                    }
+                    over = changed = true;
+                }
+                if (!over)
+                    break;
+            }
+            return changed;
+        }
+
+        private static float HeightAt(Vector3[] vertices, int[] triangles, int t, Vector3 weight)
+        {
+            return vertices[triangles[t]].y * weight.x + vertices[triangles[t + 1]].y * weight.y + vertices[triangles[t + 2]].y * weight.z;
+        }
+
+        /// <summary>잔해 모델 파일 좌표의 한 점을 월드 수평 좌표로 옮긴다(AirlinerWreck.Place와 같은 규칙).</summary>
+        private static Vector2 CabinSpot(Vector3 file, Vector3 origin, Vector3 forward, Vector3 right)
+        {
+            float x = (file.x + 2.8246f) * AirlinerWreck.Side;
+            float z = file.z - 2.8362f;
+            Vector3 world = origin + right * x + forward * z;
+            return new Vector2(world.x, world.z);
+        }
+
+        /// <summary>수평 좌표가 들어 있는 삼각형의 첫 색인과 그 안의 무게 좌표를 찾는다. 없으면 -1.</summary>
+        private static int FindTriangle(Vector3[] vertices, int[] triangles, Vector2 at, out Vector3 weight)
+        {
+            for (int t = 0; t < triangles.Length; t += 3)
+            {
+                Vector3 a = vertices[triangles[t]], b = vertices[triangles[t + 1]], c = vertices[triangles[t + 2]];
+                if ((a.x < at.x && b.x < at.x && c.x < at.x) || (a.x > at.x && b.x > at.x && c.x > at.x)
+                    || (a.z < at.y && b.z < at.y && c.z < at.y) || (a.z > at.y && b.z > at.y && c.z > at.y))
+                    continue;
+                float area = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+                if (Mathf.Abs(area) < 1e-6f)
+                    continue;
+                float u = ((b.z - c.z) * (at.x - c.x) + (c.x - b.x) * (at.y - c.z)) / area;
+                float v = ((c.z - a.z) * (at.x - c.x) + (a.x - c.x) * (at.y - c.z)) / area;
+                if (u < -0.0001f || v < -0.0001f || u + v > 1.0001f)
+                    continue;
+                weight = new Vector3(u, v, 1f - u - v);
+                return t;
+            }
+            weight = Vector3.zero;
+            return -1;
         }
 
         /// <summary>

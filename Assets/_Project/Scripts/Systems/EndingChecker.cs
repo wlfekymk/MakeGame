@@ -478,6 +478,8 @@ namespace MakeGame.Systems
         {
             if (raft == null)
                 return "뗏목";
+            if (raft.IsCapsized)
+                return "배 바로 세우기";
             if (raft.BaseTileCount < RaftStructure.OceanReadyTileCount)
                 return $"바닥판 {raft.BaseTileCount}/{RaftStructure.OceanReadyTileCount}칸";
             if (!raft.IsOceanReady)

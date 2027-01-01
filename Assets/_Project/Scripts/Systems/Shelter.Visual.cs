@@ -14,6 +14,7 @@ namespace MakeGame.Systems
         private void Awake()
         {
             transform.position += Vector3.up * roofHeight;
+            DeckSeat.TrySeat(transform, true);
             BuildVisual();
         }
 

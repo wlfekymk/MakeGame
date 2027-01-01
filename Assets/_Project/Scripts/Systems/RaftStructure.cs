@@ -159,8 +159,11 @@ namespace MakeGame.Systems
         /// <summary>바닥판 격자의 앞뒤 칸 수(고물→뱃머리). 한 칸 길이는 DeckLength / 이 값이다.</summary>
         public const int BaseGridRows = 4;
 
-        /// <summary>바닥판을 전부 깔았을 때의 칸 수. 격자 치수의 **단일 출처**다.</summary>
-        public const int MaxBaseTiles = BaseGridColumns * BaseGridRows;
+        /// <summary>자리를 고르지 않고 깔 때 채우는 기본 모양(2 x 4)의 칸 수. 진행률은 여기서 다 찬다.</summary>
+        public const int FullDeckTiles = BaseGridColumns * BaseGridRows;
+
+        /// <summary>깔 수 있는 최대 칸 수(4 x 4). 모양은 플레이어가 칸을 골라 정한다.</summary>
+        public const int MaxBaseTiles = (CellMax - CellMin + 1) * (CellMax - CellMin + 1);
 
         // ── 셀 좌표계 ──────────────────────────────────────────────────────────
         /// <summary>
@@ -1018,7 +1021,7 @@ namespace MakeGame.Systems
         /// </summary>
         public float GetOverallProgress()
         {
-            float tileFraction = MaxBaseTiles > 0 ? (float)baseTileCount / MaxBaseTiles : 0f;
+            float tileFraction = Mathf.Clamp01((float)baseTileCount / FullDeckTiles);
 
             int installed = 0;
             for (int i = 0; i < ProgressParts.Length; i++)
@@ -1062,14 +1065,20 @@ namespace MakeGame.Systems
             if (sailing == null)
                 return string.Empty;
 
+            if (sailing.Capsized)
+                return "배가 뒤집혀 있다";
+
+            if (sailing.CapsizeDanger)
+                return sailing.DescribeCapsizeDanger();
+
             if (sailing.FloodWarning)
                 return "[침수] 갑판에 물이 든다 - 짐을 덜어라";
 
             if (sailing.LoadRatio > 1f)
                 return $"[과적] 적재 {Mathf.RoundToInt(sailing.LoadRatio * 100f)}% - 뗏목이 잠긴다";
 
-            if (LoadTiltDegrees > 4f)
-                return $"[쏠림] 짐이 몰려 {Mathf.RoundToInt(LoadTiltDegrees)}도 기울었다";
+            if (LoadTiltDegrees > RaftSailing.ListNoticeDegrees)
+                return $"[쏠림] {sailing.DescribeListSide()} {Mathf.RoundToInt(LoadTiltDegrees)}도 기울었다";
 
             return string.Empty;
         }
@@ -1077,7 +1086,7 @@ namespace MakeGame.Systems
         public string DescribeState()
         {
             var builder = new System.Text.StringBuilder();
-            builder.Append("바닥판 ").Append(baseTileCount).Append('/').Append(MaxBaseTiles);
+            builder.Append("바닥판 ").Append(baseTileCount).Append("칸");
 
             // 갑판 바닥재는 아직 다 깔리지 않았을 때만 적는다 - 다 깔린 뗏목에서 "8/8"을 두 번
             // 보여줘 봐야 정보가 없고, 부품 이름이 밀려 한 줄에 안 들어간다.
@@ -1118,20 +1127,64 @@ namespace MakeGame.Systems
         /// </summary>
         public bool AddBaseTile(RaftBaseTileKind kind)
         {
-            if (kind == RaftBaseTileKind.None || tiles.Count >= MaxBaseTiles)
+            return TryGetBuildCell(out int cx, out int cz) && AddBaseTileAt(cx, cz, kind);
+        }
+
+        private bool cellChosen;
+        private int chosenCellX;
+        private int chosenCellZ;
+
+        /// <summary>다음 바닥판을 놓을 칸을 고른다. 이웃한 빈 칸이 아니면 false이고 아무것도 바뀌지 않는다.</summary>
+        public bool ChooseBuildCell(int cx, int cz)
+        {
+            if (!CanAddBaseTileAt(cx, cz, out _))
                 return false;
 
-            // 자리를 지정하지 않는 호출부다. 옛 순차 격자에서 아직 비어 있는 첫 칸에 놓는다 -
-            // 자유 증축(AddBaseTileAt)이 들어와도 이 경로의 결과가 예전과 같아야 한다.
-            for (int sequence = 0; sequence < BaseGridColumns * BaseGridRows; sequence++)
-            {
-                if (!GetLegacyCell(sequence, out int cx, out int cz))
-                    break;
+            cellChosen = true;
+            chosenCellX = cx;
+            chosenCellZ = cz;
+            return true;
+        }
 
-                if (!HasBaseTileAt(cx, cz))
-                    return AddBaseTileAt(cx, cz, kind);
+        /// <summary>놓을 수 있는 다음 칸으로 고른 자리를 옮긴다(창에서 키보드로 고를 때).</summary>
+        public void CycleBuildCell()
+        {
+            if (!TryGetBuildCell(out int cx, out int cz))
+                return;
+
+            const int Side = CellMax - CellMin + 1;
+            int from = (cz - CellMin) * Side + cx - CellMin;
+            for (int step = 1; step <= Side * Side; step++)
+            {
+                int at = (from + step) % (Side * Side);
+                if (ChooseBuildCell(CellMin + at % Side, CellMin + at / Side))
+                    return;
+            }
+        }
+
+        /// <summary>다음 바닥판이 놓일 칸. 고른 칸이 없으면 기본 모양(2 x 4)을 고물부터 채운다.</summary>
+        public bool TryGetBuildCell(out int cx, out int cz)
+        {
+            cx = chosenCellX;
+            cz = chosenCellZ;
+            if (cellChosen && CanAddBaseTileAt(cx, cz, out _))
+                return true;
+
+            cellChosen = false;
+            for (int sequence = 0; GetLegacyCell(sequence, out cx, out cz); sequence++)
+            {
+                if (CanAddBaseTileAt(cx, cz, out _))
+                    return true;
             }
 
+            for (cz = CellMin; cz <= CellMax; cz++)
+            {
+                for (cx = CellMin; cx <= CellMax; cx++)
+                {
+                    if (CanAddBaseTileAt(cx, cz, out _))
+                        return true;
+                }
+            }
             return false;
         }
 
@@ -1162,7 +1215,7 @@ namespace MakeGame.Systems
         /// </summary>
         public void SetBaseTileCount(int count)
         {
-            int clamped = Mathf.Clamp(count, 0, MaxBaseTiles);
+            int clamped = Mathf.Clamp(count, 0, FullDeckTiles);
             if (clamped == tiles.Count)
                 return;
 
@@ -1378,8 +1431,7 @@ namespace MakeGame.Systems
 
             floorPrimary = null;
             floorSecondary = null;
-            sailPrimary = null;
-            sailSecondary = null;
+            RaftShapes.Clear();
             rudderPrimary = null;
             rudderSecondary = null;
             anchorPrimary = null;
@@ -1520,6 +1572,9 @@ namespace MakeGame.Systems
             if (sailing != null)
                 sailing.TickNavigation();
 
+            SyncBoardingRamp();
+            UpdateSailCloth();
+
             UpdateWaveMotion();
 
             // 외부에서 상태를 직접 되돌리는 경로(불러오기)를 위한 안전망. 상태 지문이 그대로면
@@ -1586,7 +1641,6 @@ namespace MakeGame.Systems
             if (worldMap == null)
             {
                 // 월드 매니저가 없는 테스트 씬 등: 지금 있는 자리에 그대로 짓는다.
-                rampFootLocalY = 0f;
                 CaptureWaveAnchor();
                 anchored = true;
                 RefreshVisual();
@@ -1664,13 +1718,8 @@ namespace MakeGame.Systems
             //   깊은 물에 자유 배치를 하면 해저가 -3m라 하한까지 내려가고, 발판이 바다로 잠수하는
             //   커다란 판때기가 된다. 뭍이 없으면 발판은 **수면에 걸치는 것**이 맞다 - 거기서부터는
             //   헤엄쳐 올라오는 자리다.
-            Vector3 facing = rotation * Vector3.forward;
-            Vector3 rampFoot = center - facing * (DeckLength * 0.5f + RampRun);
-            float groundY = SampleTerrainHeight(rampFoot, out bool hitTerrain);
-            float rampRelative = hitTerrain ? groundY - center.y - RampFootDig : -RampFootDig;
-            rampFootLocalY = Mathf.Clamp(rampRelative, -RampFootDig, DeckSurfaceY - 0.08f);
-
             CaptureWaveAnchor();
+            builtSignature = -1;
             anchored = true;
             RefreshVisual();
         }
@@ -1879,19 +1928,81 @@ namespace MakeGame.Systems
         public float CurrentTiltDegrees =>
             Mathf.Max(Mathf.Abs(smoothedPitchDeg), Mathf.Abs(smoothedRollDeg));
 
+        /// <summary>파도만으로 기운 각(도, x = pitch, y = roll).</summary>
+        public Vector2 WaveTiltDegrees => new Vector2(smoothedPitchDeg, smoothedRollDeg);
+
+        /// <summary>뒤집혔거나 뒤집히는 중인가. 이동안에는 갑판에 짓거나 놓을 수 없다.</summary>
+        public bool IsCapsized => sailing != null && sailing.CapsizeAngle > 0f;
+
         /// <summary>지금 플레이어가 갑판(또는 그 언저리)에 올라타 있는가. 판정은 CarryRider와 같다.</summary>
-        public bool IsRiderAboard
+        public bool IsRiderAboard => TryGetRiderLocal(out _);
+
+        /// <summary>
+        /// 선체 범위 안에 있는 플레이어를 가장 가까운 뱃전 밖의 물로 옮긴다. 도는 배의 갑판과 난간은
+        /// 캐릭터를 밀어내지 못하고 파고들므로(CarryRider 주석과 같은 이유), 직접 빼내야 한다.
+        /// </summary>
+        public void ThrowRiderOff()
+        {
+            const float Clearance = 1.3f;
+            const float FeetBelowSea = 0.9f;
+
+            EnsureRider();
+            if (riderController == null)
+                return;
+
+            Vector3 world = riderController.transform.position;
+            Vector3 local = Quaternion.Inverse(anchorRotation) * (world - anchorPosition);
+            GetHullExtent(out float minZ, out float length, out float minX, out float width);
+            float left = minX - Clearance, right = minX + width + Clearance;
+            float back = minZ - Clearance, front = minZ + length + Clearance;
+            if (local.x < left || local.x > right || local.z < back || local.z > front
+                || Mathf.Abs(local.y) > 6f)
+                return;
+
+            float toSide = Mathf.Min(local.x - left, right - local.x);
+            float toEnd = Mathf.Min(local.z - back, front - local.z);
+            if (toSide <= toEnd)
+                local.x = local.x - left < right - local.x ? left : right;
+            else
+                local.z = local.z - back < front - local.z ? back : front;
+            local.y = -FeetBelowSea;
+
+            // CharacterController가 켜져 있으면 위치 대입을 되돌린다.
+            bool wasEnabled = riderController.enabled;
+            riderController.enabled = false;
+            riderController.transform.position = anchorPosition + anchorRotation * local;
+            riderController.enabled = wasEnabled;
+        }
+
+        /// <summary>올라탄 플레이어의 뗏목 로컬 위치. 타고 있지 않으면 false.</summary>
+        public bool TryGetRiderLocal(out Vector3 local)
+        {
+            local = Vector3.zero;
+            EnsureRider();
+
+            if (riderController == null || !riderController.enabled
+                || !riderController.gameObject.activeInHierarchy)
+                return false;
+
+            local = Quaternion.Inverse(transform.rotation) * (riderController.transform.position - transform.position);
+            return IsOnboardLocal(local);
+        }
+
+        /// <summary>뜨는 힘의 중심(로컬 XZ). 드럼통 바닥판을 깐 쪽이 더 잘 버틴다.</summary>
+        public Vector2 BuoyancyCenterLocal
         {
             get
             {
-                EnsureRider();
-
-                if (riderController == null || !riderController.enabled
-                    || !riderController.gameObject.activeInHierarchy)
-                    return false;
-
-                return IsOnboardLocal(
-                    Quaternion.Inverse(transform.rotation) * (riderController.transform.position - transform.position));
+                Vector2 sum = Vector2.zero;
+                float total = 0f;
+                for (int i = 0; i < tiles.Count; i++)
+                {
+                    float units = GetBuoyancy((RaftBaseTileKind)(tiles[i].code & KindMask));
+                    Vector3 center = GetCellCenterLocal(tiles[i].x, tiles[i].z);
+                    sum += units * new Vector2(center.x, center.z);
+                    total += units;
+                }
+                return total > 0f ? sum / total : Vector2.zero;
             }
         }
 
@@ -1962,14 +2073,14 @@ namespace MakeGame.Systems
             if (sailing != null)
             {
                 loadSink = sailing.HullSinkMeters;
-                loadList = sailing.ListDegrees;
+                loadList = sailing.ListDegrees + sailing.SwayDegrees;
             }
 
             bool wavesActive = waveMotionEnabled && baseTileCount > 0;
             if (!wavesActive)
             {
                 bool settled = smoothedHeave == 0f && smoothedPitchDeg == 0f && smoothedRollDeg == 0f
-                    && loadSink == 0f && loadList == Vector2.zero;
+                    && loadSink == 0f && loadList == Vector2.zero && !IsCapsized;
 
                 if (settled && transform.position == anchorPosition && transform.rotation == anchorRotation)
                     return;
@@ -2008,6 +2119,11 @@ namespace MakeGame.Systems
 
             Vector3 newPosition = anchorPosition + Vector3.up * (smoothedHeave - loadSink);
             Quaternion newRotation = anchorRotation * Quaternion.Euler(totalPitch, 0f, totalRoll);
+            if (IsCapsized)
+            {
+                newRotation = newRotation * Quaternion.AngleAxis(sailing.CapsizeAngle, sailing.CapsizeAxis);
+                newPosition += Vector3.up * sailing.CapsizeLift;
+            }
 
             UpdateDeckFreeboard(newPosition, newRotation);
 
@@ -2030,7 +2146,7 @@ namespace MakeGame.Systems
         /// 짐 쏠림이 더할 수 있는 기울기의 상한(도). RaftSailing.MaxListDegrees와 같은 값이어야 한다 -
         /// 여기서 합계를 자를 때 쓴다(파도 상한만으로는 쏠림이 하드 리밋을 우회한다).
         /// </summary>
-        private const float MaxLoadTiltDegrees = 10f;
+        private const float MaxLoadTiltDegrees = RaftSailing.MaxListDegrees;
 
         /// <summary>
         /// 지금 짐 쏠림으로 기울어 있는 각(도). **위험 판정에는 쓰지 않는다**(CurrentTiltDegrees 주석) -
@@ -2048,7 +2164,7 @@ namespace MakeGame.Systems
         /// </summary>
         private void UpdateDeckFreeboard(Vector3 position, Quaternion rotation)
         {
-            if (baseTileCount <= 0)
+            if (baseTileCount <= 0 || IsCapsized)
             {
                 DeckFreeboard = 1f;
                 return;
@@ -2158,6 +2274,10 @@ namespace MakeGame.Systems
             if (baseTileCount <= 0)
                 return false;
 
+            // 뒤집히기 시작한 배에는 버티고 서 있을 수 없다(RaftSailing.Capsize.cs가 물로 떨어뜨린다).
+            if (sailing != null && sailing.CapsizeAngle > RaftSailing.ThrowOffAngle)
+                return false;
+
             // ★ **실제로 깔린 선체 범위**로 잰다. 예전에는 격자 전체(4x8)를 상자로 썼는데,
             //   그러면 바닥판 한 칸짜리 뗏목이 사방 2~4m를 자기 갑판이라고 주장한다. 무게 개념이
             //   들어오면서 그게 눈에 보이는 사고가 됐다 - 옆에서 헤엄치는 사람을 탑승자로 세어
@@ -2187,8 +2307,26 @@ namespace MakeGame.Systems
         /// <summary>플레이어 참조를 다시 찾는 주기(초). 프레임당 전역 검색을 하지 않기 위한 값이다.</summary>
         private const float RiderRescanInterval = 1f;
 
-        /// <summary>승선 발판이 닿는 해변 높이(로컬 y). 지형 최대 높이가 씬 값으로 바뀌어도 따라가도록 실측한다.</summary>
-        private float rampFootLocalY;
+        /// <summary>
+        /// 지금 자리에서 승선 발판 밑동이 닿을 로컬 높이. 발판을 만들 때마다 잰다 -
+        /// 다른 섬에 대면 물 깊이가 달라 처음 잰 높이로는 발판이 모래를 뚫거나 허공에 뜬다.
+        /// </summary>
+        private float MeasureRampFoot()
+        {
+            GetStern(out float sternZ, out float sternX, out float sternWidth);
+            Vector3 foot = anchorPosition
+                + anchorRotation * new Vector3(sternX + sternWidth * RampSide, 0f, sternZ - RampRun);
+            float groundY = SampleTerrainHeight(foot, out bool hitTerrain);
+            float relative = hitTerrain ? groundY - anchorPosition.y - RampFootDig : -RampFootDig;
+            return Mathf.Clamp(relative, -RampFootDig, DeckSurfaceY - 0.08f);
+        }
+
+        /// <summary>조종을 그만둔 자리에 맞춰 발판을 다시 내린다.</summary>
+        public void ReseatRamp()
+        {
+            builtSignature = -1;
+            RefreshVisual();
+        }
 
         /// <summary>
         /// 뗏목을 놓을 방향(섬 중심 → 물가). 플레이어가 게임을 시작할 때 바라보는 방향

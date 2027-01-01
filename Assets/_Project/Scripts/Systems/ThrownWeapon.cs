@@ -508,6 +508,21 @@ namespace MakeGame.Systems
             Destroy(gameObject);
         }
 
+        /// <summary>
+        /// 월드에 남은 던진 창을 모두 없앤다. 저장을 불러올 때 부른다 - 가방은 저장 시점으로 돌아가므로
+        /// 땅에 꽂힌 창을 남기면 같은 창이 둘이 된다.
+        /// </summary>
+        public static void ClearAll()
+        {
+            for (int i = active.Count - 1; i >= 0; i--)
+            {
+                ThrownWeapon weapon = active[i];
+                if (weapon != null)
+                    weapon.DestroySelf();
+            }
+            active.Clear();
+        }
+
         /// <summary>파괴 경로가 무엇이든(씬 전환 포함) 정적 목록에 죽은 참조가 남지 않게 한다.</summary>
         private void OnDestroy()
         {

@@ -194,6 +194,11 @@ Shader "MG/Ocean"
             float4 _MG_WaveDirZ;    // D_i.z (단위벡터)
             float4 _MG_SeaState;    // x = 바다 거칠기 0~1, y = 평균 해수면 y(m)
 
+            // ---- [깊은 그림자] DeepEncounter.cs가 미는 전역. 난바다에서 배 밑을 지나는 거대한 그림자 ----
+            float4 _MG_DeepShadow;    // xy = 중심 XZ, z = 몸길이의 절반(m), w = 짙기 0~1(0이면 아래 분기가 빠진다)
+            float4 _MG_DeepShadowDir; // xy = 머리 방향 XZ, z = 꼬리 젓기 -1~1, w = 밤 0~1
+            float4 _MG_TrenchSpots[3]; // DeepTrench.cs가 민다. xy = 해구 중심 XZ, z = 반지름(m), w = 있으면 1
+
             // ---- [비 파문] RainWetness.cs가 미는 전역(위 헤더의 계약) ----
             float _MG_MoonGlint;      // 밤에 달빛 길을 더 밝히는 배수(낮에는 0). DayNightCycle이 넣는다
             float _MG_RainIntensity;  // 비 세기 0~1(0이면 아래 분기가 통째로 빠진다)
@@ -343,6 +348,38 @@ Shader "MG/Ocean"
                 return isEmpty ? 1e6 : LinearEyeDepth(raw, _ZBufferParams);
             }
 
+            // 깊은 그림자의 짙기(0~1). 몸통, 가슴지느러미, 꼬리지느러미를 물에 번진 윤곽으로 그린다.
+            float MGDeepShadow(float2 p)
+            {
+                float2 q = (p - _MG_DeepShadow.xy) / max(_MG_DeepShadow.z, 1.0);
+                float u = dot(q, _MG_DeepShadowDir.xy);
+                float v = abs(dot(q, float2(-_MG_DeepShadowDir.y, _MG_DeepShadowDir.x)));
+                // 몸통: 앞쪽 3분의 1이 가장 넓고 꼬리자루로 갈수록 가늘다.
+                float b = saturate((u + 0.92) / 1.90);
+                float body = 0.245 * pow(max(b, 0.0), 0.85) * sqrt(saturate((0.99 - u) * 2.6)) + 0.012;
+                float s = (1.0 - smoothstep(-0.07, 0.07, v - body)) * smoothstep(-1.02, -0.85, u) * (1.0 - smoothstep(0.90, 1.06, u));
+                // 가슴지느러미: 뒤로 젖혀진 긴 날개.
+                float w = u - (0.40 - 0.42 * (v - 0.16));
+                s = max(s, (1.0 - smoothstep(0.03, 0.12, abs(w))) * (1.0 - smoothstep(0.48, 0.66, v)) * 0.9);
+                // 꼬리지느러미: 젓는 동안 앞뒤로 조금 줄었다 늘어난다.
+                float k = u + 0.93 + 0.30 * v - 0.03 * _MG_DeepShadowDir.z;
+                s = max(s, (1.0 - smoothstep(0.03, 0.12, abs(k))) * (1.0 - smoothstep(0.24, 0.38, v)) * 0.9);
+                return saturate(s) * _MG_DeepShadow.w;
+            }
+
+            // 화면의 한 자리에서 물을 지나 보이는 색. column은 시선이 지나는 물의 길이(m).
+            half3 MGSeeThrough(float2 uv, float column, half3 body, float murk, half rainGray, float openSea)
+            {
+                float path = min(column, 80.0);
+                // 난바다에서 수면 아래의 물체는 햇빛이 물결에 흩어진 뒤에 닿고, 그 빛이 다시 물을 지나 올라온다. 수면을 막
+                // 벗어난 자리에서 0으로 시작해 금세 다 차므로 물 밖과의 경계는 끊기지 않는다. 없으면 희뿌연 유리처럼 뜬다.
+                float sunk = openSea * (1.0 - exp(-2.5 * path));
+                path += 2.4 * sunk;
+                half3 transmit = exp(-path * _Absorption.rgb);
+                transmit = lerp(transmit, dot(transmit, half3(0.2126, 0.7152, 0.0722)).xxx, rainGray);
+                return lerp(SampleSceneColor(uv) * transmit * (1.0 - 0.30 * sunk), body, 1.0 - exp(-path * murk));
+            }
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
@@ -431,6 +468,9 @@ Shader "MG/Ocean"
                 float refractScale = 0.045 * _RefractionStrength
                     * (isFrontFace ? saturate(verticalDepth / 0.3) : 2.2)
                     / max(surfaceEyeDepth * 0.12, 1.0);
+                // 난바다에서는 밀 것이 물에 잠긴 물체뿐이다. 잔물결만큼 다 밀면 몸 가장자리가 톱니처럼 갈라지므로 덜 민다.
+                float openSea = smoothstep(0.03, 0.25, IN.waveMask);
+                refractScale *= 1.0 - 0.7 * openSea * frontGate;
                 float2 refractUV = clamp(screenUV + normalWS.xz * refractScale, 0.002, 0.998);
                 float refractedDepth = MGSceneEyeDepth(refractUV);
                 if (refractedDepth < surfaceEyeDepth)
@@ -469,7 +509,6 @@ Shader "MG/Ocean"
                 float pulse = 0.5 + 0.5 * sin(foamDepth * 7.0 + t * 0.838 + crestSeed * 2.5 + foamNoise * 0.6);
                 // 난바다에는 물가가 없다. 거기서 얕게 읽히는 것은 수면 바로 아래의 물체(상어, 뗏목, 난파물)이므로, 몸 전체를
                 // 거품으로 덮지 않고 물과 맞닿은 가는 선만 남긴다. 덮으면 물체 자리가 희게 뚫린 것처럼 보인다.
-                float openSea = smoothstep(0.03, 0.25, IN.waveMask);
                 float shoreAmt = saturate(edge * edge * 0.95 + edge * 0.60 * pulse) * frontGate * (1.0 - openSea);
                 edge *= 1.0 - openSea;
                 float touch = 1.0 - smoothstep(0.0, 0.30, waterColumn + (fx.a - 0.5) * 0.16);
@@ -537,6 +576,22 @@ Shader "MG/Ocean"
                 waterColor = lerp(waterColor, dot(waterColor, half3(0.2126, 0.7152, 0.0722)) * half3(0.90, 1.03, 1.05), rainGray);
                 half3 body = waterColor * (ambient + mainLight.color * ndotl);
 
+                // 해구 위의 물은 검푸르다. 물 위에서 해구를 찾는 단서다.
+                float pit = 0.0;
+                [unroll]
+                for (int s = 0; s < 3; s++)
+                    pit = max(pit, _MG_TrenchSpots[s].w * (1.0 - smoothstep(0.55, 1.25, distance(posXZ, _MG_TrenchSpots[s].xy) / max(_MG_TrenchSpots[s].z, 1.0))));
+                body *= 1.0 - half3(0.55, 0.62, 0.48) * (pit * frontGate);
+
+                // 배 밑을 지나는 거대한 그림자. 물결이 윤곽을 흔들고, 밤에는 놀란 플랑크톤이 둘레에서 푸르게 빛난다.
+                UNITY_BRANCH
+                if (_MG_DeepShadow.w > 0.001 && isFrontFace)
+                {
+                    float shade = MGDeepShadow(posXZ + softNormalWS.xz * 7.0) * openSea;
+                    body *= 1.0 - 0.80 * shade;
+                    body += half3(0.010, 0.085, 0.105) * (shade * (1.0 - shade) * 4.0 * _MG_DeepShadowDir.w * (0.35 + 1.1 * fx.g));
+                }
+
                 // 파도 마루 투과광: 해를 마주 볼 때 서 있는 얇은 물이 청록으로 비친다. 잔잔한 날은 0이다.
                 half crestBackLit = saturate(dot(-viewDir, mainLight.direction));
                 body += _CrestColor.rgb * mainLight.color * (crestBackLit * crestBackLit * crestBackLit
@@ -563,21 +618,49 @@ Shader "MG/Ocean"
                 {
                     // 바닥에서 올라온 빛은 물을 지나며 붉은빛부터 사라지고(비어-람베르트), 물 자체의 색이 쌓인다.
                     // 불투명 텍스처는 이미 안개를 먹었으므로 물 색에만 안개를 건다(이중 안개 방지).
-                    half3 behind = SampleSceneColor(refractUV);
-                    float path = min(waterColumn, 80.0);
-                    // 깊이 그림은 물체의 가장자리에서 계단이 진다. 가까운 물에서는 둘레 네 곳의 비침을 평균해 부드럽게 잇는다.
-                    {
-                        float2 texel = 1.25 / _ScaledScreenParams.xy;
-                        float4 around = float4(MGSceneEyeDepth(refractUV + texel * float2(1.0, 0.4)), MGSceneEyeDepth(refractUV + texel * float2(-0.4, 1.0)),
-                            MGSceneEyeDepth(refractUV + texel * float2(-1.0, -0.4)), MGSceneEyeDepth(refractUV + texel * float2(0.4, -1.0)));
-                        float4 clearness = exp(-0.2 * clamp(around - surfaceEyeDepth, 0.0, 80.0));
-                        float soft = -5.0 * log(max((exp(-0.2 * path) + dot(clearness, float4(1, 1, 1, 1))) * 0.2, 1e-7));
-                        path = lerp(soft, path, saturate(viewDist / 15.0 - 2.0)); // 30~45m에서 끝난다
-                    }
-                    half3 transmit = exp(-path * _Absorption.rgb);
-                    transmit = lerp(transmit, dot(transmit, half3(0.2126, 0.7152, 0.0722)).xxx, rainGray);
-                    float opacity = 1.0 - exp(-path * _Turbidity * (1.0 + 1.6 * churn));
-                    color = lerp(behind * transmit, MixFog(body, IN.fogFactor), opacity);
+                    half3 bodyFogged = MixFog(body, IN.fogFactor);
+                    float murk = _Turbidity * (1.0 + 1.6 * churn);
+                    half3 seen = MGSeeThrough(refractUV, waterColumn, bodyFogged, murk, rainGray, openSea);
+                    // 깊이 그림은 물체의 가장자리에서 계단이 진다. 앞뒤가 크게 갈리는 자리만 둘레 네 곳과 평균한다.
+                    // 색도 제 깊이와 짝지어 함께 평균해야 한다. 깊이만 평균하면 뒤의 빈 하늘색이 비쳐 물체에 청록 테가 생긴다.
+                    float2 texel = 1.25 / _ScaledScreenParams.xy;
+                    float2 uv1 = refractUV + texel * float2(1.0, 0.4), uv2 = refractUV + texel * float2(-0.4, 1.0);
+                    float2 uv3 = refractUV + texel * float2(-1.0, -0.4), uv4 = refractUV + texel * float2(0.4, -1.0);
+                    float4 columns = float4(MGSceneEyeDepth(uv1), MGSceneEyeDepth(uv2), MGSceneEyeDepth(uv3), MGSceneEyeDepth(uv4)) - surfaceEyeDepth;
+                    // 수면보다 앞에 있는 것(물 밖으로 나온 지느러미)은 물속 색이 아니므로 섞지 않는다.
+                    float4 wet = step(0.0, columns);
+                    columns = clamp(columns, 0.0, 80.0);
+                    float nearest = min(min(columns.x, columns.y), min(columns.z, columns.w));
+                    float farthest = max(max(columns.x, columns.y), max(columns.z, columns.w));
+                    float seam = saturate((max(farthest, min(waterColumn, 80.0)) - min(nearest, waterColumn)) * 1.5 - 0.3) * (1.0 - saturate(viewDist / 15.0 - 2.0));
+                    half3 blended = seen
+                        + MGSeeThrough(uv1, columns.x, bodyFogged, murk, rainGray, openSea) * wet.x
+                        + MGSeeThrough(uv2, columns.y, bodyFogged, murk, rainGray, openSea) * wet.y
+                        + MGSeeThrough(uv3, columns.z, bodyFogged, murk, rainGray, openSea) * wet.z
+                        + MGSeeThrough(uv4, columns.w, bodyFogged, murk, rainGray, openSea) * wet.w;
+                    color = lerp(seen, blended / (1.0 + dot(wet, float4(1, 1, 1, 1))), seam);
+
+                    // 난바다의 잠긴 물체는 윤곽을 안쪽으로 한 겹 깎아 물색에 녹인다. 불투명 그림은 절반 크기라 가장자리 두
+                    // 화소쯤에 뒤의 밝은 하늘색이 섞여 있고, 그대로 두면 거친 테로 보인다. 둘레 여덟 곳 가운데 물체가 덮은
+                    // 비율이 절반이면 물색, 모두 덮으면 물체색이다.
+                    float2 uv5 = refractUV + texel * float2(1.5, -1.5), uv6 = refractUV + texel * float2(1.5, 1.5);
+                    float2 uv7 = refractUV + texel * float2(-1.5, 1.5), uv8 = refractUV + texel * float2(-1.5, -1.5);
+                    float4 outer = clamp(float4(MGSceneEyeDepth(uv5), MGSceneEyeDepth(uv6), MGSceneEyeDepth(uv7), MGSceneEyeDepth(uv8)) - surfaceEyeDepth, 0.0, 80.0);
+                    float centre = min(waterColumn, 80.0);
+                    float rimNear = min(min(min(outer.x, outer.y), min(outer.z, outer.w)), min(nearest, centre));
+                    float cover = (dot(1.0 - saturate((columns - rimNear) * 1.5 - 0.3), float4(1, 1, 1, 1))
+                        + dot(1.0 - saturate((outer - rimNear) * 1.5 - 0.3), float4(1, 1, 1, 1))
+                        + 1.0 - saturate((centre - rimNear) * 1.5 - 0.3)) / 9.0;
+                    // 가장 먼 것이 읽힌 자리의 색이 물체 뒤의 물색이다.
+                    float2 uvFar = refractUV;
+                    float rimFar = centre;
+                    if (outer.x > rimFar) { rimFar = outer.x; uvFar = uv5; }
+                    if (outer.y > rimFar) { rimFar = outer.y; uvFar = uv6; }
+                    if (outer.z > rimFar) { rimFar = outer.z; uvFar = uv7; }
+                    if (outer.w > rimFar) { rimFar = outer.w; uvFar = uv8; }
+                    half3 behindObject = MGSeeThrough(uvFar, rimFar, bodyFogged, murk, rainGray, openSea);
+                    half3 softened = lerp(behindObject, seen, smoothstep(0.45, 1.0, cover));
+                    color = lerp(color, softened, openSea * (1.0 - saturate(viewDist / 15.0 - 2.0)));
 
                     // 하늘 반사. Forward+에서는 오브젝트별 프로브(unity_SpecCube0)가 보장되지 않아
                     // URP가 매 카메라에 넣는 전역 환경 큐브맵을 읽는다. 아래로 꺾인 반사는 위로 접는다.

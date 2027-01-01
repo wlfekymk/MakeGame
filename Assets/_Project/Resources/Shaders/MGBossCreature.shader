@@ -7,6 +7,7 @@
 // 값은 BossVisual의 표가 넣는다(모델을 다시 만들면 boss_sculpt.py가 찍는 BOSS_RIG와 맞출 것).
 //  · 물고기(_Mode 0): 머리에서 꼬리로 흐르는 물결. 단면을 휜 중심선에 수직으로 다시 세우므로 몸이
 //    밀려 찌그러지지 않는다. 턱은 경첩을 축으로 돌리고, 도는 쪽으로 몸이 휜다.
+//  · 고래(_Mode 2): 꼬리를 위아래로 젓는다. _Extra.x는 꼬리를 드는 높이. 턱은 쓰지 않는다.
 //  · 문어(_Mode 1): 팔 뿌리에서 먼 정점일수록 크게 물결치고 외투막이 숨을 쉰다.
 // 법선도 같은 식으로 돌린다. 그림자·깊이·노멀 패스가 모두 같은 함수를 쓴다.
 // 판정 상자는 콜라이더라 여기서 바뀌지 않는다.
@@ -20,8 +21,9 @@ Shader "MG/BossCreature"
         _BumpScale("노멀 세기", Float) = 1.0
         _Smoothness("매끄러움", Range(0.0, 1.0)) = 0.45
         [HDR] _GlowColor("발광 색", Color) = (0, 0, 0, 0)
+        _RimGlow("몸 가장자리의 발광(0이면 없음)", Range(0.0, 1.0)) = 0
 
-        _Mode("0 물고기 / 1 문어", Float) = 0
+        _Mode("0 물고기 / 1 문어 / 2 고래", Float) = 0
         _Pivot("몸통 중심(모델 좌표)", Vector) = (0, 0, 0, 0)
         _Wave("위상, 진폭(m), 파수(rad/m), 숨 위상", Vector) = (0, 0, 1, 0)
         _Span("시작 z(또는 r), 끝 z(또는 r), 머리 쪽 비율, 지수", Vector) = (1, -1, 0.1, 2)
@@ -56,6 +58,7 @@ Shader "MG/BossCreature"
             float _Mode;
             half _BumpScale;
             half _Smoothness;
+            half _RimGlow;
         CBUFFER_END
 
         // 휜 중심선의 옆 치우침(m).
@@ -98,6 +101,23 @@ Shader "MG/BossCreature"
             g.xz = across * g.x + along * g.z;
         }
 
+        // 고래: 물고기의 옆 물결을 위아래로 돌린 것. 꼬리지느러미가 수평이라 이 방향으로 젓는다.
+        void MGWhale(inout float3 p, inout float3 n, inout float3 g)
+        {
+            float f = saturate((abs(p.x) - _Extra.z) * 0.6);
+            float reach = max(abs(p.x) - _Extra.z, 0.0);
+            p.y += _Extra.w * f * reach * reach * sin(_Wave.w);
+
+            float d = MGSpineOffset(p.z);
+            float slope = (MGSpineOffset(p.z + 0.05) - MGSpineOffset(p.z - 0.05)) * 10.0;
+            float inv = rsqrt(1.0 + slope * slope);
+            float2 along = float2(slope, 1.0) * inv;   // (y, z) 중심선 방향
+            float2 across = float2(inv, -slope * inv); // (y, z) 위 방향
+            p.yz = float2(d, p.z) + across * p.y;
+            n.yz = across * n.y + along * n.z;
+            g.yz = across * g.y + along * g.z;
+        }
+
         void MGTentacle(inout float3 p, inout float3 n)
         {
             float2 v = p.xz - _Crown.xz;
@@ -138,8 +158,10 @@ Shader "MG/BossCreature"
             float3 p = positionOS - _Pivot.xyz;
             if (_Mode < 0.5)
                 MGFish(p, normalOS, tangentOS);
-            else
+            else if (_Mode < 1.5)
                 MGTentacle(p, normalOS);
+            else
+                MGWhale(p, normalOS, tangentOS);
             positionOS = p + _Pivot.xyz;
             normalOS = normalize(normalOS);
         }
@@ -275,7 +297,9 @@ Shader "MG/BossCreature"
                 surfaceData.alpha = 1.0;
                 // 발광점은 몸에서 팔 끝으로 물결치듯 밝아진다. 가려져도 0이 되지 않아 어둠 속에서 윤곽이 남는다.
                 half pulse = 0.55 + 0.45 * sin(_Wave.w * 1.5 - IN.fogRadius.y * 1.4);
-                surfaceData.emission = _GlowColor.rgb * (tex.a * pulse);
+                // 몸의 가장자리도 옅게 빛나, 등이 없어도 가까이 가면 어둠 속에서 몸집이 드러난다.
+                half rim = 1.0 - saturate(dot(normalWS, inputData.viewDirectionWS));
+                surfaceData.emission = _GlowColor.rgb * (tex.a * pulse + _RimGlow * rim * rim * rim * (0.6 + 0.4 * pulse));
 
                 half3 color = UniversalFragmentPBR(inputData, surfaceData).rgb;
 

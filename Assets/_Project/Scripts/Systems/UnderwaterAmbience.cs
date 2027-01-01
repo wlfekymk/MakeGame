@@ -91,6 +91,26 @@ namespace MakeGame.Systems
         [Tooltip("최대 수심에서 밝기(안개색/환경광)에 곱할 배율(깊을수록 어두워진다).")]
         public float depthBrightnessMultiplier = 0.6f; // 배경이 배보다 밝아야 윤곽이 읽힌다
 
+        // 해구(28~45m)는 난파선보다 더 어둡다. 여기서는 스스로 빛나는 것과 등이 비춘 것만 보인다.
+        [Tooltip("maxAttenuationDepth보다 깊은 곳이 가장 어두워지는 수심(m).")]
+        public float abyssDepth = 43f;
+
+        [Tooltip("abyssDepth에서 밝기(환경광, 햇빛)에 한 번 더 곱할 배율.")]
+        public float abyssBrightnessMultiplier = 0.16f;
+
+        // 이보다 어두우면 후처리의 대비에 눌려 완전한 검정이 되고, 괴수의 윤곽이 배경에 묻힌다.
+        [Tooltip("abyssDepth에서 수렴하는 안개 색(검은 남색). 깊이 배율을 더 곱하지 않은 최종 색이다.")]
+        public Color abyssFogColor = new Color(0.009f, 0.041f, 0.072f);
+
+        [Tooltip("abyssDepth에서 안개 밀도에 한 번 더 곱할 배율. 깊은 물은 어둡지만 맑아 등의 빛이 멀리 간다.")]
+        public float abyssDensityMultiplier = 0.72f; // 15m 앞의 물체가 39%에서 61%로 남는다
+
+        private const float AbyssNightLight = 0.55f; // 해구는 밤에도 생물의 빛으로 이만큼은 푸르다
+
+        // 햇빛을 줄일 때 쓴다. 게임이 멈춰 DayNightCycle이 새 값을 넣지 않는 동안 거듭 곱하지 않게 한다.
+        private float dimmedSun = -1f;
+        private float sunBeforeDim;
+
         /// <summary>
         /// 이번 프레임 메인 카메라가 해수면 아래에 있는지. 다음 웨이브의 해저 연출/수중 사운드
         /// 작업이 읽는 공개 계약이다. 카메라나 WorldMapManager를 못 찾으면 항상 false.
@@ -230,8 +250,9 @@ namespace MakeGame.Systems
             // 값을 그대로 읽어 dayIntensity로 정규화한다 - 밤/비까지 이미 반영된 최종값이라
             // 별도 시간 계산 없이 "밤 잠수는 거의 암흑, 비 오는 낮은 침침"이 공짜로 성립한다.
             float lightFactor = 1f;
+            float sun = sunLight == null ? 0f : sunLight.intensity == dimmedSun ? sunBeforeDim : sunLight.intensity;
             if (sunLight != null && dayNight != null && dayNight.dayIntensity > 0f)
-                lightFactor = Mathf.Clamp01(sunLight.intensity / dayNight.dayIntensity);
+                lightFactor = Mathf.Clamp01(sun / dayNight.dayIntensity);
 
             Color shallowColor = Color.Lerp(underwaterFogColor, openSeaFogColor,
                 OceanWaves.VisualWaveMask(cameraPosition.x, cameraPosition.z));
@@ -250,14 +271,28 @@ namespace MakeGame.Systems
             float depth01 = depthT * depthT * (3f - 2f * depthT);
             float density = Mathf.Max(0f, underwaterFogDensity)
                 * Mathf.Lerp(1f, depthDensityMultiplier, depth01);
-            float brightness = lightFactor * Mathf.Lerp(1f, depthBrightnessMultiplier, depth01);
+            float abyss = Mathf.SmoothStep(0f, 1f, (depth - maxAttenuationDepth) / Mathf.Max(1f, abyssDepth - maxAttenuationDepth));
+            float abyssLight = Mathf.Lerp(1f, abyssBrightnessMultiplier, abyss);
+            float fogBrightness = lightFactor * Mathf.Lerp(1f, depthBrightnessMultiplier, depth01);
+            float brightness = fogBrightness * abyssLight;
+            density *= Mathf.Lerp(1f, abyssDensityMultiplier, abyss);
+            dimmedSun = -1f;
+            if (abyss > 0f && sunLight != null)
+            {
+                // 해의 세기는 DayNightCycle이 매 프레임 새로 넣으므로 여기서 줄인 값은 이번 그리기에만 남는다.
+                sunBeforeDim = sun;
+                dimmedSun = sun * abyssLight * abyssLight;
+                sunLight.intensity = dimmedSun;
+                dimmedSun = sunLight.intensity;
+            }
 
             // 수중 안개. ExponentialSquared는 근거리 감쇠가 거의 없어 손/장비는 선명하고 먼 곳만
             // 물빛에 잠긴다(DayNightCycle이 같은 모드를 쓰는 이유와 동일).
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = ScaleRgb(
-                Color.Lerp(shallowColor, deepFogColor, depth01), brightness);
+            RenderSettings.fogColor = Color.Lerp(
+                ScaleRgb(Color.Lerp(shallowColor, deepFogColor, depth01), fogBrightness),
+                ScaleRgb(abyssFogColor, Mathf.Max(lightFactor, AbyssNightLight)), abyss);
             RenderSettings.fogDensity = density;
 
             // 수중 환경광. DayNightCycle과 같은 Trilight 모드로 3색 전부 덮는다(필드 주석 참고).

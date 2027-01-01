@@ -935,9 +935,117 @@ def shelter_bed(m):
     sheet(m, "s", P, [[su("cloth", 0.005 + 0.023 * j, 0.45 + 0.018 * i) for j in range(13)] for i in range(9)], lambda p: (p[0] + 0.52, p[1] - 0.375, 0), True)
 
 
+# ── 들에 놓는 것: 통발, 찌, 새덫, 궤짝의 끌개, 꾸러미 ─────────────────────────
+def hoop(m, c, r, axis, t=0.007, n=14):
+    """가지를 둥글게 휘어 묶은 테."""
+    c, axis = np.asarray(c, float), np.asarray(axis, float)
+    a = np.cross(axis, Y if abs(axis[1]) < 0.9 else X)
+    a /= np.linalg.norm(a)
+    b = np.cross(axis, a)
+    p = [c + (a * math.cos(math.tau * i / n) + b * math.sin(math.tau * i / n)) * r for i in range(n)]
+    for i in range(n):
+        stick(m, p[i], p[(i + 1) % n], t, 5, 1)
+
+
+def fishtrap(m):
+    """대나무 살로 엮은 통발. 원점은 매다는 고리, 몸통은 그 아래에 가로로 눕는다(길이 1.0m). 입이 +X."""
+    y = -0.30
+    prof = [(-0.50, 0.07), (-0.34, 0.17), (-0.10, 0.225), (0.18, 0.235), (0.48, 0.215)]
+    for x, r in prof:
+        hoop(m, (x, y, 0), r, X, 0.008)
+    n = 22
+    for j in range(n):
+        t = math.tau * j / n + m.rng.normal(0, 0.02)
+        for (x0, r0), (x1, r1) in zip(prof, prof[1:]):
+            stick(m, (x0, y + r0 * math.cos(t), r0 * math.sin(t)), (x1, y + r1 * math.cos(t), r1 * math.sin(t)), 0.0055, 5, 1)
+    # 안으로 오므라드는 입. 들어간 물고기가 되돌아 나오지 못한다.
+    for j in range(14):
+        t = math.tau * j / 14
+        stick(m, (0.48, y + 0.21 * math.cos(t), 0.21 * math.sin(t)), (0.14, y + 0.06 * math.cos(t), 0.06 * math.sin(t)), 0.005, 5, 1)
+    hoop(m, (0.15, y, 0), 0.062, X, 0.005, 10)
+    m.rope((-0.50, y, 0), X, 0.06, 0.07)
+    for x in (-0.30, 0.34):
+        cord(m, (0, 0.0, 0), (x, y + 0.20, 0), 0.006)
+    m.rope((0, -0.02, 0), Y, 0.014, 0.05, 8)
+    for z in (-0.10, 0.10):                            # 가라앉히는 돌
+        stone(m, (0.02, y - 0.235, z), X, Y, (0.17, 0.09, 0.11))
+
+
+def trapfloat(m):
+    """통발의 찌. 짧은 통나무 둘을 묶었다. 원점이 수면이다."""
+    for z in (-0.085, 0.085):
+        m.log((-0.30, 0.03, z), (0.30, 0.035, z * 1.05), 0.085, 0.080, 10, 3, 0.004)
+    for x in (-0.17, 0.17):
+        m.rope((x, 0.032, 0), X, 0.088, 0.06, 14, (1.0, 1.95))
+    stick(m, (0, 0.05, 0), (0.02, 0.62, 0.01), 0.014, 7, 3)
+    for i in range(3):
+        m.rope((0.018, 0.50 + 0.035 * i, 0.008), Y, 0.016, 0.03, 8)
+
+
+def birdsnare(m):
+    """휘어 놓은 생가지에 올가미를 건 새덫. 원점은 바닥 가운데."""
+    bend = [(-0.42, 0.0, -0.10), (-0.43, 0.30, -0.10), (-0.36, 0.56, -0.07), (-0.20, 0.72, -0.03), (-0.01, 0.74, 0.0)]
+    for i, (a, b) in enumerate(zip(bend, bend[1:])):
+        m.log(a, b, 0.021 - 0.003 * i, 0.018 - 0.003 * i, 7, 2, 0.002)
+    for x in (-0.13, 0.13):                            # 걸쇠 기둥
+        m.log((x, 0, 0), (x * 1.02, 0.25, 0), 0.016, 0.013, 7, 2, 0.002)
+    stick(m, (-0.17, 0.225, 0.014), (0.17, 0.225, 0.014), 0.010, 6)
+    for x in (-0.13, 0.13):
+        m.rope((x, 0.225, 0.005), Y, 0.018, 0.035, 8)
+    cord(m, (-0.01, 0.74, 0), (0.0, 0.225, 0.03), 0.005)
+    c, n = np.array((0.0, 0.03, 0.17)), 14             # 바닥에 펼친 올가미
+    p = [c + (math.cos(math.tau * i / n) * 0.17, 0.006 * math.sin(i * 2.0), math.sin(math.tau * i / n) * 0.15) for i in range(n)]
+    for i in range(n):
+        cord(m, p[i], p[(i + 1) % n], 0.005)
+    cord(m, (0.0, 0.225, 0.03), p[11], 0.005)
+    m.rope((-0.42, 0.10, -0.10), Y, 0.024, 0.05, 8)
+    for i in range(9):                                 # 올가미를 받치는 잔가지와 미끼 열매
+        t = math.tau * i / 9 + 0.2
+        stick(m, c + np.array((math.cos(t) * 0.20, -0.02, math.sin(t) * 0.18)), c + np.array((math.cos(t) * 0.19, 0.045, math.sin(t) * 0.17)), 0.005, 5, 1)
+    lumps(m, "s", (0, 0.01, 0.17), 0.05, 6, 0.022, "meat")
+
+
+def cratesled(m):
+    """궤짝 밑에 대는 끌개와 끈 매듭. 원점은 바닥 가운데, 끄는 쪽이 +Z."""
+    for x in (-0.36, 0.36):
+        m.log((x, 0.035, -0.46), (x, 0.035, 0.40), 0.036, 0.034, 8, 3, 0.003)
+        m.log((x, 0.035, 0.40), (x * 0.98, 0.10, 0.56), 0.034, 0.026, 8, 2, 0.002)
+        m.rope((x, 0.04, 0.33), Z, 0.038, 0.05, 9)
+    m.log((-0.44, 0.095, 0.52), (0.44, 0.095, 0.52), 0.022, 0.020, 7, 3, 0.002)
+    for x in (-0.355, 0.355):
+        m.rope((x, 0.095, 0.53), X, 0.030, 0.05, 9)
+    # 끈을 묶은 매듭. 끄는 끈(DragCrate.TowKnot)이 여기서 시작한다. 땅에 묻히지 않게 가로대에 감는다.
+    for x in (-0.030, 0.0, 0.030):
+        m.rope((x, 0.095, 0.52), X, 0.031, 0.028, 10)
+    m.rope((0, 0.122, 0.545), Z, 0.024, 0.032, 9)
+
+
+def bundle(m):
+    """버린 물건을 싼 천 꾸러미. 원점은 바닥 가운데, 지름 0.5m."""
+    n, rows = 22, 9
+    P, T = [], []
+    for i in range(rows):
+        v = i / (rows - 1)
+        r = 0.245 * math.sin(math.pi * (0.12 + 0.80 * v)) ** 0.62
+        row, tr = [], []
+        for j in range(n + 1):
+            t = math.tau * (j % n) / n
+            fold = 1 + 0.045 * math.sin(t * 7 + v * 2.0) * (0.3 + v) + 0.05 * math.sin(t * 3 + 1.0)
+            row.append((r * fold * math.cos(t), 0.005 + 0.27 * v ** 0.85 + 0.008 * math.sin(t * 5), r * fold * 0.92 * math.sin(t)))
+            tr.append(su("cloth", 0.005 + 0.28 * j / n, 0.02 + 0.045 * i))
+        P.append(row)
+        T.append(tr)
+    sheet(m, "s", P, T, lambda p: (p[0], p[1] - 0.12, p[2]), True)
+    m.rope((0, 0.275, 0), Y, 0.085, 0.045, 12)
+    ears = []
+    for i, (r, y) in enumerate(((0.085, 0.27), (0.055, 0.30), (0.10, 0.36), (0.135, 0.385))):       # 묶은 자락
+        ears.append([(r * (1 + (0.35 * math.sin(4 * t + 0.5) if i > 1 else 0)) * math.cos(t), y + (0.02 * math.sin(4 * t) if i > 1 else 0), r * (1 + (0.35 * math.sin(4 * t + 0.5) if i > 1 else 0)) * math.sin(t)) for t in np.linspace(0, math.tau, 17)])
+    sheet(m, "s", ears, [[su("cloth", 0.01 + 0.016 * j, 0.45 + 0.04 * i) for j in range(17)] for i in range(4)], lambda p: (p[0], 0.1, p[2]), True, both=True)
+
+
 UNITS = [workbench, furnace, loom, smoker, waterstill, farmplot, crop_sprout, crop_palm, crop_seaweed, crop_herb, crop_palm_fruit, crop_seaweed_fruit,
          crop_herb_fruit, shelter_1, shelter_2, shelter_3, shelter_door, shelter_bed, farmplot_far,
-         crop_corn, crop_corn_fruit, crop_tomato, crop_tomato_fruit]      # 씨앗이 순번이므로 새 모델은 끝에 더할 것
+         crop_corn, crop_corn_fruit, crop_tomato, crop_tomato_fruit, fishtrap, trapfloat, birdsnare, cratesled, bundle]      # 씨앗이 순번이므로 새 모델은 끝에 더할 것
 
 if __name__ == "__main__":
     want = sys.argv[1:]

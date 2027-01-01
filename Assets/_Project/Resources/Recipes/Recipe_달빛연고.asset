@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc03dbb5ea3a2a44ea5624a49b0aa223, type: 3}
+  m_Name: Recipe_달빛연고
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
+  recipeName: "달빛 연고"
+  description: "밤에 딴 달빛버섯을 으깨 천에 싼다. 체력을 채우고 독과 출혈을 고친다."
+  requiredMaterials:
+  - item: {fileID: 11400000, guid: 6984fc59155e66392eb7573e1025620a, type: 2}
+    quantity: 2
+  - item: {fileID: 11400000, guid: b86d36da6d5b45bba13e7d0c24e6a66e, type: 2}
+    quantity: 1
+  resultItem: {fileID: 11400000, guid: 94d23483bc09a199f9c4537a01b1725f, type: 2}
+  resultQuantity: 1
+  requiredSkill: 1
+  requiredSkillLevel: 1
+  experienceReward: 10

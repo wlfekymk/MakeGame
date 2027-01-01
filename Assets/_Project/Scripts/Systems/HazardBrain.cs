@@ -12,7 +12,7 @@ namespace MakeGame.Systems
     /// HazardSource.Strike를 부른다. 그래서 스치기만 해도 다치던 접촉 피해는 끈다(ContactSuspended).
     /// 이 생물들의 루트는 가로세로 배율이 달라 자식을 돌리면 찌그러지므로 기울임도 루트에만 준다.
     /// </summary>
-    public class HazardBrain : MonoBehaviour
+    public partial class HazardBrain : MonoBehaviour
     {
         private enum Phase { Idle, Wander, Notice, Approach, Circle, Windup, Strike, Recover, Flee, Return }
 
@@ -45,6 +45,12 @@ namespace MakeGame.Systems
         private const float FleeHealth = 0.35f;
         /// <summary>여럿이 한꺼번에 덤비지 않도록, 누가 공격을 시작하면 다른 적은 이만큼 기다린다.</summary>
         private const float AttackStagger = 0.7f;
+        /// <summary>밤에 플레이어를 찾아다니는 걸음의 최저 속도(m/s). 플레이어의 걷기보다 느리다.</summary>
+        private const float ProwlSpeed = 1.6f;
+        /// <summary>찾아다니다가 플레이어에게서 이만큼 앞에 멈춰 선다(m). 벽 너머에 있을 때의 이야기다.</summary>
+        private const float ProwlStop = 3f;
+        /// <summary>찾아다니다가 불빛에서 이만큼 바깥에 멈춰 선다(m).</summary>
+        private const float FireEdge = 2.5f;
 
         private static readonly float[] SteerAngles = { 0f, 40f, -40f, 80f, -80f, 125f, -125f };
         private static float nextAttackTime;
@@ -221,6 +227,8 @@ namespace MakeGame.Systems
         public void OnHit(Vector3 away, float distance, bool interrupt)
         {
             push = away * (distance * 7f);   // 아래 감쇠(7/초)와 곱하면 모두 합쳐 distance만큼 밀린다
+            if (BreakRaid())
+                return;
             if (Unaware)
                 Enter(Phase.Approach);
             else if (interrupt && (phase == Phase.Windup || phase == Phase.Circle))
@@ -231,6 +239,9 @@ namespace MakeGame.Systems
         {
             float dt = Time.deltaTime;
             if (!ready || dt <= 0f || hazard == null || !hazard.enabled)
+                return;
+
+            if (TickRaid(dt))      // 배를 들이받으러 온 상어
                 return;
 
             if (hazard.IsActive != wasActive)
@@ -354,9 +365,12 @@ namespace MakeGame.Systems
             timer -= dt;
 
             bool reachable = CanReach(player, toPlayer);
+            // 모닥불 곁의 플레이어에게는 먼저 덤비지 않는다. 맞은 직후에는 불빛도 막지 못한다.
+            bool repelled = !style.swimming && !hazard.Provoked && NightRules.IsFirelit(player.position);
+            float sight = style.swimming ? style.sight : style.sight * NightRules.SightScale;
             bool fighting = phase != Phase.Idle && phase != Phase.Wander && phase != Phase.Return;
             if (fighting && phase != Phase.Strike && phase != Phase.Windup
-                && (!reachable || toHome.magnitude > style.leash || distance > style.sight * 1.7f || blockedTimer > GiveUpSeconds))
+                && (!reachable || repelled || toHome.magnitude > style.leash || distance > sight * 1.7f || blockedTimer > GiveUpSeconds))
             {
                 Enter(Phase.Return);
                 return;
@@ -367,11 +381,13 @@ namespace MakeGame.Systems
                 case Phase.Idle:
                 case Phase.Wander:
                 case Phase.Return:
-                    if (reachable && toHome.magnitude < style.leash * 0.7f && Sees(flat, distance, player))
+                    if (reachable && !repelled && toHome.magnitude < style.leash * 0.7f && Sees(flat, distance, sight, player))
                     {
                         Enter(Phase.Notice);
                         break;
                     }
+                    if (hazard.Prowling && Prowl(dt, flat, distance))
+                        break;
                     Roam(dt, toHome);
                     break;
 
@@ -502,6 +518,23 @@ namespace MakeGame.Systems
             return aside.normalized;
         }
 
+        /// <summary>
+        /// 밤손님의 걸음. 플레이어 쪽으로 다가가며 머물 자리도 함께 옮긴다. 불빛 가장자리와 코앞에서는
+        /// 멈춰 서서 바라본다. 길이 막혔으면 false이고, 그때는 평소처럼 서성이며 다른 길을 찾는다.
+        /// </summary>
+        private bool Prowl(float dt, Vector3 flat, float distance)
+        {
+            if (blockedTimer > GiveUpSeconds)
+                return false;
+
+            home = transform.position;
+            Face(flat, dt);
+            if (distance < ProwlStop || NightRules.IsFirelit(transform.position, FireEdge))
+                return true;
+            Move(flat, Mathf.Max(ProwlSpeed, style.walk), dt);
+            return true;
+        }
+
         /// <summary>싸우지 않을 때. 제자리를 지키거나 둘레를 어슬렁거린다.</summary>
         private void Roam(float dt, Vector3 toHome)
         {
@@ -539,9 +572,9 @@ namespace MakeGame.Systems
         }
 
         /// <summary>눈앞이면 멀리서도, 등 뒤면 가까이 와야 알아챈다.</summary>
-        private bool Sees(Vector3 flat, float distance, Transform player)
+        private bool Sees(Vector3 flat, float distance, float sight, Transform player)
         {
-            float range = style.flying || Vector3.Angle(Forward, flat) < 95f ? style.sight : style.sight * 0.4f;
+            float range = style.flying || Vector3.Angle(Forward, flat) < 95f ? sight : sight * 0.4f;
             return distance < range && PlayerCombat.HasLineOfSight(transform.position + Vector3.up * 0.4f, player.position + Vector3.up * 0.9f, transform);
         }
 

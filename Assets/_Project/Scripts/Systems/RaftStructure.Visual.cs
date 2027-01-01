@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace MakeGame.Systems
@@ -67,8 +68,6 @@ namespace MakeGame.Systems
 
         private static Mesh floorPrimary;
         private static Mesh floorSecondary;
-        private static Mesh sailPrimary;
-        private static Mesh sailSecondary;
         private static Mesh rudderPrimary;
         private static Mesh rudderSecondary;
         private static Mesh anchorPrimary;
@@ -82,6 +81,12 @@ namespace MakeGame.Systems
         /// </summary>
         private static int modelProbeFrame = -1;
 
+        /// <summary>밧줄 색. 잎 무늬(leaf)를 씌우면 연두색 막대로 보여 마른 밧줄 색을 따로 쓴다.</summary>
+        private static readonly Color RopeColor = new Color(0.82f, 0.68f, 0.47f);
+
+        /// <summary>바닷물에 바랜 통나무 색. driftwood 그림이 회색이라 갈색을 여기서 얹는다.</summary>
+        private static readonly Color LogColor = new Color(0.78f, 0.62f, 0.45f);
+
         /// <summary>
         /// 공유 머티리얼을 한 번만 만든다. 색은 전부 StructureVisualBuilder의 팔레트 상수에서 온다
         /// (새 색을 만들지 않는다 - ArtDirection 1장). 갑판 널만 Driftwood를 밝게 민 명도 변형인데,
@@ -92,10 +97,12 @@ namespace MakeGame.Systems
             if (hullWoodMaterial != null)
                 return;
 
-            hullWoodMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.Driftwood, "wood");
+            hullWoodMaterial = StructureVisualBuilder.CreateColorMaterial(LogColor, "driftwood");
+            hullWoodMaterial.mainTextureScale = Vector2.one;   // 통나무 UV가 이미 미터 기준이다
             plankWoodMaterial = StructureVisualBuilder.CreateColorMaterial(
                 Color.Lerp(StructureVisualBuilder.Driftwood, StructureVisualBuilder.SalvageMarkerWhite, 0.22f), "wood");
-            fiberMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.PalmFiber, "leaf");
+            fiberMaterial = StructureVisualBuilder.CreateColorMaterial(RopeColor, "rope");
+            fiberMaterial.mainTextureScale = Vector2.one;      // 밧줄 그림의 세 줄을 세 가닥에 맞춘다
             sailMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.SalvageMarkerWhite, "noise");
             cargoMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.SupplyKhaki, "metal");
             metalMaterial = StructureVisualBuilder.CreateColorMaterial(StructureVisualBuilder.SalvageMetal, "metal");
@@ -150,7 +157,7 @@ namespace MakeGame.Systems
         /// </summary>
         private static void EnsureModelsLoaded()
         {
-            bool anyMissing = floorPrimary == null || sailPrimary == null || rudderPrimary == null
+            bool anyMissing = floorPrimary == null || rudderPrimary == null
                 || anchorPrimary == null || motorPrimary == null;
             for (int i = 0; i < baseTilePrimary.Length && !anyMissing; i++)
                 anyMissing = baseTilePrimary[i] == null;
@@ -174,7 +181,6 @@ namespace MakeGame.Systems
             }
 
             TryLoadPart("Models/raft_floor", ref floorPrimary, ref floorSecondary);
-            TryLoadPart("Models/raft_sail", ref sailPrimary, ref sailSecondary);
             TryLoadPart("Models/raft_rudder", ref rudderPrimary, ref rudderSecondary);
             TryLoadPart("Models/raft_anchor", ref anchorPrimary, ref anchorSecondary);
             TryLoadPart("Models/raft_motor", ref motorPrimary, ref motorSecondary);
@@ -258,7 +264,6 @@ namespace MakeGame.Systems
             else
             {
                 BuildHull();
-                BuildLashings();
                 BuildBaseTiles();
                 BuildFloorPlanks();
 
@@ -267,12 +272,12 @@ namespace MakeGame.Systems
                 // "뗏목은 보이는데 탈 수가 없는" 상태가 된다.
                 BuildBoardingRamp();
 
-                // 난간과 보급품은 **온전한 갑판이 생긴 뒤**에만 올린다. 반만 깔린 행 위에 세우면
+                // 난간은 **온전한 갑판이 생긴 뒤**에만 올린다. 반만 깔린 행 위에 세우면
                 // 빈 칸 위 허공에 뜬다(판정은 DeckLocalSize 하나에서 유도한다).
+                // 장식용 궤짝과 통은 두지 않는다. 갑판의 짐은 플레이어가 실은 것뿐이라야 쏠림이 읽힌다.
                 if (HasDeck)
                 {
                     BuildRailings();
-                    BuildCargo();
                 }
 
                 BuildInstalledParts();
@@ -287,35 +292,168 @@ namespace MakeGame.Systems
             DeckRebuilt?.Invoke();
         }
 
+        /// <summary>앞뒤로 이어진 바닥판 한 줄(로컬 좌표). 선체와 콜라이더가 빈 칸을 덮지 않게 이 단위로 만든다.</summary>
+        private struct HullRun
+        {
+            public float minX;
+            public float maxX;
+            public float minZ;
+            public float maxZ;
+        }
+
+        private readonly List<HullRun> hullRuns = new List<HullRun>();
+
+        /// <summary>바닥판을 열마다 앞뒤로 이어진 줄로 나눈다. merge면 범위가 같은 옆 열을 하나로 합친다.</summary>
+        private void CollectHullRuns(bool merge)
+        {
+            hullRuns.Clear();
+            for (int x = CellMin; x <= CellMax; x++)
+            {
+                for (int z = CellMin; z <= CellMax; z++)
+                {
+                    if (!HasBaseTileAt(x, z))
+                        continue;
+
+                    int first = z;
+                    while (z < CellMax && HasBaseTileAt(x, z + 1))
+                        z++;
+
+                    var run = new HullRun
+                    {
+                        minX = x * BaseTilePitch,
+                        maxX = (x + 1) * BaseTilePitch,
+                        minZ = first * BaseTilePitch,
+                        maxZ = (z + 1) * BaseTilePitch
+                    };
+                    int same = merge
+                        ? hullRuns.FindIndex(r => r.maxX == run.minX && r.minZ == run.minZ && r.maxZ == run.maxZ)
+                        : -1;
+                    if (same >= 0)
+                    {
+                        run.minX = hullRuns[same].minX;
+                        hullRuns[same] = run;
+                    }
+                    else
+                    {
+                        hullRuns.Add(run);
+                    }
+                }
+            }
+        }
+
+        /// <summary>로컬 z가 속한 가로줄에서 바닥판이 놓인 폭의 가운데와 너비. 그 줄이 비었으면 선체 전체 폭이다.</summary>
+        private void GetRowSpan(float localZ, out float centerX, out float width)
+        {
+            int row = Mathf.FloorToInt(localZ / BaseTilePitch);
+            int min = int.MaxValue;
+            int max = int.MinValue;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                if (tiles[i].z != row)
+                    continue;
+                min = Mathf.Min(min, tiles[i].x);
+                max = Mathf.Max(max, tiles[i].x);
+            }
+
+            if (min > max)
+            {
+                GetHullExtent(out _, out _, out float hullMinX, out width);
+                centerX = hullMinX + width * 0.5f;
+                return;
+            }
+
+            width = (max - min + 1) * BaseTilePitch;
+            centerX = (min + max + 1) * 0.5f * BaseTilePitch;
+        }
+
+        /// <summary>고물 끝의 로컬 z와 그 줄의 가운데, 너비. 발판·키·모터·조타 자리가 전부 이 값에서 나온다.</summary>
+        private void GetStern(out float sternZ, out float centerX, out float width)
+        {
+            GetHullExtent(out sternZ, out _, out _, out _);
+            GetRowSpan(sternZ + 0.1f, out centerX, out width);
+        }
+
+        // 고물 너비를 왼쪽은 오르내리는 발판, 오른쪽은 키와 모터로 나눈다. 가운데에 겹치면 키가 발판을 뚫는다.
+        private const float RampSide = -0.275f;
+        private const float RampWidthShare = 0.35f;
+        private const float RudderSide = 0.05f;
+        private const float MotorSide = 0.3f;
+        private const float HelmSide = 0.175f;
+        private const float HelmWidthShare = 0.48f;
+
+        /// <summary>바닥판을 다 깔았을 때의 발판 자리와 너비. 건축 고스트가 같은 자리에 그린다.</summary>
+        public const float FullRampX = DeckWidth * RampSide;
+        public const float FullRampWidth = DeckWidth * RampWidthShare;
+
+        /// <summary>조종하는 사람이 서는 로컬 x.</summary>
+        public float HelmLocalX
+        {
+            get
+            {
+                GetStern(out _, out float centerX, out float width);
+                return centerX + width * HelmSide;
+            }
+        }
+
         /// <summary>
-        /// 부력 통나무. 바닥판이 깔린 길이만큼만 깐다 - 바닥판 2칸짜리 뗏목 밑에 8m 통나무가 있으면
-        /// "아직 만드는 중"이 보이지 않는다. 폭은 바닥판이 놓인 열만큼만 넓어진다.
+        /// 부력 통나무. 바닥판이 놓인 열마다 그 길이만큼만 깐다. 전체를 감싸는 사각형으로 깔면
+        /// 홀수 칸 뗏목에서 바닥판 없는 자리로 통나무가 튀어나온다.
+        /// 윗면이 바닥판 윗면보다 충분히 낮아야 부력통·드럼통 바닥판이 옆에서 보인다.
         /// </summary>
         private void BuildHull()
         {
-            GetHullExtent(out float minZ, out float length, out float minX, out float width);
+            CollectHullRuns(false);
+            const int LogsPerColumn = 3;
+            const float Diameter = 0.64f;
 
-            int logCount = Mathf.Max(1, Mathf.RoundToInt(width / (LogDiameter * 1.05f)));
-            float spacing = width / logCount;
-
-            for (int i = 0; i < logCount; i++)
+            int serial = 0;
+            for (int r = 0; r < hullRuns.Count; r++)
             {
-                float x = minX + spacing * (i + 0.5f);
+                HullRun run = hullRuns[r];
+                float spacing = (run.maxX - run.minX) / LogsPerColumn;
+                for (int i = 0; i < LogsPerColumn; i++, serial++)
+                {
+                    // 길이와 굵기를 조금씩 다르게 한다. 순번으로 정해지므로 다시 만들어도 같은 모양이다.
+                    float vary = Mathf.Repeat(serial * 0.618f, 1f);
+                    float diameter = Diameter * (0.92f + 0.1f * vary);
+                    float fore = 0.06f + 0.2f * vary;
+                    float aft = 0.06f + 0.1f * Mathf.Repeat(vary + 0.5f, 1f);
+                    float x = run.minX + spacing * (i + 0.5f);
+                    float from = run.minZ - aft;
+                    float to = run.maxZ + fore;
 
-                StructureVisualBuilder.CreateVisualPart(visualRoot, $"HullLog{i}", PrimitiveType.Cylinder,
-                    new Vector3(x, LogCenterY, minZ + length * 0.5f),
-                    new Vector3(LogDiameter, length * 0.5f, LogDiameter),
-                    hullWoodMaterial, Quaternion.Euler(90f, 0f, 0f));
-            }
+                    AddLog($"HullLog{serial}", new Vector3(x, HullLogY, from), new Vector3(x, HullLogY, to),
+                        diameter * 0.5f, serial);
 
-            // 통나무를 가로질러 묶는 가로보. 앞뒤 끝에서 조금씩 들어온 자리에 둔다.
-            for (int side = -1; side <= 1; side += 2)
-            {
-                float z = minZ + length * (side < 0 ? 0.15f : 0.85f);
-                StructureVisualBuilder.CreateVisualPart(visualRoot, $"Crossbeam{side}", PrimitiveType.Cube,
-                    new Vector3(minX + width * 0.5f, CrossbeamY, z),
-                    new Vector3(width + 0.3f, 0.12f, 0.32f), hullWoodMaterial);
+                    // 통나무 양 끝을 감은 밧줄
+                    for (int end = 0; end < 2; end++)
+                    {
+                        float z = end == 0 ? run.minZ + 0.3f : run.maxZ - 0.3f;
+                        AddCoil($"Lashing{serial}_{end}", new Vector3(x, HullLogY, z), Vector3.forward,
+                            diameter * 0.5f, 0.14f);
+                    }
+                }
             }
+        }
+
+        private const float HullLogY = 0.04f;
+
+        /// <summary>두 점 사이에 통나무 하나를 놓는다.</summary>
+        private GameObject AddLog(string name, Vector3 from, Vector3 to, float radius, int seed)
+        {
+            Vector3 along = to - from;
+            Mesh mesh = RaftShapes.Log(along.magnitude, radius, seed);
+            GameObject part = StructureVisualBuilder.CreateMeshPart(visualRoot, name, mesh, (from + to) * 0.5f,
+                Vector3.one, Quaternion.FromToRotation(Vector3.forward, along.normalized), hullWoodMaterial);
+            part.GetComponent<MeshRenderer>().sharedMaterials = new[] { hullWoodMaterial, plankWoodMaterial };
+            return part;
+        }
+
+        /// <summary>axis 방향 통나무를 감은 밧줄을 놓는다.</summary>
+        private void AddCoil(string name, Vector3 at, Vector3 axis, float radius, float width)
+        {
+            StructureVisualBuilder.CreateMeshPart(visualRoot, name, RaftShapes.Coil(radius, width), at,
+                Vector3.one, Quaternion.FromToRotation(Vector3.forward, axis), fiberMaterial);
         }
 
         /// <summary>
@@ -336,21 +474,6 @@ namespace MakeGame.Systems
             width = (cellMaxX - cellMinX + 1) * BaseTilePitch;
             minZ = cellMinZ * BaseTilePitch;
             length = (cellMaxZ - cellMinZ + 1) * BaseTilePitch;
-        }
-
-        /// <summary>통나무를 가로로 묶은 밧줄 띠. 통나무 윗면(0.5)을 감싸도록 얹는다.</summary>
-        private void BuildLashings()
-        {
-            GetHullExtent(out float minZ, out float length, out float minX, out float width);
-
-            const int LashingCount = 2;
-            for (int i = 0; i < LashingCount; i++)
-            {
-                float z = minZ + length * (i + 0.5f) / LashingCount;
-                StructureVisualBuilder.CreateVisualPart(visualRoot, $"Lashing{i}", PrimitiveType.Cube,
-                    new Vector3(minX + width * 0.5f, 0.44f, z),
-                    new Vector3(width + 0.12f, 0.14f, 0.18f), fiberMaterial);
-            }
         }
 
         /// <summary>
@@ -483,6 +606,64 @@ namespace MakeGame.Systems
             }
         }
 
+        private Transform cellGhost;
+
+        /// <summary>제작 창이 열려 있는 동안 다음 바닥판이 놓일 칸을 반투명하게 보여 준다.</summary>
+        public void ShowBuildCell(bool show)
+        {
+            int cellX = 0;
+            int cellZ = 0;
+            show = show && anchored && baseTileCount > 0 && TryGetBuildCell(out cellX, out cellZ);
+            if (!show)
+            {
+                if (cellGhost != null)
+                    cellGhost.gameObject.SetActive(false);
+                return;
+            }
+
+            if (cellGhost == null)
+            {
+                cellGhost = StructureVisualBuilder.CreateVisualPart(transform, "BuildCellGhost", PrimitiveType.Cube,
+                    Vector3.zero, new Vector3(BaseTilePitch - 0.1f, 0.2f, BaseTilePitch - 0.1f), ghostMaterial).transform;
+            }
+
+            cellGhost.localPosition = GetCellCenterLocal(cellX, cellZ) + Vector3.up * (FrameTopY - 0.05f);
+            cellGhost.gameObject.SetActive(true);
+        }
+
+        /// <summary>부품 무게를 실제로 달린 자리에 더한다. 모터는 고물을, 닻은 뱃머리를 누른다.</summary>
+        public void AddPartLoads(ref float units, ref Vector2 plan)
+        {
+            if (tiles.Count == 0)
+                return;
+
+            GetHullExtent(out float minZ, out float length, out _, out _);
+            GetStern(out float sternZ, out float sternX, out float sternWidth);
+            if (HasPart(RaftPart.Sail))
+            {
+                float mastZ = minZ + length * 0.6f;
+                GetRowSpan(mastZ, out float mastX, out _);
+                AddLoad(0.25f, mastX, mastZ, ref units, ref plan);
+            }
+            if (HasPart(RaftPart.Motor))
+                AddLoad(0.35f, sternX + sternWidth * MotorSide, sternZ, ref units, ref plan);
+            if (HasPart(RaftPart.Rudder))
+                AddLoad(0.08f, sternX + sternWidth * RudderSide, sternZ, ref units, ref plan);
+            // 닻을 내리면 그 무게는 바닥이 받는다
+            if (HasPart(RaftPart.Anchor) && (sailing == null || !sailing.AnchorDown)
+                && FindCornerCell(-1, 1, out int cellX, out int cellZ))
+            {
+                Vector3 at = GetCellCenterLocal(cellX, cellZ);
+                AddLoad(0.3f, at.x, at.z, ref units, ref plan);
+            }
+        }
+
+        private static void AddLoad(float load, float x, float z, ref float units, ref Vector2 plan)
+        {
+            units += load;
+            plan += load * new Vector2(x, z);
+        }
+
         /// <summary>
         /// 승선 발판. CharacterController의 stepOffset은 씬 값 0.3이라 갑판(0.72)에 그냥 올라설 수 없다.
         /// 해변 실측 높이보다 RampFootDig만큼 파묻은 밑동(rampFootLocalY)에서 갑판까지 이어지는
@@ -491,22 +672,41 @@ namespace MakeGame.Systems
         /// </summary>
         private void BuildBoardingRamp()
         {
-            float footY = Mathf.Min(rampFootLocalY, DeckSurfaceY - 0.08f);
+            float footY = MeasureRampFoot();
             float rise = DeckSurfaceY - footY;
             float length = Mathf.Sqrt(RampRun * RampRun + rise * rise);
             float angle = Mathf.Atan2(rise, RampRun) * Mathf.Rad2Deg;
+            GetStern(out float sternZ, out float sternX, out float sternWidth);
 
-            var ramp = CreateSolidPart("BoardingRamp",
-                new Vector3(0f, (DeckSurfaceY + footY) * 0.5f - 0.05f, -DeckLength * 0.5f - RampRun * 0.5f),
-                new Vector3(1.8f, 0.12f, length), plankWoodMaterial,
+            boardingRamp = CreateSolidPart("BoardingRamp",
+                new Vector3(sternX + sternWidth * RampSide, (DeckSurfaceY + footY) * 0.5f - 0.05f, sternZ - RampRun * 0.5f),
+                new Vector3(sternWidth * RampWidthShare, 0.08f, length), plankWoodMaterial,
                 Quaternion.Euler(-angle, 0f, 0f));
 
-            // 난간 대신 발판 양옆에 낮은 턱만 둔다(콜라이더 없음 - 시각 표시).
-            for (int side = -1; side <= 1; side += 2)
+            // 미끄러지지 않게 덧댄 가로대(콜라이더 없음 - 시각 표시).
+            const int Cleats = 5;
+            for (int i = 0; i < Cleats; i++)
             {
-                StructureVisualBuilder.CreateVisualPart(ramp.transform, $"RampEdge{side}", PrimitiveType.Cube,
-                    new Vector3(side * 0.46f, 0.6f, 0f), new Vector3(0.06f, 1.2f, 1f), hullWoodMaterial);
+                StructureVisualBuilder.CreateVisualPart(boardingRamp.transform, $"RampCleat{i}", PrimitiveType.Cube,
+                    new Vector3(0f, 0.7f, (i + 0.5f) / Cleats - 0.5f), new Vector3(1.04f, 0.5f, 0.07f / length),
+                    hullWoodMaterial);
             }
+
+            SyncBoardingRamp();
+        }
+
+        /// <summary>오르내리는 발판. 항해 중에는 걷어 둔다.</summary>
+        private GameObject boardingRamp;
+
+        /// <summary>조종하는 동안에는 발판을 걷는다. 그러지 않으면 바다 한가운데서도 발판을 끌고 다닌다.</summary>
+        private void SyncBoardingRamp()
+        {
+            if (boardingRamp == null)
+                return;
+
+            bool show = sailing == null || (!sailing.IsSteering && !IsCapsized);
+            if (boardingRamp.activeSelf != show)
+                boardingRamp.SetActive(show);
         }
 
         /// <summary>
@@ -544,156 +744,173 @@ namespace MakeGame.Systems
         /// 조타 자리(고물 뒤편의 트리거 상자 하나). 실물 파츠를 새로 만들지 않는다 - 키·모터·노가
         /// 이미 그 자리에 서 있으므로, 여기서 필요한 것은 "그 자리를 조준했다"를 알리는 콜라이더뿐이다.
         ///
-        /// **로컬 z를 고물 끝(-DeckLength/2)보다 뒤로 뺀다.** 갑판 셀은 |z| &lt;= DeckLength/2 안쪽에만
+        /// **로컬 z를 실제 고물 끝보다 뒤로 뺀다.** 갑판 셀은 |z| &lt;= DeckLength/2 안쪽에만
         /// 있으므로, 이렇게 두면 BuildingSystem.CastBuildRay가 이 상자를 "뗏목에 막힘"으로 보는 일이
         /// 갑판 건축을 방해하지 않는다(갑판 칸 위에 두면 그 칸에 집을 못 짓게 된다 - RaftHelm 주석).
         /// 트리거인 이유도 같은 주석에 있다(승선 발판이 이 아래를 지난다).
         /// </summary>
         private void BuildHelmStation()
         {
+            GetStern(out float sternZ, out float sternX, out float sternWidth);
+
             var stationObject = new GameObject("HelmStation");
             stationObject.transform.SetParent(visualRoot, false);
             stationObject.transform.localPosition =
-                new Vector3(0f, DeckSurfaceY + 0.55f, -DeckLength * 0.5f - 0.45f);
+                new Vector3(sternX + sternWidth * HelmSide, DeckSurfaceY + 0.55f, sternZ - 0.45f);
 
             var box = stationObject.AddComponent<BoxCollider>();
             box.isTrigger = true;
-            box.size = new Vector3(2.4f, 1.6f, 0.8f);
+            box.size = new Vector3(sternWidth * HelmWidthShare, 1.6f, 0.8f);
 
             var helm = stationObject.AddComponent<RaftHelm>();
             helm.sailing = sailing != null ? sailing : GetComponent<RaftSailing>();
         }
 
         /// <summary>
-        /// 돛대 + 돛(raft_sail 모델). 모델 원점은 **접지 중심**(밑면 y = 0)이라 갑판 윗면에 그대로
-        /// 얹으면 된다. 폭 1.8m라 갑판 폭 4.0m 한가운데 세워도 양옆에 1.1m씩 통로가 남는다.
-        /// 앞뒤 지지 밧줄만 프리미티브로 이어 붙인다(모델에 없는 부분 - 돛대와 갑판을 잇는 신호).
-        /// 모델이 아직 없으면 예전 프리미티브 조립(BuildMastAndSailPrimitive)으로 폴백한다.
+        /// 돛대와 네모돛. 위아래 활대 사이에 천을 걸고 바람을 받으면 부푼다(UpdateSailCloth).
+        /// 자리는 실제로 깔린 바닥판에서 구하므로 짧거나 비뚤어진 뗏목에서도 갑판 위에 선다.
         /// </summary>
         private void BuildMastAndSail()
         {
-            const float SailZ = 0.8f;
+            GetHullExtent(out float minZ, out float hullLength, out _, out _);
+            float mastZ = minZ + hullLength * 0.6f;
+            GetRowSpan(mastZ, out float mastX, out float rowWidth);
+            bool wide = rowWidth > BaseTilePitch + 0.1f;
+            float width = wide ? 2.7f : 1.7f;
+            float height = wide ? 2.5f : 1.9f;
+            float footY = DeckSurfaceY + 1.15f;      // 고물에 선 사람이 돛 아래로 앞을 본다
+            float headY = footY + height;
+            float topY = headY + 0.45f;
+            float yardZ = mastZ + 0.13f;
 
-            if (sailPrimary == null)
+            AddLog("Mast", new Vector3(mastX, DeckSurfaceY - 0.1f, mastZ), new Vector3(mastX, topY, mastZ), 0.1f, 3);
+            AddLog("YardTop", new Vector3(mastX - width * 0.56f, headY, yardZ),
+                new Vector3(mastX + width * 0.56f, headY, yardZ), 0.055f, 5);
+            AddLog("YardFoot", new Vector3(mastX - width * 0.54f, footY, yardZ),
+                new Vector3(mastX + width * 0.54f, footY, yardZ), 0.05f, 6);
+            AddCoil("MastFootLashing", new Vector3(mastX, DeckSurfaceY + 0.1f, mastZ), Vector3.up, 0.11f, 0.2f);
+            AddCoil("YardLashing", new Vector3(mastX, headY, mastZ), Vector3.up, 0.13f, 0.14f);
+            AddCoil("BoomLashing", new Vector3(mastX, footY, mastZ), Vector3.up, 0.13f, 0.14f);
+            for (int i = 0; i < 5; i++)
             {
-                BuildMastAndSailPrimitive();
-                return;
+                float x = mastX + (i / 4f - 0.5f) * width * 0.94f;
+                AddCoil($"SailTie{i}", new Vector3(x, headY, yardZ), Vector3.right, 0.055f, 0.07f);
             }
 
-            CreateModelPart("Sail", sailPrimary, sailSecondary, hullWoodMaterial, sailMaterial,
-                new Vector3(0f, DeckSurfaceY, SailZ), Quaternion.identity);
-
-            StructureVisualBuilder.CreateVisualPart(visualRoot, "MastFootLashing", PrimitiveType.Cube,
-                new Vector3(0f, DeckSurfaceY + 0.18f, SailZ),
-                new Vector3(0.44f, 0.15f, 0.44f), fiberMaterial);
-
-            // 모델 실측: 돛대 높이 3.2m. 꼭대기에서 고물/뱃머리로 지지줄을 내린다.
-            Vector3 mastTop = new Vector3(0f, DeckSurfaceY + 3.1f, SailZ);
-            BuildStay("StayAft", mastTop, new Vector3(0f, DeckSurfaceY + 0.1f, -DeckLength * 0.5f + 0.5f));
-            BuildStay("StayFore", mastTop, new Vector3(0f, DeckSurfaceY + 0.1f, DeckLength * 0.5f - 0.5f));
+            sailCloth = StructureVisualBuilder.CreateMeshPart(visualRoot, "SailCloth", RaftShapes.Cloth(width, height),
+                new Vector3(mastX, headY, yardZ + 0.05f), new Vector3(1f, 1f, 0.3f), Quaternion.identity, sailMaterial).transform;
+            BuildStays(new Vector3(mastX, topY - 0.1f, mastZ));
         }
 
-        /// <summary>돛 모델을 못 얻었을 때의 폴백(옛 프리미티브 돛대 + 활대 + 돛).</summary>
-        private void BuildMastAndSailPrimitive()
+        /// <summary>펼친 돛 천. 바람을 받는 만큼 부풀린다.</summary>
+        private Transform sailCloth;
+
+        /// <summary>바람을 얼마나 받는지가 돛 모양에 보이게 한다. 맞바람이면 처져서 펄럭인다.</summary>
+        private void UpdateSailCloth()
         {
-            const float MastHeight = 3.6f;
-            const float MastZ = 0.6f;
+            if (sailCloth == null)
+                return;
 
-            StructureVisualBuilder.CreateVisualPart(visualRoot, "Mast", PrimitiveType.Cube,
-                new Vector3(0f, DeckSurfaceY + MastHeight * 0.5f, MastZ),
-                new Vector3(0.26f, MastHeight, 0.26f), hullWoodMaterial);
+            float wind = RaftSailing.SailFactor(transform.forward, RaftSailing.WindDirection)
+                * Mathf.InverseLerp(0f, 10f, RaftSailing.WindSpeed + 3f);
+            float flutter = Mathf.Sin(Time.time * 7f) * Mathf.Lerp(0.07f, 0.015f, wind);
+            sailCloth.localScale = new Vector3(1f, 1f, Mathf.Lerp(0.06f, 0.55f, wind) + flutter);
+        }
 
-            StructureVisualBuilder.CreateVisualPart(visualRoot, "MastFootLashing", PrimitiveType.Cube,
-                new Vector3(0f, DeckSurfaceY + 0.18f, MastZ),
-                new Vector3(0.44f, 0.15f, 0.44f), fiberMaterial);
-
-            float yardY = DeckSurfaceY + MastHeight - 0.25f;
-
-            StructureVisualBuilder.CreateVisualPart(visualRoot, "Yard", PrimitiveType.Cube,
-                new Vector3(0f, yardY, MastZ), new Vector3(3.2f, 0.14f, 0.14f), hullWoodMaterial);
-
-            StructureVisualBuilder.CreateVisualPart(visualRoot, "Sail", PrimitiveType.Cube,
-                new Vector3(0f, yardY - 1.15f, MastZ + 0.08f),
-                new Vector3(3.0f, 2.1f, 0.06f), sailMaterial);
-
-            Vector3 mastTop = new Vector3(0f, DeckSurfaceY + MastHeight - 0.1f, MastZ);
-            BuildStay("StayAft", mastTop, new Vector3(0f, DeckSurfaceY + 0.1f, -DeckLength * 0.5f + 0.5f));
-            BuildStay("StayFore", mastTop, new Vector3(0f, DeckSurfaceY + 0.1f, DeckLength * 0.5f - 0.5f));
+        /// <summary>돛대 꼭대기에서 실제 고물과 뱃머리 바닥판으로 지지줄을 내린다.</summary>
+        private void BuildStays(Vector3 mastTop)
+        {
+            GetHullExtent(out float minZ, out float length, out _, out _);
+            float aftZ = minZ + 0.3f;
+            float foreZ = minZ + length - 0.3f;
+            GetRowSpan(aftZ, out float aftX, out _);
+            GetRowSpan(foreZ, out float foreX, out _);
+            BuildStay("StayAft", mastTop, new Vector3(aftX, DeckSurfaceY + 0.05f, aftZ));
+            BuildStay("StayFore", mastTop, new Vector3(foreX, DeckSurfaceY + 0.05f, foreZ));
         }
 
         /// <summary>
-        /// 고물 한가운데 붙는 키(raft_rudder 모델). 모델은 원점이 접지 중심이고 위로 1.4m 자란다
+        /// 고물 가운데에서 조금 오른쪽에 붙는 키(raft_rudder 모델). 모델은 원점이 접지 중심이고 위로 1.4m 자란다
         /// (자루 끝 -Z 0.6m). 밑동을 해수면(로컬 y = -0.2)에 두면 날은 물에 잠기고 손잡이는 갑판
         /// 윗면(0.72)보다 위로 올라와 "잡을 수 있는 자루"로 읽힌다.
         /// </summary>
         private void BuildRudder()
         {
+            GetStern(out float sternZ, out float sternX, out float sternWidth);
+            float x = sternX + sternWidth * RudderSide;
+
             if (rudderPrimary != null)
             {
                 CreateModelPart("Rudder", rudderPrimary, rudderSecondary, hullWoodMaterial, metalMaterial,
-                    new Vector3(0f, -0.2f, -DeckLength * 0.5f - 0.1f), Quaternion.identity);
+                    new Vector3(x, -0.2f, sternZ - 0.1f), Quaternion.identity);
                 return;
             }
 
-            BuildRudderPrimitive();
+            BuildRudderPrimitive(x, sternZ);
         }
 
         /// <summary>키 모델을 못 얻었을 때의 폴백(옛 프리미티브 방향타).</summary>
-        private void BuildRudderPrimitive()
+        private void BuildRudderPrimitive(float x, float sternZ)
         {
             StructureVisualBuilder.CreateVisualPart(visualRoot, "RudderShaft", PrimitiveType.Cube,
-                new Vector3(0.95f, DeckSurfaceY + 0.15f, -DeckLength * 0.5f + 0.25f),
+                new Vector3(x, DeckSurfaceY + 0.15f, sternZ + 0.25f),
                 new Vector3(0.12f, 1.7f, 0.12f), hullWoodMaterial, Quaternion.Euler(38f, 0f, 0f));
 
             StructureVisualBuilder.CreateVisualPart(visualRoot, "RudderBlade", PrimitiveType.Cube,
-                new Vector3(0.95f, -0.2f, -DeckLength * 0.5f - 0.6f),
+                new Vector3(x, -0.2f, sternZ - 0.6f),
                 new Vector3(0.1f, 0.75f, 0.5f), hullWoodMaterial, Quaternion.Euler(38f, 0f, 0f));
         }
 
         /// <summary>좌우 뱃전에 걸쳐 둔 노 두 자루.</summary>
         private void BuildOars()
         {
+            CollectHullRuns(true);
+            GetHullExtent(out _, out _, out float hullMinX, out float hullWidth);
             for (int side = -1; side <= 1; side += 2)
             {
-                float x = side * (DeckWidth * 0.5f - 0.25f);
+                float edgeX = side < 0 ? hullMinX : hullMinX + hullWidth;
+                HullRun run = hullRuns.Find(r => (side < 0 ? r.minX : r.maxX) == edgeX);
+                float x = edgeX - side * 0.25f;
+                float middle = (run.minZ + run.maxZ) * 0.5f;
+                float fit = Mathf.Min(1f, (run.maxZ - run.minZ) * 0.5f / 2.05f);   // 한두 칸 뗏목에서 삐져나오지 않게
 
-                StructureVisualBuilder.CreateVisualPart(visualRoot, $"OarShaft{side}", PrimitiveType.Cylinder,
-                    new Vector3(x, DeckSurfaceY + 0.12f, -0.6f),
-                    new Vector3(0.09f, 1.3f, 0.09f), hullWoodMaterial, Quaternion.Euler(90f, 0f, side * 8f));
+                AddLog($"OarShaft{side}", new Vector3(x, DeckSurfaceY + 0.06f, middle - 1.3f * fit),
+                    new Vector3(x, DeckSurfaceY + 0.06f, middle + 1.3f * fit), 0.035f, side + 2);
 
                 StructureVisualBuilder.CreateVisualPart(visualRoot, $"OarBlade{side}", PrimitiveType.Cube,
-                    new Vector3(x, DeckSurfaceY + 0.12f, -2.2f),
-                    new Vector3(0.28f, 0.05f, 0.7f), plankWoodMaterial, Quaternion.Euler(0f, 0f, side * 8f));
+                    new Vector3(x, DeckSurfaceY + 0.06f, middle - 1.55f * fit),
+                    new Vector3(0.26f, 0.05f, 0.8f * fit), plankWoodMaterial);
             }
         }
 
         /// <summary>
         /// 뱃머리 좌현 갑판에 얹은 닻(raft_anchor 모델, 0.6 × 0.8 × 0.6). 원점이 접지 중심이라
-        /// 갑판 윗면에 그대로 놓는다. x = -1.2면 갑판 반폭 2.0 안에 여유 0.5m가 남는다.
+        /// 갑판 윗면에 그대로 놓는다.
         /// </summary>
         private void BuildAnchor()
         {
+            // 뱃머리 왼쪽의 **실재하는** 칸에 얹는다. 자리를 숫자로 박아 두면 짧은 뗏목에서 바다 위에 뜬다.
+            FindCornerCell(-1, 1, out int cellX, out int cellZ);
+            Vector3 anchorAt = GetCellCenterLocal(cellX, cellZ) + new Vector3(-0.25f, DeckSurfaceY, 0.25f);
+
             if (anchorPrimary != null)
             {
-                Vector3 anchorAt = new Vector3(-1.2f, DeckSurfaceY, DeckLength * 0.5f - 1.0f);
-
                 CreateModelPart("Anchor", anchorPrimary, anchorSecondary, hullWoodMaterial, metalMaterial,
                     anchorAt, Quaternion.Euler(0f, 24f, 0f));
 
-                StructureVisualBuilder.CreateVisualPart(visualRoot, "AnchorRope", PrimitiveType.Cylinder,
-                    anchorAt + new Vector3(0.6f, 0.06f, 0f),
-                    new Vector3(0.42f, 0.09f, 0.42f), fiberMaterial);
+                // 사려 둔 밧줄. 안쪽으로 갈수록 작은 타래를 넣어 가운데가 빈 원통으로 보이지 않게 한다.
+                for (int i = 0; i < 4; i++)
+                    AddCoil("AnchorRope" + i, anchorAt + new Vector3(0.6f, 0.05f - i * 0.006f, 0f),
+                        Vector3.up, 0.21f - i * 0.055f, 0.1f);
                 return;
             }
 
-            BuildAnchorPrimitive();
+            BuildAnchorPrimitive(anchorAt + Vector3.up * 0.22f);
         }
 
         /// <summary>닻 모델을 못 얻었을 때의 폴백(옛 프리미티브 돌닻 + 밧줄 뭉치).</summary>
-        private void BuildAnchorPrimitive()
+        private void BuildAnchorPrimitive(Vector3 anchorSpot)
         {
-            Vector3 anchorSpot = new Vector3(-1.5f, DeckSurfaceY + 0.22f, DeckLength * 0.5f - 1.0f);
-
             StructureVisualBuilder.CreateVisualPart(visualRoot, "AnchorStone", PrimitiveType.Cube,
                 anchorSpot, new Vector3(0.55f, 0.42f, 0.55f), cargoMaterial, Quaternion.Euler(0f, 24f, 0f));
 
@@ -706,24 +923,27 @@ namespace MakeGame.Systems
         /// 고물 우현 뱃전에 매다는 선외기(raft_motor 모델). 원점이 접지 중심(= 프로펠러 끝)이고 위로
         /// 1.1m 자라며, 조종 손잡이(wood 그룹)가 +Z 쪽으로 0.77m 뻗는다. 밑동을 로컬 y = -0.35에 두면
         /// 프로펠러는 물속, 손잡이는 갑판 높이 근처(0.37~0.65)에 와서 "고물에서 잡는 자루"가 된다.
-        /// 키(x = 0)와 자리가 겹치지 않도록 우현(x = +1.0)에 단다.
+        /// 키와 자리가 겹치지 않도록 그 오른쪽에 단다.
         /// </summary>
         private void BuildMotor()
         {
+            GetStern(out float sternZ, out float sternX, out float sternWidth);
+            float x = sternX + sternWidth * MotorSide;
+
             if (motorPrimary != null)
             {
                 CreateModelPart("Motor", motorPrimary, motorSecondary, hullWoodMaterial, metalMaterial,
-                    new Vector3(1.0f, -0.35f, -DeckLength * 0.5f - 0.1f), Quaternion.identity);
+                    new Vector3(x, -0.35f, sternZ - 0.1f), Quaternion.identity);
                 return;
             }
 
-            BuildMotorPrimitive();
+            BuildMotorPrimitive(x, sternZ);
         }
 
         /// <summary>모터 모델을 못 얻었을 때의 폴백(옛 프리미티브 선외기).</summary>
-        private void BuildMotorPrimitive()
+        private void BuildMotorPrimitive(float x, float sternZ)
         {
-            Vector3 motorSpot = new Vector3(-0.95f, DeckSurfaceY + 0.3f, -DeckLength * 0.5f + 0.3f);
+            Vector3 motorSpot = new Vector3(x, DeckSurfaceY + 0.3f, sternZ + 0.3f);
 
             StructureVisualBuilder.CreateVisualPart(visualRoot, "MotorBody", PrimitiveType.Cube,
                 motorSpot, new Vector3(0.42f, 0.6f, 0.5f), cargoMaterial);
@@ -733,7 +953,7 @@ namespace MakeGame.Systems
                 new Vector3(0.14f, 0.45f, 0.14f), hullWoodMaterial, Quaternion.Euler(20f, 0f, 0f));
         }
 
-        /// <summary>두 점을 잇는 가는 밧줄 하나. 큐브의 로컬 +Y를 두 점 방향으로 돌려 세운다.</summary>
+        /// <summary>두 점을 잇는 가는 밧줄 하나. 원기둥의 로컬 +Y를 두 점 방향으로 돌려 세운다.</summary>
         private void BuildStay(string name, Vector3 from, Vector3 to)
         {
             Vector3 delta = to - from;
@@ -741,8 +961,8 @@ namespace MakeGame.Systems
             if (length < 0.01f)
                 return;
 
-            StructureVisualBuilder.CreateVisualPart(visualRoot, name, PrimitiveType.Cube,
-                (from + to) * 0.5f, new Vector3(0.05f, length, 0.05f), fiberMaterial,
+            StructureVisualBuilder.CreateVisualPart(visualRoot, name, PrimitiveType.Cylinder,
+                (from + to) * 0.5f, new Vector3(0.035f, length * 0.5f, 0.035f), fiberMaterial,
                 Quaternion.FromToRotation(Vector3.up, delta / length));
         }
 
@@ -775,18 +995,20 @@ namespace MakeGame.Systems
 
                     float railX = center.x + side * inset;
 
-                    StructureVisualBuilder.CreateVisualPart(visualRoot, $"RailBar{cellX}_{cellZ}_{side}",
-                        PrimitiveType.Cube, new Vector3(railX, railY, center.z),
-                        new Vector3(0.09f, 0.09f, BaseTilePitch), plankWoodMaterial);
+                    AddLog($"RailBar{cellX}_{cellZ}_{side}", new Vector3(railX, railY, center.z - 1.05f),
+                        new Vector3(railX, railY, center.z + 1.05f), 0.045f, cellZ + 2);
 
-                    StructureVisualBuilder.CreateVisualPart(visualRoot, $"RailPost{cellX}_{cellZ}_{side}",
-                        PrimitiveType.Cube, new Vector3(railX, DeckSurfaceY + 0.22f, center.z),
-                        new Vector3(0.11f, 0.45f, 0.11f), plankWoodMaterial);
+                    BuildRailPost(railX, center.z);
+                    // 줄의 양 끝에도 세운다. 가운데에만 있으면 가로대 끝이 허공에 떠 보인다.
+                    if (!HasBaseTileAt(cellX, cellZ - 1) || HasBaseTileAt(cellX + side, cellZ - 1))
+                        BuildRailPost(railX, center.z - BaseTilePitch * 0.5f + 0.06f);
+                    if (!HasBaseTileAt(cellX, cellZ + 1) || HasBaseTileAt(cellX + side, cellZ + 1))
+                        BuildRailPost(railX, center.z + BaseTilePitch * 0.5f - 0.06f);
                 }
             }
 
             // 바닥판을 끝까지 깔았을 때만 뱃머리 난간이 닫힌다(완성 신호).
-            if (tiles.Count < MaxBaseTiles)
+            if (tiles.Count < FullDeckTiles)
                 return;
 
             for (int i = 0; i < tiles.Count; i++)
@@ -797,35 +1019,15 @@ namespace MakeGame.Systems
                     continue;
 
                 Vector3 center = GetCellCenterLocal(cellX, cellZ);
-                StructureVisualBuilder.CreateVisualPart(visualRoot, $"BowRail{cellX}_{cellZ}",
-                    PrimitiveType.Cube, new Vector3(center.x, railY, center.z + inset),
-                    new Vector3(BaseTilePitch - 0.16f, 0.09f, 0.09f), plankWoodMaterial);
+                AddLog($"BowRail{cellX}_{cellZ}", new Vector3(center.x - 1f, railY, center.z + inset),
+                    new Vector3(center.x + 1f, railY, center.z + inset), 0.045f, cellX + 3);
             }
         }
 
-        /// <summary>갑판 위 보급품. 갑판이 생기면 궤짝이, 바닥판을 다 깔면 물통이 하나 더 놓인다.</summary>
-        private void BuildCargo()
+        private void BuildRailPost(float x, float z)
         {
-            // 자리는 **실재하는 칸** 위에서 고른다. 상수로 박아 두면 그 칸이 없는 모양에서
-            // 궤짝이 물 위에 뜬다(순차 격자 8칸에서는 예전과 같은 자리로 떨어진다).
-            if (FindCornerCell(1, -1, out int crateX, out int crateZ))
-            {
-                Vector3 crateCenter = GetCellCenterLocal(crateX, crateZ);
-                StructureVisualBuilder.CreateVisualPart(visualRoot, "SupplyCrate", PrimitiveType.Cube,
-                    new Vector3(crateCenter.x + 0.65f, DeckSurfaceY + 0.31f, crateCenter.z + 0.7f),
-                    new Vector3(0.62f, 0.62f, 0.62f), plankWoodMaterial, Quaternion.Euler(0f, 18f, 0f));
-            }
-
-            if (tiles.Count < MaxBaseTiles)
-                return;
-
-            if (FindCornerCell(-1, -1, out int barrelX, out int barrelZ))
-            {
-                Vector3 barrelCenter = GetCellCenterLocal(barrelX, barrelZ);
-                StructureVisualBuilder.CreateVisualPart(visualRoot, "SupplyBarrel", PrimitiveType.Cylinder,
-                    new Vector3(barrelCenter.x - 0.65f, DeckSurfaceY + 0.35f, barrelCenter.z + 0.4f),
-                    new Vector3(0.52f, 0.35f, 0.52f), cargoMaterial);
-            }
+            AddLog("RailPost", new Vector3(x, DeckSurfaceY - 0.05f, z), new Vector3(x, DeckSurfaceY + 0.52f, z), 0.05f, 1);
+            AddCoil("RailLashing", new Vector3(x, DeckSurfaceY + 0.43f, z), Vector3.up, 0.06f, 0.09f);
         }
 
         /// <summary>
@@ -868,6 +1070,8 @@ namespace MakeGame.Systems
 
             if (baseTileCount <= 0)
             {
+                TrimBoxes(gameObject, 1);
+
                 // [제작 예정지] 예전에는 여기서 콜라이더를 껐다("아무것도 없는 물 위의 보이지 않는 벽"
                 // 방지). 그런데 뗏목 제작 UI는 뗏목을 **조준해서** 여는 창이라, 0칸에서 콜라이더가
                 // 없으면 첫 바닥판을 놓을 방법이 원리적으로 사라진다(닭-달걀).
@@ -888,11 +1092,11 @@ namespace MakeGame.Systems
                 return;
             }
 
-            GetHullExtent(out float minZ, out float length, out float minX, out float width);
-
-            hullCollider.enabled = true;
-            hullCollider.center = new Vector3(minX + width * 0.5f, DeckSurfaceY * 0.5f, minZ + length * 0.5f);
-            hullCollider.size = new Vector3(width, DeckSurfaceY, length);
+            // 사각형 하나로 감싸면 홀수 칸 뗏목의 빈 칸 위에 보이지 않는 바닥이 생긴다.
+            CollectHullRuns(true);
+            for (int i = 0; i < hullRuns.Count; i++)
+                SetRunBox(gameObject, i, hullRuns[i], 0f, DeckSurfaceY);
+            TrimBoxes(gameObject, hullRuns.Count);
 
             ApplyDeckSurfaceCollider();
         }
@@ -916,21 +1120,39 @@ namespace MakeGame.Systems
                 return;
 
             // HasDeck 게이트가 있어야 "갑판이라고 부르기 전"(바닥판 5칸 이하)에 이 판이 켜지지 않는다.
-            GetDeckedSpan(out float minX, out float maxX, out float minZ, out float maxZ);
-            float span = maxZ - minZ;
-            float breadth = maxX - minX;
-
-            if (!HasDeck || span <= 0.01f || breadth <= 0.01f)
+            GameObject surface = deckSurfaceCollider.gameObject;
+            if (!HasDeck)
             {
+                TrimBoxes(surface, 1);
                 deckSurfaceCollider.enabled = false;
                 return;
             }
 
             // DeckRoot는 뗏목 본체와 로컬 원점/회전이 같으므로(EnsureDeckRoot) 아래 값은 곧 뗏목 로컬이다.
-            deckSurfaceCollider.center = new Vector3(
-                (minX + maxX) * 0.5f, DeckPlankY, (minZ + maxZ) * 0.5f);
-            deckSurfaceCollider.size = new Vector3(breadth, DeckPlankThickness, span);
-            deckSurfaceCollider.enabled = true;
+            CollectHullRuns(true);
+            for (int i = 0; i < hullRuns.Count; i++)
+                SetRunBox(surface, i, hullRuns[i], DeckPlankY - DeckPlankThickness * 0.5f, DeckSurfaceY);
+            TrimBoxes(surface, hullRuns.Count);
+        }
+
+        private static readonly List<BoxCollider> boxBuffer = new List<BoxCollider>();
+
+        /// <summary>host의 index번째 상자를 바닥판 한 줄에 맞춘다. 모자라면 더 붙인다.</summary>
+        private static void SetRunBox(GameObject host, int index, HullRun run, float bottom, float top)
+        {
+            host.GetComponents(boxBuffer);
+            BoxCollider box = index < boxBuffer.Count ? boxBuffer[index] : host.AddComponent<BoxCollider>();
+            box.center = new Vector3((run.minX + run.maxX) * 0.5f, (bottom + top) * 0.5f, (run.minZ + run.maxZ) * 0.5f);
+            box.size = new Vector3(run.maxX - run.minX, top - bottom, run.maxZ - run.minZ);
+            box.enabled = true;
+        }
+
+        /// <summary>keep개를 넘는 상자를 끈다. 지우지 않고 꺼 두었다가 다시 쓴다.</summary>
+        private static void TrimBoxes(GameObject host, int keep)
+        {
+            host.GetComponents(boxBuffer);
+            for (int i = keep; i < boxBuffer.Count; i++)
+                boxBuffer[i].enabled = false;
         }
 
         /// <summary>

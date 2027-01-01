@@ -141,7 +141,8 @@ namespace MakeGame.Systems
         private static readonly string[] LandRequiredItemNames =
             { "나뭇가지", "대나무", "야자잎", "코코넛", "천조각", "비상식량", "대리석",
               BananaItemName, "딸기", "산딸기", "블루베리", "천둥석", "불씨버섯",
-              SweetPotatoItemName };
+              SweetPotatoItemName, ObsidianItemName, ResinItemName, SaltItemName, HerbItemName,
+              MoonMushroomItemName };
 
         /// <summary>이 아이템이 물속 배치가 부자연스러운 "육상 필수" 자원인가.</summary>
         private static bool IsLandRequiredItem(string itemName)
@@ -283,6 +284,10 @@ namespace MakeGame.Systems
             // 열매 식물(IslandResourceSpawner.Fruits.cs). 같은 이유로 맨 끝에 놓는다.
             SpawnFruitNodes(island, parent, rng, spawned, ref spawnOrder, perTypeCounts);
 
+            // 섬 유형별 특산(IslandResourceSpawner.Specialties.cs). 난수를 따로 쓴다.
+            SpawnSpecialtyNodes(island, parent, worldSeed, spawned, ref spawnOrder, perTypeCounts);
+            SpawnMoonMushrooms(island, parent, worldSeed, spawned, ref spawnOrder, perTypeCounts);
+
             return spawned;
         }
 
@@ -388,6 +393,11 @@ namespace MakeGame.Systems
                 case MarbleOreItemName: return 300f;
                 case ThunderStoneItemName: return 240f;
                 case EmberMushroomItemName: return 150f;
+                case ObsidianItemName: return 300f;
+                case ResinItemName:
+                case SaltItemName:
+                case HerbItemName: return 240f;
+                case MoonMushroomItemName: return 480f; // 하룻밤에 한 번만 딴다
                 default: return defaultSeconds;
             }
         }
@@ -563,7 +573,8 @@ namespace MakeGame.Systems
         /// <summary>파도에 밀려온 물건인가. 산포 원이 아니라 실제 해변에 놓는다(gameplay/TERRAIN.md 0절).</summary>
         private static bool IsDriftItem(string itemName)
         {
-            return itemName == "금속조각" || itemName == "부력통" || itemName == "연료" || itemName == "천조각";
+            return itemName == "금속조각" || itemName == "부력통" || itemName == "연료" || itemName == "천조각"
+                || itemName == SaltItemName;
         }
 
         /// <summary>이 섬에 이미 놓은 떠밀려 온 물건의 자리(섬 중심 기준). 서로 겹치지 않게 한다.</summary>

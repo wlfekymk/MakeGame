@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using MakeGame.Data;
 using MakeGame.Player;
+using MakeGame.Systems;
 
 namespace MakeGame.UI
 {
@@ -89,7 +90,7 @@ namespace MakeGame.UI
         /// <summary>상세 패널 안쪽 여백. 패널 폭이 232px이라 이보다 키우면 아이템 이름이 세 줄로 깨진다.</summary>
         private const float DetailPadding = 12f;
 
-        /// <summary>버리기 버튼은 상세 패널 폭을 꽉 채운다 - 이 창에서 유일하게 되돌릴 수 없는 조작이라 숨기지 않는다.</summary>
+        /// <summary>버리기 버튼은 상세 패널 폭을 꽉 채운다.</summary>
         private const float DropButtonWidth = UITheme.DetailPaneWidth - DetailPadding * 2f;
 
         /// <summary>
@@ -571,9 +572,10 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 이 아이템을 버릴 때 확인 절차를 요구해야 하는지 판정한다. **되돌릴 방법이 없는 손실만** 막는다.
+        /// 이 아이템을 버릴 때 확인 절차를 요구해야 하는지 판정한다. 잘못 내려놓으면 아쉬운 것만 묻는다.
         /// · maxUses != 1 → 도구/장비(무제한 칼·물통, 내구도 창 15·손도끼 20·라이터 5). 잃으면 다시 제작해야 한다.
         /// · isPlaceable → 키트(쉼터·모닥불·물증류기). 재료를 모아 만든 결과물이라 손실이 크다.
+        /// · 여객기 잔해의 이상한 재료 → 한 번만 나온다(SecretRecipes.IsOneOfAKind).
         /// · 한 칸 통째로 버리기 → 개수가 큰 만큼 오폭의 대가도 크다.
         /// 나머지(maxUses == 1인 재료·음식·치료제 1개)는 다시 주우면 되므로 즉시 버린다 - 모든 버리기에
         /// 확인을 붙이면 야자잎 20개 정리에 40번을 누르게 되고, 그러면 아무도 안 쓴다.
@@ -583,7 +585,7 @@ namespace MakeGame.UI
             if (data == null)
                 return true;
 
-            return whole || data.maxUses != 1 || data.isPlaceable;
+            return whole || data.maxUses != 1 || data.isPlaceable || SecretRecipes.IsOneOfAKind(data.itemName);
         }
 
         // ────────────────────────────────────────────────────────────────────────
@@ -775,7 +777,7 @@ namespace MakeGame.UI
             confirmRt.offsetMin = new Vector2(DetailPadding, HintHeight + FooterButtonHeight + 22f);
             confirmRt.offsetMax = new Vector2(-DetailPadding, HintHeight + FooterButtonHeight + 22f + 34f);
 
-            dropButton = UIBuilder.CreateButton(detailPane, "Drop", "버리기", OnDropButtonClicked);
+            dropButton = UIBuilder.CreateButton(detailPane, "Drop", "내려놓기", OnDropButtonClicked);
             var dropRt = dropButton.GetComponent<RectTransform>();
             dropRt.anchorMin = new Vector2(0.5f, 0f);
             dropRt.anchorMax = new Vector2(0.5f, 0f);
@@ -1179,8 +1181,8 @@ namespace MakeGame.UI
                 if (armed && data != null)
                 {
                     confirmLabel.text = pendingWhole
-                        ? $"{data.itemName} {count}개를 전부 버린다\n한 번 더 누르면 되돌릴 수 없다"
-                        : $"{data.itemName}을(를) 버린다\n한 번 더 누르면 되돌릴 수 없다";
+                        ? $"{data.itemName} {count}개를 전부 내려놓는다\n한 번 더 누르면 발 앞에 놓인다"
+                        : $"{data.itemName}을(를) 내려놓는다\n한 번 더 누르면 발 앞에 놓인다";
                 }
                 else
                 {
@@ -1197,7 +1199,7 @@ namespace MakeGame.UI
                     dropLabelArmed = armed;
                     if (dropButtonLabel != null)
                     {
-                        dropButtonLabel.text = armed ? "확실?" : "버리기";
+                        dropButtonLabel.text = armed ? "확실?" : "내려놓기";
                         dropButtonLabel.color = armed ? SunstrokeGold : Color.white;
                     }
 
@@ -1322,8 +1324,8 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 버리기 요청. Shift를 함께 누르면 그 칸 전부, 아니면 1개다. 되돌릴 수 없는 손실(도구/키트/
-        /// 한 칸 전부)은 곧바로 버리지 않고 한 번 더 누르게 한다 - 이 게임에는 버린 물건을 되찾을 수단이 없다.
+        /// 버리기 요청. Shift를 함께 누르면 그 칸 전부, 아니면 1개다. 도구와 키트, 한 칸 전부는
+        /// 잘못 누르기 쉬워 한 번 더 누르게 한다. 내려놓은 물건은 발 앞에 남아 다시 주울 수 있다.
         /// </summary>
         private void RequestDrop()
         {
@@ -1362,33 +1364,14 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 실제로 버린다. 인벤토리 쪽 공개 경로만 쓴다:
-        /// · 겹쳐지지 않는 도구 → RemoveItem(대표 인스턴스). RemoveItems(data, 1)를 쓰면 내구도가 다른
-        ///   동일 종류 중 목록 끝의 것이 지워져, 화면에서 고른 것과 실제로 사라지는 것이 어긋난다.
-        /// · 그 외(겹쳐지는 재료·음식·무제한 도구) → RemoveItems. 같은 칸 안의 개체는 서로 완전히 동일하다.
+        /// 발 앞에 내려놓는다(GroundBundle). 물건은 사라지지 않고 다시 주울 수 있다.
         /// </summary>
         private void ExecuteDrop(InventoryStack stack, ItemData data, bool whole)
         {
-            bool removed;
-
-            if (!data.IsStackable)
-            {
-                removed = stack.representative != null && inventory.RemoveItem(stack.representative);
-            }
-            else if (!whole)
-            {
-                // [B19 디렉터] 1개 버리기도 **대표 인스턴스**를 지운다. RemoveItems(data, 1)은 목록 끝을
-                // 지우므로, 같은 재료가 여러 칸(야자잎 20/20/2)일 때 20칸을 골라도 2칸이 줄어든다.
-                // 개체가 서로 동일해 최종 상태는 같지만, "고른 칸이 줄어드는" 것이 눈에 보이는 계약이다.
-                removed = stack.representative != null
-                    ? inventory.RemoveItem(stack.representative)
-                    : inventory.RemoveItems(data, 1);
-            }
-            else
-            {
-                // 한 칸 전부는 개수 단위가 맞다 - 어느 인스턴스가 지워지든 그 칸이 통째로 비워진다.
-                removed = inventory.RemoveItems(data, Mathf.Max(1, stack.count));
-            }
+            // 고른 칸의 대표부터 내려놓는다. 같은 종류가 여러 칸이어도 고른 칸이 줄어들고,
+            // 내구도가 다른 도구는 고른 바로 그것이 나간다.
+            int count = whole && data.IsStackable ? Mathf.Max(1, stack.count) : 1;
+            bool removed = MakeGame.Systems.GroundBundle.DropFrom(inventory, stack.representative, data, count);
 
             if (!removed)
             {
@@ -1570,7 +1553,7 @@ namespace MakeGame.UI
             if (data.cookedResult != null)
                 return $"[{consumeKey}] 섭취 · [{cookKey}] 굽기";
 
-            if (data.isPlaceable && data.placementPrefab != null)
+            if (data.isPlaceable && (data.placementPrefab != null || MakeGame.Systems.FieldKits.IsKit(data)))
                 return $"[{placeKey}] 설치";
 
             if (data.curesBleeding || data.curesPoison || data.curesBrokenBone)
@@ -1624,9 +1607,9 @@ namespace MakeGame.UI
         private string GetDropHint(ItemData data)
         {
             if (data != null && RequiresDropConfirm(data, false))
-                return "우클릭 버리기 (되돌릴 수 없어 한 번 더 확인한다)";
+                return "우클릭 내려놓기 (한 번 더 눌러 확인)";
 
-            return $"우클릭 = 1개 버리기 · {dropWholeStackModifier}+우클릭 = 한 칸 전부";
+            return $"우클릭 = 1개 내려놓기 · {dropWholeStackModifier}+우클릭 = 한 칸 전부";
         }
     }
 }

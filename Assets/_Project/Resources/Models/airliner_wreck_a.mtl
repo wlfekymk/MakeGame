@@ -13,3 +13,12 @@ Kd 0.8 0.8 0.8
 newmtl airliner_soot
 Kd 0.8 0.8 0.8
 
+newmtl airliner_trim
+Kd 0.8 0.8 0.8
+
+newmtl airliner_seat
+Kd 0.8 0.8 0.8
+
+newmtl airliner_carpet
+Kd 0.8 0.8 0.8
+

@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 498c0db9026bbd0479dcf44911bc878a, type: 3}
+  m_Name: Item_흑요석
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
+  itemName: "흑요석"
+  description: "화산암 섬에서만 나는 검은 유리 같은 돌. 깨진 면이 칼날보다 날카롭다."
+  icon: {fileID: 21300000, guid: ade48bf265d93b830f03479754214e34, type: 3}
+  maxUses: 1
+  blockedFromLargeIslandsByCurrent: 0
+  materialFamily: 2

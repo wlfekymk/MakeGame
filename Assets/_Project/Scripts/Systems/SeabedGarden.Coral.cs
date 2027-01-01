@@ -114,7 +114,8 @@ namespace MakeGame.Systems
         /// <summary>크기 size인 것이 distance에 있을 때 화면 높이에서 차지하는 비율(시야각 60도).</summary>
         private static float ScreenHeight(float size, float distance)
         {
-            return Mathf.Min(0.95f, size / (distance * 1.1547f));
+            // 유니티는 이 비율을 lodBias로 나눠 쓴다. 미리 곱해 두어야 품질 설정과 상관없이 같은 거리에서 바뀐다.
+            return Mathf.Min(0.95f, size / (distance * 1.1547f) * Mathf.Max(QualitySettings.lodBias, 0.1f));
         }
 
         private static Renderer AddMesh(Transform parent, string name, Mesh mesh, Material material)

@@ -109,6 +109,7 @@ namespace MakeGame.Systems
         private void Awake()
         {
             ApplyBalanceConfigFallback();
+            DeckSeat.TrySeat(transform, true);
             BuildVisual();
         }
 

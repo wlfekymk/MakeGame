@@ -655,6 +655,8 @@ namespace MakeGame.Systems
             float floor = home.y - FreeWaterDiveDepth;
             if (SeabedGenerator.TrySampleSeabed(position, out float seabedY))
                 floor = Mathf.Max(floor, seabedY + halfHeight + SeabedClearance);
+            else if (DeepTrench.TrySampleFloor(position, out float trenchY))
+                floor = trenchY + halfHeight + SeabedClearance;     // 해구 벽은 타고 넘는다
             if (position.y < floor)
                 position.y = floor;
 

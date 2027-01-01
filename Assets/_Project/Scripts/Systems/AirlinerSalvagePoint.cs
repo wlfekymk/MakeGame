@@ -16,9 +16,7 @@ namespace MakeGame.Systems
     /// 이어받는다. 그 공용 로직(BuildLootList/GrantPending)은 이 클래스의 static으로 두고
     /// AirlinerWreck.TrySearch도 이것을 호출한다 - 지급 규칙이 두 벌로 갈라지지 않게.
     ///
-    /// [한계] 수거 여부는 세이브에 저장하지 않는다 - 잔해는 월드 재생성마다 새로 만들어지는
-    /// 배경 오브젝트라 로드할 때마다 부품이 리셋된다(AirlinerWreck.pendingSalvage와 같은 한계.
-    /// 잔해 해체/수거 세이브 연동을 확장할 때 함께 넣을 예정이다).
+    /// 남은 개수는 저장된다(AirlinerWreck.WriteTo, DeepWreckSpawner.WriteTo).
     /// </summary>
     public class AirlinerSalvagePoint : MonoBehaviour
     {
@@ -57,11 +55,16 @@ namespace MakeGame.Systems
         /// <summary>저장된 남은 개수로 되돌린다. 지급은 앞에서부터 하므로 뒤쪽 remaining개가 남는다.</summary>
         public void RestoreRemaining(int remaining)
         {
-            var built = BuildLootList(loot, "[AirlinerSalvagePoint:" + displayName + "]");
-            if (built == null)
-                return;
-            built.RemoveRange(0, Mathf.Clamp(built.Count - remaining, 0, built.Count));
-            pendingLoot = built;
+            pendingLoot = BuildRemaining(loot, remaining, "[AirlinerSalvagePoint:" + displayName + "]");
+        }
+
+        /// <summary>지급표에서 뒤쪽 remaining개만 남긴 목록. 레지스트리를 못 불러오면 null(손대지 않은 상태)이다.</summary>
+        public static List<ItemData> BuildRemaining(LootEntry[] entries, int remaining, string logTag)
+        {
+            var built = BuildLootList(entries, logTag);
+            if (built != null)
+                built.RemoveRange(0, Mathf.Clamp(built.Count - remaining, 0, built.Count));
+            return built;
         }
 
         /// <summary>

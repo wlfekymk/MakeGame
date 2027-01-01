@@ -29,6 +29,7 @@ namespace MakeGame.Systems
             { "waterstill", "aosw" }, { "farmplot", "sw" }, { "farmplot_far", "sw" }, { "shelter_1", "w" }, { "shelter_2", "w" },
             { "shelter_3", "sw" }, { "shelter_door", "w" }, { "shelter_bed", "sw" },
             { "crop_corn", "cs" }, { "crop_corn_fruit", "cs" }, { "crop_tomato", "cs" }, { "crop_tomato_fruit", "cs" },
+            { "fishtrap", "aw" }, { "trapfloat", "w" }, { "birdsnare", "sw" }, { "cratesled", "w" }, { "bundle", "sw" },
         };
 
         private static readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>();

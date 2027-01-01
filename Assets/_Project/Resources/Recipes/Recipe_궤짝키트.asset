@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc03dbb5ea3a2a44ea5624a49b0aa223, type: 3}
+  m_Name: Recipe_궤짝키트
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
+  recipeName: "끄는 궤짝 키트"
+  description: "끌개와 끈을 단 50칸 궤짝을 만든다. 물건을 담은 채로 끌고 가 뗏목에 실을 수 있다."
+  requiredMaterials:
+  - item: {fileID: 11400000, guid: 519258073502428085c5b0ec1011eb9d, type: 2}
+    quantity: 8
+  - item: {fileID: 11400000, guid: 4dfa08c680734e5abc2e6ed6904ac0c1, type: 2}
+    quantity: 6
+  - item: {fileID: 11400000, guid: 08fe47e3a4d3407ba4ea6f1a3a13e6e7, type: 2}
+    quantity: 1
+  resultItem: {fileID: 11400000, guid: df4dbab90cb1d8319e91a40f929acf9d, type: 2}
+  resultQuantity: 1
+  requiredSkill: 1
+  requiredSkillLevel: 1
+  experienceReward: 20

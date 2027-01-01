@@ -111,6 +111,9 @@ namespace MakeGame.Data
         [Tooltip("사용 시 골절 상태 이상을 치료하는지 여부 (예: 부목)")]
         public bool curesBrokenBone = false;
 
+        [Tooltip("사용 시 회복하는 체력 (예: 달빛 연고). 0이면 체력을 회복하지 않는다.")]
+        public float healthRestoreAmount = 0f;
+
         /// <summary>
         /// 이 아이템이 사용 횟수 무제한인지 여부를 반환한다.
         /// </summary>
@@ -141,6 +144,6 @@ namespace MakeGame.Data
         /// C(섭취) 키로 아예 사용할 방법이 없는 죽은 아이템이 되는 버그가 있었다.
         /// </summary>
         public bool IsConsumable => hungerRestoreAmount > 0f || thirstRestoreAmount > 0f
-            || curesBleeding || curesPoison || curesBrokenBone;
+            || curesBleeding || curesPoison || curesBrokenBone || healthRestoreAmount > 0f;
     }
 }

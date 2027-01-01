@@ -68,6 +68,9 @@ namespace MakeGame.Systems
         /// <summary>정제 창(다음 웨이브가 만들 에셋의 itemName).</summary>
         public const string RefinedSpearItemName = RefinedPrefix + SpearItemName;
 
+        /// <summary>흑요석 창. 창을 재료로 만드므로 사냥과 던지기에서 창을 대신한다.</summary>
+        public const string ObsidianSpearItemName = "흑요석 " + SpearItemName;
+
         // ── 수치 ─────────────────────────────────────────────────────────────────
 
         /// <summary>
@@ -108,6 +111,8 @@ namespace MakeGame.Systems
                 return false;
             if (held == required)
                 return true;
+            if (held.itemName == ObsidianSpearItemName)
+                return required.itemName == SpearItemName;
             if (!IsRefined(held) || string.IsNullOrEmpty(required.itemName))
                 return false;
 
@@ -125,7 +130,8 @@ namespace MakeGame.Systems
             if (data == null || !data.isWeapon || string.IsNullOrEmpty(data.itemName))
                 return false;
 
-            return data.itemName == SpearItemName || data.itemName == RefinedSpearItemName;
+            return data.itemName == SpearItemName || data.itemName == RefinedSpearItemName
+                || data.itemName == ObsidianSpearItemName;
         }
 
         /// <summary>

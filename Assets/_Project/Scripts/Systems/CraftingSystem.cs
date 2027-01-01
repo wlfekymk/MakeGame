@@ -81,6 +81,9 @@ namespace MakeGame.Systems
                 { "천조각", CraftStationKind.Loom },
                 { "화약", CraftStationKind.Workbench },
                 { "다이너마이트", CraftStationKind.Workbench },
+                { "이마등", CraftStationKind.Workbench },
+                { "잠수 호흡기", CraftStationKind.Workbench },
+                { "잠수등", CraftStationKind.Workbench },
             };
 
         /// <summary>

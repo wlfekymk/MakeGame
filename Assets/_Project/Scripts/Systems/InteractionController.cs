@@ -81,11 +81,20 @@ namespace MakeGame.Systems
                 PlaceFirstPlaceableItem();
         }
 
+        private static bool IsShiftHeld => Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+
         /// <summary>
         /// 카메라 정면으로 레이를 쏴서 맞은 대상의 컴포넌트 종류를 확인해 알맞은 상호작용을 실행한다.
         /// </summary>
         private void InteractWithTarget()
         {
+            // 궤짝을 끄는 동안의 E는 무엇을 보고 있든 끈 놓기다.
+            if (DragCrate.Dragged != null)
+            {
+                DragCrate.Dragged.Release();
+                return;
+            }
+
             if (!TryGetLookTarget(out GameObject target))
             {
                 // 적의 몸 안에 들어와 있으면 조준선이 아무것도 맞히지 못한다. 가까운 적이 있으면 친다.
@@ -98,7 +107,32 @@ namespace MakeGame.Systems
             var storageChest = target.GetComponentInParent<StorageChest>();
             if (storageChest != null)
             {
+                // 끄는 궤짝은 Shift를 함께 누르면 열지 않고 끈을 잡는다.
+                if (IsShiftHeld && storageChest.TryGetComponent(out DragCrate crate))
+                {
+                    crate.Grab();
+                    return;
+                }
                 MakeGame.UI.ChestUI.OpenFor(storageChest);
+                return;
+            }
+
+            // 내려놓은 물건: 다시 줍는다.
+            var bundle = target.GetComponentInParent<GroundBundle>();
+            if (bundle != null)
+            {
+                bundle.PickUp(inventory);
+                return;
+            }
+
+            // 통발과 새덫: 거두거나 미끼를 넣는다. Shift를 함께 누르면 걷어 간다.
+            var trap = target.GetComponentInParent<FoodTrap>();
+            if (trap != null)
+            {
+                if (IsShiftHeld)
+                    trap.PackUp(inventory, skills);
+                else
+                    trap.Interact(inventory, skills);
                 return;
             }
 
@@ -230,6 +264,13 @@ namespace MakeGame.Systems
             // [출항] 뗏목(조타 자리 포함)을 보고 Shift+E면 배 엔딩을 고른 것이다. 조건이 모자라면
             // 아래의 원래 동작(조종·제작 창)으로 이어진다.
             var raft = target.GetComponentInParent<RaftStructure>();
+            // [뒤집힌 배] 밀어서 바로 세운다. 이동안에는 제작, 조종, 출항이 모두 뜻이 없다.
+            if (raft != null && raft.IsCapsized)
+            {
+                raft.Sailing.PushUpright();
+                return;
+            }
+
             if (raft != null && EndingChecker.Active != null && EndingChecker.Active.TryDepartFromInput(raft))
                 return;
 
@@ -321,6 +362,11 @@ namespace MakeGame.Systems
 
             foreach (var item in inventory.items)
             {
+                // 체력을 채우는 약은 많이 다쳤을 때만 이 키로 쓴다. 그 전에는 음식을 먼저 먹는다.
+                if (item.data != null && item.data.healthRestoreAmount > 0f && survivalStats != null
+                    && survivalStats.health > survivalStats.maxHealth * 0.6f)
+                    continue;
+
                 if (item.data != null && item.data.IsConsumable)
                 {
                     consumptionSystem.Consume(item);
@@ -350,10 +396,25 @@ namespace MakeGame.Systems
                 return;
 
             InventoryItem placeableItem = null;
+            string blockedReason = null;
             foreach (var item in inventory.items)
             {
                 if (item.data == null || !item.data.isPlaceable)
                     continue;
+
+                // 자리를 가리는 키트(통발, 새덫, 궤짝)는 그 자리에서 바로 놓아 본다. 안 되면 까닭만 적어 두고
+                // 가방의 다음 키트로 넘어간다.
+                if (FieldKits.IsKit(item.data))
+                {
+                    if (FieldKits.TryPlace(item.data, transform, out string reason))
+                    {
+                        inventory.UseItem(item);
+                        AudioManager.Instance?.PlayCraftSuccess();
+                        return;
+                    }
+                    blockedReason ??= reason;
+                    continue;
+                }
 
                 // 프리팹이 비어 있는 설치형은 예전에는 통째로 건너뛰었다(그래서 세 키트는 영영 놓을 수
                 // 없었다). 이제는 **제작 시설 키트로 이름이 확인되는 것만** 추가로 받아들인다 - 프리팹도
@@ -367,9 +428,17 @@ namespace MakeGame.Systems
             }
 
             if (placeableItem == null)
+            {
+                if (blockedReason != null)
+                {
+                    MakeGame.UI.CombatHudUI.ShowNotice(blockedReason);
+                    AudioManager.Instance?.PlayActionFail();
+                }
                 return;
+            }
 
-            Vector3 spawnPosition = transform.position + transform.forward * placementDistance;
+            Vector3 spawnPosition = DeckSeat.KeepOnDeck(transform.position,
+                transform.position + transform.forward * placementDistance);
 
             if (placeableItem.data.placementPrefab != null)
             {

@@ -301,7 +301,7 @@ namespace MakeGame.Systems
         /// **남은 사용 횟수가 다르면 접지 않는다** - 반쯤 닳은 손도끼와 새 손도끼를 한 줄로 합치면
         /// 복원할 때 내구도가 한 값으로 뭉개진다(인벤토리 세이브가 같은 이유로 항목을 나눠 둔다).
         /// </summary>
-        private static void AppendChestItems(StorageChestState state, List<ChestItemSaveEntry> target)
+        internal static void AppendChestItems(StorageChestState state, List<ChestItemSaveEntry> target)
         {
             List<InventoryItem> items = state.items;
             for (int i = 0; i < items.Count; i++)
@@ -313,7 +313,8 @@ namespace MakeGame.Systems
                 bool merged = false;
                 for (int k = 0; k < target.Count; k++)
                 {
-                    if (target[k].itemName != item.data.itemName || target[k].remainingUses != item.remainingUses)
+                    if (target[k].itemName != item.data.itemName || target[k].remainingUses != item.remainingUses
+                        || !Mathf.Approximately(target[k].spoilAgeSeconds, item.spoilAgeSeconds))
                         continue;
 
                     target[k].count++;
@@ -328,6 +329,7 @@ namespace MakeGame.Systems
                         itemName = item.data.itemName,
                         count = 1,
                         remainingUses = item.remainingUses,
+                        spoilAgeSeconds = item.spoilAgeSeconds,
                     });
                 }
             }
@@ -468,7 +470,7 @@ namespace MakeGame.Systems
                 }
 
                 for (int k = 0; k < count; k++)
-                    piece.chest.AddItemIgnoringCapacity(data, saved.remainingUses);
+                    piece.chest.AddItemIgnoringCapacity(data, saved.remainingUses, saved.spoilAgeSeconds);
             }
 
             piece.chest.NotifyChanged();

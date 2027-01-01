@@ -5,13 +5,13 @@ using MakeGame.Data;
 namespace MakeGame.Systems
 {
     /// <summary>
-    /// 시작 섬 해안의 폭발한 여객기 잔해. 시각 파츠 + 걸어 들어갈 수 있는 BoxCollider들 + 연기를
+    /// 시작 섬 해안의 폭발한 여객기 잔해. 시각 파츠 + 걸어 들어갈 수 있는 충돌 모델 + 연기를
     /// 만들고, 1회 한정 비상 물자 수색(TrySearch)을 제공한다. 수색은 InteractionController가
     /// 부르고 프롬프트는 InteractionPromptUI가 HasSalvage로 판정한다.
     /// WorldMapManager가 AddComponent로 붙이며, 인스펙터에서 채울 필드는 없다.
     ///
     /// 경비행기 잔해(AircraftWreck)와 달리 형태를 절차 메시로 조립하지 않는다 - 여객기는 실물 OBJ
-    /// (Models/airliner_wreck_a, `o` 오브젝트 5개)가 있고, 정점이 전부 잔해 로컬 미터 좌표로
+    /// (Models/airliner_wreck_a, `o` 오브젝트 8개)가 있고, 정점이 전부 잔해 로컬 미터 좌표로
     /// 구워져 있어 파츠는 예외 없이 위치 0 · 회전 identity · 스케일 1로 붙는다
     /// (호출부에서 회전/스케일을 다시 주면 "메시를 바꿨는데 호출부 스케일이 그대로여서 찌그러진"
     /// 과거 사고를 반복하게 된다 - ResourceVisualLibrary 주석 참고).
@@ -25,16 +25,19 @@ namespace MakeGame.Systems
         {
             "airliner_hull",   // 겉면 전부(그림 airliner_skin)
             "airliner_dark",   // 바닥·엔진 속·부러진 쇠
-            "airliner_inner",  // 안쪽 벽·뼈대·짐칸
+            "airliner_inner",  // 절단부의 안쪽 벽·뼈대
             "airliner_window", // 유리
             "airliner_soot",   // 지면 그을음
+            "airliner_trim",   // 객실의 밝은 벽판·짐칸·머리받침 덮개
+            "airliner_seat",   // 좌석 천
+            "airliner_carpet", // 바닥 깔개·벽 아랫단
         };
 
         /// <summary>
         /// 공유 메시 캐시. 잔해는 월드에 하나뿐이지만 도메인 리로드로 비워져도 아래 프로브가
         /// 자연히 다시 채우므로(래치 없음) 별도 복구 코드가 필요 없다.
         /// </summary>
-        private static readonly Mesh[] partMeshes = new Mesh[5];
+        private static readonly Mesh[] partMeshes = new Mesh[PartMeshNames.Length];
 
         /// <summary>
         /// [실사고 0.2.13] Unity 6.5 OBJ 임포터는 `o` 오브젝트 5개를 **"default" 메시 한 장의
@@ -67,6 +70,8 @@ namespace MakeGame.Systems
             probeAttempts = 0;
             probeWarned = false;
             skin = null;
+            trim = null;
+            foil = null;
             Side = -1f;
         }
 
@@ -131,17 +136,19 @@ namespace MakeGame.Systems
             BuildVisualParts(root.transform);
             BuildColliders(root.transform);
             BuildSalvagePoints(root.transform);
+            BuildCabinFinds(root.transform);
+            ApplyRestored();
             BuildSmoke(root.transform);
 
             // 빌드 확인 로그(정보 수준 - 스모크 경고 집계에 잡히지 않는다). 실사고 0.2.13
             // "여객기가 없어" 추적에서 경고로 썼다가 원인(임포터 병합) 확정 후 강등했다.
             Debug.Log("[AirlinerWreck] 시각 빌드 완료 @ " + transform.position
                 + " yaw " + transform.eulerAngles.y.ToString("F0")
-                + (mergedMesh != null ? " (병합 메시 sub" + mergedMesh.subMeshCount + ")" : " (개별 메시 5)"));
+                + (mergedMesh != null ? " (병합 메시 sub" + mergedMesh.subMeshCount + ")" : " (개별 메시)"));
         }
 
         /// <summary>
-        /// OBJ에서 `o` 오브젝트 5개의 공유 메시를 이름으로 꺼낸다. 다 채워져 있으면 즉시 true.
+        /// OBJ에서 `o` 오브젝트의 공유 메시를 이름으로 꺼낸다. 다 채워져 있으면 즉시 true.
         /// 프로브는 프레임당 1회만 한다(가드가 없으면 로드 실패가 지속되는 동안 매 프레임
         /// LoadAll이 불린다). 실패를 영구 캐시하지 않으므로 도메인 리로드 후에도 자연 복구된다.
         /// </summary>
@@ -162,7 +169,7 @@ namespace MakeGame.Systems
                     PartMeshNames, partMeshes, ref mergedMesh);
             }
 
-            // 5장 전부 있어야 빌드한다 - 같은 OBJ의 서브에셋이라 일부만 로드되는 상황은 임포트가
+            // 전부 있어야 빌드한다 - 같은 OBJ의 서브에셋이라 일부만 로드되는 상황은 임포트가
             // 아직 끝나지 않았다는 뜻이고, 반쪽짜리 잔해를 만들었다가 다시 지우는 것보다 한 프레임
             // 더 기다리는 쪽이 싸다(판정은 ResourceVisualLibrary와 공용).
             bool complete = ResourceVisualLibrary.IsMultiPartModelComplete(mergedMesh, partMeshes);
@@ -201,6 +208,8 @@ namespace MakeGame.Systems
         }
 
         private static Material skin;
+        private static Material trim;
+        private static Material foil;
 
         /// <summary>모델 파일의 좌표를 화면에 보이는 쪽에 맞춘다.</summary>
         private static Vector3 Place(Vector3 fileLocal)
@@ -220,6 +229,9 @@ namespace MakeGame.Systems
             // 흰 동체, 빨간 띠, 창틀, 그을음은 겉면 그림 한 장에 있다(Tools/textures/make_airliner.py).
             if (skin == null)
                 skin = BuildPieceVisualBuilder.CreateSurfaceMaterial(Color.white, "airliner_skin", Vector2.one, 0f, 0.28f);
+            // 객실 벽판은 살짝 바랜 아이보리 플라스틱. 금속 무늬는 시멘트 벽, 구름 무늬는 대리석처럼 보인다.
+            if (trim == null)
+                trim = BuildPieceVisualBuilder.CreateSurfaceMaterial(new Color(0.90f, 0.87f, 0.80f), "cabin_panel", Vector2.one, 0f, 0.30f);
             Color dark = new Color(0.24f, 0.26f, 0.28f);   // 엔진·파편·절단면
             Color inner = new Color(0.50f, 0.51f, 0.43f);  // 안쪽 벽과 뼈대의 바탕칠
             Color window = new Color(0.08f, 0.10f, 0.13f); // 창
@@ -233,64 +245,50 @@ namespace MakeGame.Systems
                 ResourceVisualLibrary.GetMaterial(inner, "metal"),
                 ResourceVisualLibrary.GetMaterial(window, "noise"),
                 ResourceVisualLibrary.GetMaterial(soot, "noise"),
+                trim,
+                ResourceVisualLibrary.GetMaterial(new Color(0.13f, 0.21f, 0.40f), "noise"), // 좌석 천
+                ResourceVisualLibrary.GetMaterial(new Color(0.27f, 0.28f, 0.32f), "noise"), // 깔개
             };
 
             // 병합 임포트 경로면 렌더러 하나 + 머티리얼 배열, 아니면 파트별 렌더러 하나씩.
-            // 서브메시 순서는 OBJ의 `o` 순서(hull, dark, inner, window, soot)를 따른다 -
+            // 서브메시 순서는 OBJ의 `o` 순서(hull, dark, inner, window, soot, trim, seat, carpet)를 따른다 -
             // airliner.py의 objs 순서가 그 근거다.
             ResourceVisualLibrary.BuildMultiPartVisual(root, "airliner_body", mergedMesh,
                 PartMeshNames, partMeshes, materials);
         }
 
         /// <summary>
-        /// BoxCollider 15개. 값은 v2 모델 빌드에서 산출한 실측치를 코드에 박아 둔 것이라
-        /// 메시(airliner_wreck_a.obj)를 다시 구우면 이 표도 같이 갱신해야 한다.
-        ///
-        /// v2는 절단부가 개방된 양면 셸 + 내부 바닥판이라 **사람이 걸어 들어간다** - 그래서 예전
-        /// fuse_front 같은 동체 통짜 박스는 전부 버리고 바닥/벽/천장을 분해해서 깐다(통짜 박스가
-        /// 하나라도 남으면 입구가 보이는데 들어갈 수 없는 투명 벽 사고가 난다).
-        /// 회전이 있는 박스는 BoxCollider가 회전을 못 가지므로 자식 transform의 회전으로 준다 -
-        /// 자식 위치를 박스 중심에 두고 콜라이더 center를 0으로 두면 회전축이 곧 박스 중심이 된다.
-        /// 전부 기본 레이어 · isTrigger=false(플레이어가 밟고 걸어 다니는 실제 충돌면이다).
+        /// 몸이 부딪히는 곳. 동체, 기수, 꼬리, 날개, 엔진, 좌석 줄, 입구의 경사판은 보이는 모델과 함께 굽는 충돌 모델
+        /// (Models/airliner_wreck_col, airliner.py) 하나로 막는다. 상자로 흉내 내던 때는 둥근 동체 밖으로 상자 모서리가
+        /// 튀어나와 빈 곳에서 걸렸고, 기수 옆과 꼬리날개는 그대로 뚫고 지나갔다.
+        /// 객실 바닥은 평평하므로 상자로 둔다. 촬영 도구가 두 바닥의 이름과 크기로 객실의 자리를 안다.
         /// </summary>
         private static void BuildColliders(Transform root)
         {
-            // 전방 객실: 바닥(윗면 y=0.95가 보행면) + 양쪽 벽 + 천장 + 조종석 노즈 막음.
-            AddBoxCollider(root, "cabin_floor_front", new Vector3(0f, 0.435f, 9.4f),
-                new Vector3(3.2f, 1.03f, 14.4f), Quaternion.identity);
-            AddBoxCollider(root, "cabin_wall_front_L", new Vector3(-1.82f, 2.4f, 9.4f),
-                new Vector3(0.4f, 2.9f, 14.4f), Quaternion.identity);
-            AddBoxCollider(root, "cabin_wall_front_R", new Vector3(1.82f, 2.4f, 9.4f),
-                new Vector3(0.4f, 2.9f, 14.4f), Quaternion.identity);
-            AddBoxCollider(root, "cabin_ceiling_front", new Vector3(0f, 4.05f, 9.4f),
-                new Vector3(3.2f, 0.5f, 14.4f), Quaternion.identity);
-            AddBoxCollider(root, "nose_block", new Vector3(0f, 1.75f, 19.0f),
-                new Vector3(2.6f, 2.9f, 3.6f), Quaternion.identity);
+            // 윗면이 보이는 바닥(기체 기준 y 0.95)과 같고, 둥근 동체 밖으로 나오지 않는 폭과 두께다.
+            AddFloor(root, "cabin_floor_front", FrontFrame, Vector3.zero, 2.2f, 16.1f);
+            AddFloor(root, "cabin_floor_rear", RearFrame, RearOffset, -10.25f, -1.2f);
 
-            // 후방 객실(yaw 24도로 꺾여 나뒹군 동체): 같은 바닥/벽/천장 구성 + 꼬리 막음 + 수직 꼬리날개.
-            AddBoxCollider(root, "cabin_floor_rear", new Vector3(-6.93f, 0.43f, -6.12f),
-                new Vector3(3.2f, 1.03f, 11.4f), Quaternion.Euler(0f, 24f, 0f));
-            AddBoxCollider(root, "cabin_wall_rear_L", new Vector3(-8.59f, 2.4f, -5.38f),
-                new Vector3(0.4f, 2.9f, 11.4f), Quaternion.Euler(0f, 24f, 0f));
-            AddBoxCollider(root, "cabin_wall_rear_R", new Vector3(-5.26f, 2.4f, -6.86f),
-                new Vector3(0.4f, 2.9f, 11.4f), Quaternion.Euler(0f, 24f, 0f));
-            AddBoxCollider(root, "cabin_ceiling_rear", new Vector3(-6.93f, 4.05f, -6.12f),
-                new Vector3(3.2f, 0.5f, 11.4f), Quaternion.Euler(0f, 24f, 0f));
-            AddBoxCollider(root, "tail_block", new Vector3(-10.14f, 2.6f, -13.34f),
-                new Vector3(2.4f, 2.4f, 4.6f), Quaternion.Euler(0f, 24f, 0f));
-            AddBoxCollider(root, "tail_fin", new Vector3(-10.71f, 6.6f, -14.62f),
-                new Vector3(0.6f, 6.2f, 3.2f), Quaternion.Euler(0f, 24f, 0f));
+            Mesh solid = BuildPieceModels.LoadMesh("Models/airliner_wreck_col");
+            if (solid == null)
+            {
+                Debug.LogWarning("[AirlinerWreck] 충돌 모델(Models/airliner_wreck_col)을 찾지 못해 동체를 뚫고 지나갈 수 있다.");
+                return;
+            }
+            var body = new GameObject("airliner_collision");
+            body.transform.SetParent(root, false);
+            body.AddComponent<MeshCollider>().sharedMesh = solid;
+        }
 
-            // 오른 날개는 올라갈 수 있는 경사로다 - 날개 기울기를 z 롤 -4.9도로 근사한다.
-            // 두툼한 박스(두께 0.5)라 경사면 위에서 발이 빠지지 않는다.
-            AddBoxCollider(root, "wing_right_ramp", new Vector3(8.2f, 2.28f, 7.0f),
-                new Vector3(13.6f, 0.5f, 4.6f), Quaternion.Euler(0f, -19f, -4.9f));
-            AddBoxCollider(root, "wing_left_torn", new Vector3(-16.8f, 0.31f, 10.4f),
-                new Vector3(10.4f, 0.7f, 4.4f), Quaternion.Euler(0f, -34f, 0f));
-            AddBoxCollider(root, "engine_attached", new Vector3(7.6f, 1.02f, 6.6f),
-                new Vector3(1.9f, 1.9f, 3.8f), Quaternion.identity);
-            AddBoxCollider(root, "engine_torn", new Vector3(-3.4f, 0.95f, 4.6f),
-                new Vector3(1.9f, 1.9f, 3.8f), Quaternion.Euler(0f, 50f, 0f));
+        // 두 동강 난 동체가 놓인 모습. airliner.py의 FRONT, REAR와 같다.
+        private static readonly Quaternion FrontFrame = Quaternion.Euler(0f, 0f, 2f);
+        private static readonly Quaternion RearFrame = Quaternion.Euler(0f, 24f, -4f);
+        private static readonly Vector3 RearOffset = new Vector3(-4.2f, 0f, 0f);
+
+        private static void AddFloor(Transform parent, string name, Quaternion frame, Vector3 offset, float back, float front)
+        {
+            AddBoxCollider(parent, name, offset + frame * new Vector3(0f, 0.875f, (back + front) * 0.5f),
+                new Vector3(2.9f, 0.15f, front - back), frame);
         }
 
         /// <summary>명세의 로컬 center에 AlignOffset을 더해 메시 좌표로 옮긴 뒤 자식 박스를 하나 붙인다.</summary>
@@ -317,10 +315,8 @@ namespace MakeGame.Systems
         /// 수거 지점 6곳을 만든다. 좌표 규칙은 콜라이더와 동일하다 - **명세 로컬값 + AlignOffset**.
         /// 객실 내부 지점은 바닥판 윗면 y=0.95 위에 얹는다(콜라이더 center y = 0.95 + 상자높이/2).
         ///
-        /// 후방 객실 좌표는 cabin_floor_rear와 같은 변환을 미리 계산해 상수로 박았다:
-        /// 후방 동체 프레임의 점 (x0, z0)를 yaw 24도로 돌리고 x로 -4.2 시프트하면
-        ///   x = x0·cos24 + z0·sin24 - 4.2,  z = -x0·sin24 + z0·cos24
-        /// (검산: 프레임 원점 기준 (0, -6.699) → (-6.93, -6.12) = cabin_floor_rear center와 일치).
+        /// 후방 객실의 점은 후방 동체 기준 좌표에 RearFrame과 RearOffset을 적용한다.
+        /// 통로는 가운데에서 좌우 0.7m를 비운다. 지점을 옮기거나 더하면 airliner.py의 taken도 맞춰 좌석을 비울 것.
         /// rng는 소비하지 않는다 - 위치·지급물 전부 고정 상수다.
         ///
         /// 지급 아이템 이름은 전부 ItemDataRegistry 실재 확인 완료(Item_엔진부품/금속조각/천조각/
@@ -333,7 +329,7 @@ namespace MakeGame.Systems
             // 시각 파츠용 공유 머티리얼(파츠마다 새로 만들면 SRP 배처가 죽는다 - StructureVisualBuilder 주석).
             Material slate = ResourceVisualLibrary.GetMaterial(new Color(0.24f, 0.26f, 0.28f), "metal");   // 어두운 기체 내장재
             Material charcoal = ResourceVisualLibrary.GetMaterial(new Color(0.13f, 0.14f, 0.15f), "metal"); // 그을린 부품
-            Material fabric = ResourceVisualLibrary.GetMaterial(new Color(0.20f, 0.16f, 0.13f), "noise");   // 탄 좌석 천
+            Material fabric = ResourceVisualLibrary.GetMaterial(new Color(0.24f, 0.19f, 0.16f), "noise");   // 탄 좌석 천
 
             // 1) 조종석 계기판 - 전방 객실 맨 앞(z=16, nose_block 앞면 17.5 직전), 바닥 y=0.95 위.
             var cockpit = AddSalvagePoint(root, "salvage_cockpit_console", "조종석 계기판",
@@ -342,6 +338,8 @@ namespace MakeGame.Systems
                 {
                     new AirlinerSalvagePoint.LootEntry("엔진부품", 1),
                     new AirlinerSalvagePoint.LootEntry("금속조각", 1),
+                    new AirlinerSalvagePoint.LootEntry("금 간 유리알", 1),
+                    new AirlinerSalvagePoint.LootEntry("가는 구리선", 1),
                 });
             StructureVisualBuilder.CreateVisualPart(cockpit, "console_body", PrimitiveType.Cube,
                 new Vector3(0f, -0.10f, 0f), new Vector3(0.9f, 0.45f, 0.5f), slate);
@@ -349,66 +347,67 @@ namespace MakeGame.Systems
                 new Vector3(0f, 0.25f, -0.15f), new Vector3(0.85f, 0.35f, 0.08f), charcoal,
                 Quaternion.Euler(-35f, 0f, 0f));
 
-            // 2) 좌석 잔해 A - 전방 객실 z=11 왼쪽(벽 x=-1.82 안쪽).
+            // 2) 좌석 잔해 A - 전방 객실 z=11 왼쪽 벽 쪽. 통로(좌우 0.7m)로 나오지 않는다.
             var seatA = AddSalvagePoint(root, "salvage_seat_wreck_a", "좌석 잔해",
-                new Vector3(-1.0f, 1.35f, 11.0f), new Vector3(0.8f, 0.8f, 0.8f), Quaternion.identity,
+                new Vector3(-1.15f, 1.35f, 11.0f), new Vector3(0.8f, 0.8f, 0.8f), Quaternion.identity,
                 new AirlinerSalvagePoint.LootEntry[]
                 {
                     new AirlinerSalvagePoint.LootEntry("천조각", 2),
                 });
-            StructureVisualBuilder.CreateVisualPart(seatA, "seat_base", PrimitiveType.Cube,
-                new Vector3(0f, -0.22f, 0f), new Vector3(0.7f, 0.35f, 0.6f), fabric);
-            StructureVisualBuilder.CreateVisualPart(seatA, "seat_back", PrimitiveType.Cube,
-                new Vector3(0f, 0.10f, 0.28f), new Vector3(0.7f, 0.6f, 0.12f), fabric,
-                Quaternion.Euler(15f, 0f, 0f));
+            AddTornSeats(seatA, fabric, Quaternion.Euler(0f, 24f, 0f));
 
             // 3) 좌석 잔해 B - 전방 객실 z=6 오른쪽. 등받이가 뜯겨 넘어진 형태(회전만 다르게).
             var seatB = AddSalvagePoint(root, "salvage_seat_wreck_b", "부서진 좌석",
-                new Vector3(1.0f, 1.35f, 6.0f), new Vector3(0.8f, 0.8f, 0.8f), Quaternion.identity,
+                new Vector3(1.15f, 1.35f, 6.0f), new Vector3(0.8f, 0.8f, 0.8f), Quaternion.identity,
                 new AirlinerSalvagePoint.LootEntry[]
                 {
                     new AirlinerSalvagePoint.LootEntry("천조각", 1),
                     new AirlinerSalvagePoint.LootEntry("금속조각", 1),
                 });
-            StructureVisualBuilder.CreateVisualPart(seatB, "seat_base", PrimitiveType.Cube,
-                new Vector3(0f, -0.22f, 0f), new Vector3(0.7f, 0.35f, 0.6f), fabric);
-            StructureVisualBuilder.CreateVisualPart(seatB, "seat_back_torn", PrimitiveType.Cube,
-                new Vector3(0.05f, 0.02f, -0.25f), new Vector3(0.7f, 0.6f, 0.12f), slate,
-                Quaternion.Euler(70f, 0f, 8f));
+            AddTornSeats(seatB, fabric, Quaternion.Euler(0f, 158f, 0f));
 
-            // 4) 갤리 카트 - 후방 객실, 후방 프레임 (0.9, -3) → 변환값 (-4.60, -3.11), yaw 24.
+            // 4) 갤리 카트 - 후방 객실, 통로에서 비켜 벽에 붙였다.
             var galley = AddSalvagePoint(root, "salvage_galley_cart", "갤리 카트",
-                new Vector3(-4.60f, 1.45f, -3.11f), new Vector3(0.7f, 1.0f, 0.7f), Quaternion.Euler(0f, 24f, 0f),
+                RearOffset + RearFrame * new Vector3(1.10f, 1.42f, -3.0f), new Vector3(0.7f, 1.0f, 0.7f), RearFrame,
                 new AirlinerSalvagePoint.LootEntry[]
                 {
                     new AirlinerSalvagePoint.LootEntry("비상식량", 2),
                     new AirlinerSalvagePoint.LootEntry("생수", 2),
                 });
+            // 통로 쪽(+Z, -X)으로 서랍 줄이 보이는 은색 배식 수레
+            Material steel = ResourceVisualLibrary.GetMaterial(new Color(0.62f, 0.64f, 0.66f), "metal");
             StructureVisualBuilder.CreateVisualPart(galley, "cart_body", PrimitiveType.Cube,
-                new Vector3(0f, -0.05f, 0f), new Vector3(0.6f, 0.9f, 0.6f), slate);
+                new Vector3(0f, -0.03f, 0f), new Vector3(0.44f, 0.86f, 0.6f), steel);
+            StructureVisualBuilder.CreateVisualPart(galley, "cart_top", PrimitiveType.Cube,
+                new Vector3(0f, 0.415f, 0f), new Vector3(0.48f, 0.03f, 0.64f), slate);
+            for (int i = 0; i < 4; i++)
+            {
+                StructureVisualBuilder.CreateVisualPart(galley, "cart_seam", PrimitiveType.Cube,
+                    new Vector3(0f, -0.30f + i * 0.19f, 0f), new Vector3(0.45f, 0.012f, 0.61f), charcoal);
+            }
             StructureVisualBuilder.CreateVisualPart(galley, "cart_handle", PrimitiveType.Cylinder,
-                new Vector3(0f, 0.35f, 0.32f), new Vector3(0.04f, 0.3f, 0.04f), charcoal,
+                new Vector3(0f, 0.35f, 0.33f), new Vector3(0.03f, 0.18f, 0.03f), charcoal,
                 Quaternion.Euler(0f, 0f, 90f));
 
-            // 5) 수하물 더미 - 후방 객실, 후방 프레임 (-0.8, -9) → 변환값 (-8.59, -7.90), yaw 24.
+            // 5) 수하물 더미 - 후방 객실, 왼쪽 벽 쪽.
             var luggage = AddSalvagePoint(root, "salvage_luggage_pile", "수하물 더미",
-                new Vector3(-8.59f, 1.30f, -7.90f), new Vector3(1.0f, 0.7f, 0.9f), Quaternion.Euler(0f, 24f, 0f),
+                RearOffset + RearFrame * new Vector3(-1.10f, 1.30f, -9.0f), new Vector3(0.78f, 0.7f, 0.9f), RearFrame,
                 new AirlinerSalvagePoint.LootEntry[]
                 {
                     new AirlinerSalvagePoint.LootEntry("금속조각", 2),
                     new AirlinerSalvagePoint.LootEntry("연료", 1),
                 });
             StructureVisualBuilder.CreateVisualPart(luggage, "case_bottom", PrimitiveType.Cube,
-                new Vector3(0f, -0.18f, 0f), new Vector3(0.9f, 0.35f, 0.7f), charcoal);
+                new Vector3(0f, -0.18f, 0f), new Vector3(0.74f, 0.35f, 0.8f), charcoal);
             StructureVisualBuilder.CreateVisualPart(luggage, "case_top", PrimitiveType.Cube,
-                new Vector3(0.1f, 0.14f, 0.05f), new Vector3(0.55f, 0.3f, 0.45f), fabric,
+                new Vector3(0.05f, 0.14f, 0.05f), new Vector3(0.55f, 0.3f, 0.45f), fabric,
                 Quaternion.Euler(0f, 18f, -6f));
 
-            // 6) 뜯긴 엔진 내부 - 외부 지상. engine_torn (-3.4, 0.95, 4.6)·yaw 50의 후단(엔진 프레임
+            // 6) 뜯긴 엔진 내부 - 외부 지상. engine_torn (-4.3, 0.95, 4.6)·yaw 50의 후단(엔진 프레임
             //    z=-2.2, 반길이 1.9 바깥)에 둬서 엔진 콜라이더에 가려지지 않고 직접 조준된다.
             //    객실 바닥이 아니라 지면(y=0) 위라 center y = 상자높이/2.
             var engine = AddSalvagePoint(root, "salvage_engine_open", "뜯긴 엔진 내부",
-                new Vector3(-5.1f, 0.45f, 3.2f), new Vector3(0.9f, 0.9f, 0.9f), Quaternion.Euler(0f, 50f, 0f),
+                new Vector3(-6.0f, 0.45f, 3.2f), new Vector3(0.66f, 0.9f, 0.66f), Quaternion.Euler(0f, 50f, 0f),
                 new AirlinerSalvagePoint.LootEntry[]
                 {
                     new AirlinerSalvagePoint.LootEntry("엔진부품", 1),
@@ -420,6 +419,147 @@ namespace MakeGame.Systems
             StructureVisualBuilder.CreateVisualPart(engine, "engine_chunk", PrimitiveType.Cube,
                 new Vector3(0.1f, -0.2f, 0.1f), new Vector3(0.35f, 0.25f, 0.3f), slate,
                 Quaternion.Euler(0f, 30f, 0f));
+        }
+
+        /// <summary>
+        /// 객실 벽 쪽에 흩어진 작은 물건들. 통로 가운데 0.70m 안에는 충돌을 두지 않는다(몸 반지름 0.5m).
+        /// 처음부터 쓰는 물건 사이에 쓸모를 알 수 없는 재료를 섞는다. 그 재료는 이마등과 잠수 호흡기를 딱 하나씩
+        /// 만들 만큼만 나온다(SecretRecipes). 개수를 바꾸면 Recipe_이마등, Recipe_잠수호흡기도 함께 맞출 것.
+        /// </summary>
+        private static void BuildCabinFinds(Transform root)
+        {
+            Material white = ResourceVisualLibrary.GetMaterial(new Color(0.82f, 0.81f, 0.76f), "noise");
+            Material red = ResourceVisualLibrary.GetMaterial(new Color(0.66f, 0.13f, 0.11f), "noise");
+            Material yellow = ResourceVisualLibrary.GetMaterial(new Color(0.85f, 0.62f, 0.12f), "noise");
+            Material hose = ResourceVisualLibrary.GetMaterial(new Color(0.55f, 0.58f, 0.58f), "noise");
+            Material steel = ResourceVisualLibrary.GetMaterial(new Color(0.66f, 0.69f, 0.73f), "metal");
+            if (foil == null) // 무늬 없이 매끈해야 은박으로 보인다. 금속성을 다 올리면 어두운 객실에서 까맣게 죽는다.
+                foil = BuildPieceVisualBuilder.CreateSurfaceMaterial(new Color(0.93f, 0.95f, 0.98f), "foil", Vector2.one, 0.45f, 0.78f);
+            Material canvas = ResourceVisualLibrary.GetMaterial(new Color(0.96f, 0.42f, 0.06f), "noise");
+            Material copper = ResourceVisualLibrary.GetMaterial(new Color(0.72f, 0.40f, 0.20f), "metal");
+
+            // 1) 구급함 - 앞 객실 왼쪽 벽 밑, 뚜껑이 열린 채 떨어져 있다.
+            var aid = AddSalvagePoint(root, "salvage_first_aid", "구급함",
+                new Vector3(-1.25f, 1.14f, 2.90f), new Vector3(0.5f, 0.44f, 0.6f), Quaternion.identity,
+                new AirlinerSalvagePoint.LootEntry[]
+                {
+                    new AirlinerSalvagePoint.LootEntry("붕대", 2),
+                    new AirlinerSalvagePoint.LootEntry("해독제", 1),
+                    new AirlinerSalvagePoint.LootEntry("부목", 1),
+                });
+            AddFindPart(aid, "aid_case", PrimitiveType.Cube,
+                new Vector3(0f, -0.11f, 0f), new Vector3(0.34f, 0.2f, 0.46f), white);
+            AddFindPart(aid, "aid_lid", PrimitiveType.Cube,
+                new Vector3(-0.17f, 0.1f, 0f), new Vector3(0.04f, 0.34f, 0.46f), white,
+                Quaternion.Euler(0f, 0f, 14f));
+            AddFindPart(aid, "aid_cross", PrimitiveType.Cube,
+                new Vector3(-0.145f, 0.1f, 0f), new Vector3(0.02f, 0.2f, 0.06f), red,
+                Quaternion.Euler(0f, 0f, 14f));
+            AddFindPart(aid, "aid_cross", PrimitiveType.Cube,
+                new Vector3(-0.145f, 0.1f, 0f), new Vector3(0.02f, 0.06f, 0.2f), red,
+                Quaternion.Euler(0f, 0f, 14f));
+            AddFindPart(aid, "aid_roll", PrimitiveType.Cylinder,
+                new Vector3(0.03f, 0.02f, 0.1f), new Vector3(0.09f, 0.06f, 0.09f), white,
+                Quaternion.Euler(0f, 0f, 90f));
+
+            // 2) 떨어진 산소마스크 - 앞 객실 왼쪽, 짐칸 밑에서 주름진 관에 매달려 늘어져 있다.
+            var mask = AddSalvagePoint(root, "salvage_oxygen_mask", "떨어진 산소마스크",
+                new Vector3(-1.20f, 2.00f, 5.50f), new Vector3(0.5f, 1.5f, 0.6f), Quaternion.identity,
+                new AirlinerSalvagePoint.LootEntry[]
+                {
+                    new AirlinerSalvagePoint.LootEntry("노끈", 1),
+                    new AirlinerSalvagePoint.LootEntry("주름진 고무관", 1),
+                });
+            for (int i = 0; i < 2; i++)
+            {
+                float side = i == 0 ? -0.13f : 0.14f;
+                float drop = i == 0 ? 0f : 0.22f;
+                AddFindPart(mask, "mask_hose", PrimitiveType.Cylinder,
+                    new Vector3(0f, 0.24f + drop * 0.5f, side), new Vector3(0.028f, 0.56f - drop * 0.5f, 0.028f), hose);
+                AddFindPart(mask, "mask_cup", PrimitiveType.Cylinder,
+                    new Vector3(0f, -0.36f + drop, side), new Vector3(0.13f, 0.055f, 0.13f), yellow);
+                AddFindPart(mask, "mask_bag", PrimitiveType.Sphere,
+                    new Vector3(0f, -0.49f + drop, side), new Vector3(0.11f, 0.2f, 0.06f), white);
+            }
+
+            // 3) 구겨진 은빛 담요 - 뒤 객실 왼쪽 벽 밑.
+            var blanket = AddSalvagePoint(root, "salvage_silver_blanket", "구겨진 은빛 담요",
+                RearOffset + RearFrame * new Vector3(-1.05f, 1.14f, -7.3f), new Vector3(0.6f, 0.42f, 0.8f), RearFrame,
+                new AirlinerSalvagePoint.LootEntry[]
+                {
+                    new AirlinerSalvagePoint.LootEntry("천조각", 1),
+                    new AirlinerSalvagePoint.LootEntry("은빛 얇은 막", 1),
+                });
+            AddFindModel(blanket, "Models/cabin_blanket_a", new[] { "blanket_foil" }, -0.19f, new[] { foil });
+
+            // 4) 정비사 공구 주머니 - 뒤 객실 오른쪽 벽 밑.
+            var pouch = AddSalvagePoint(root, "salvage_tool_pouch", "정비사 공구 주머니",
+                RearOffset + RearFrame * new Vector3(1.05f, 1.16f, -8.3f), new Vector3(0.6f, 0.42f, 0.7f), RearFrame,
+                new AirlinerSalvagePoint.LootEntry[]
+                {
+                    new AirlinerSalvagePoint.LootEntry("노끈", 2),
+                    new AirlinerSalvagePoint.LootEntry("부싯돌", 2),
+                    new AirlinerSalvagePoint.LootEntry("가는 구리선", 1),
+                });
+            // 어두운 객실 구석에서도 눈에 띄도록 안전 주황색에 반사띠를 둘렀다.
+            AddFindModel(pouch, "Models/cabin_toolbag_a",
+                new[] { "bag_cloth", "bag_band", "tool_steel", "tool_grip", "tool_wire" }, -0.21f,
+                new[] { canvas, white, steel, red, copper });
+        }
+
+        /// <summary>
+        /// 작은 물건의 모델(Tools/blender/units/cabin_finds.py)을 지점 바닥에 놓는다. 좌우 뒤집힘은 임포터가 이미 했다.
+        /// 모델을 못 불러오면 첫 재질의 낮은 상자로 대신해, 겨눌 것이 사라지지 않게 한다.
+        /// </summary>
+        private static void AddFindModel(Transform point, string path, string[] parts, float floor, Material[] materials)
+        {
+            var meshes = new Mesh[parts.Length];
+            Mesh merged = null;
+            ResourceVisualLibrary.TryLoadMultiPartModel(path, parts, meshes, ref merged);
+            if (!ResourceVisualLibrary.IsMultiPartModelComplete(merged, meshes))
+            {
+                AddFindPart(point, "find_box", PrimitiveType.Cube, new Vector3(0f, floor + 0.08f, 0f), new Vector3(0.34f, 0.16f, 0.5f), materials[0]);
+                return;
+            }
+            var holder = new GameObject("find_model").transform;
+            holder.SetParent(point, false);
+            holder.localPosition = new Vector3(0f, floor, 0f);
+            ResourceVisualLibrary.BuildMultiPartVisual(holder, "find_model", merged, parts, meshes, materials);
+        }
+
+        /// <summary>작은 물건의 시각 파츠 하나. 좌표는 지점과 같은 파일 기준이라, 벽 쪽과 통로 쪽이 뒤바뀌지 않게 함께 뒤집는다.</summary>
+        private static void AddFindPart(Transform point, string name, PrimitiveType shape, Vector3 position, Vector3 scale,
+            Material material, Quaternion? rotation = null)
+        {
+            position.x *= Side;
+            StructureVisualBuilder.CreateVisualPart(point, name, shape, position, scale, material, Turn(rotation ?? Quaternion.identity));
+        }
+
+        /// <summary>수거용 좌석 잔해의 겉모습. 밖에 흩어진 뜯긴 2인 좌석 모델을 작게 놓고, 못 불러오면 상자 둘로 대신한다.</summary>
+        private static void AddTornSeats(Transform point, Material cloth, Quaternion rotation)
+        {
+            string[] parts = { "seat_cloth", "seat_frame" };
+            var meshes = new Mesh[parts.Length];
+            Mesh merged = null;
+            ResourceVisualLibrary.TryLoadMultiPartModel("Models/crash_seats_a", parts, meshes, ref merged);
+            if (!ResourceVisualLibrary.IsMultiPartModelComplete(merged, meshes))
+            {
+                StructureVisualBuilder.CreateVisualPart(point, "seat_base", PrimitiveType.Cube,
+                    new Vector3(0f, -0.22f, 0f), new Vector3(0.7f, 0.35f, 0.6f), cloth);
+                StructureVisualBuilder.CreateVisualPart(point, "seat_back", PrimitiveType.Cube,
+                    new Vector3(0f, 0.10f, 0.28f), new Vector3(0.7f, 0.6f, 0.12f), cloth, Quaternion.Euler(15f, 0f, 0f));
+                return;
+            }
+            var holder = new GameObject("torn_seats").transform;
+            holder.SetParent(point, false);
+            holder.localPosition = new Vector3(0f, -0.40f, 0f); // 객실 바닥
+            holder.localRotation = rotation;
+            holder.localScale = Vector3.one * 0.8f;
+            ResourceVisualLibrary.BuildMultiPartVisual(holder, "crash_seats_a", merged, parts, meshes, new[]
+            {
+                cloth,
+                ResourceVisualLibrary.GetMaterial(new Color(0.24f, 0.26f, 0.28f), "noise"),
+            });
         }
 
         /// <summary>
@@ -458,7 +598,7 @@ namespace MakeGame.Systems
         {
             AddSmoke(root, new Vector3(0.6f, 2.3f, 1.2f));    // 전방 동체 절단면
             AddSmoke(root, new Vector3(-4.21f, 2.3f, -0.76f)); // 후방 동체 절단면
-            AddSmoke(root, new Vector3(-3.4f, 1.7f, 4.6f));   // 뜯긴 엔진
+            AddSmoke(root, new Vector3(-4.3f, 1.7f, 4.6f));   // 뜯긴 엔진
         }
 
         /// <summary>연기 하나. 좌표는 콜라이더와 같은 파일 기준 값이다.</summary>
@@ -494,9 +634,7 @@ namespace MakeGame.Systems
         /// 인벤토리가 꽉 차 일부만 들어간 경우 넘친 아이템은 버리지 않고 여기 남아,
         /// 다음 수색에서 이어서 지급된다.
         ///
-        /// [한계] 수색 여부는 세이브에 저장하지 않는다 - 잔해는 월드 재생성마다 새로 만들어지는
-        /// 배경 오브젝트라 로드할 때마다 물자가 리셋된다. 부품 수거(잔해 해체) 시스템을 추후
-        /// 확장할 때 세이브 연동을 함께 넣을 예정이다.
+        /// 남은 개수는 WriteTo와 RestoreFrom으로 저장된다.
         /// </summary>
         private List<ItemData> pendingSalvage;
 
@@ -537,6 +675,71 @@ namespace MakeGame.Systems
                     + (pendingSalvage.Count > 0 ? " (가방이 차서 " + pendingSalvage.Count + "개는 잔해에 남음)" : " 완료"));
             }
             return granted > 0;
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // 저장
+        // ---------------------------------------------------------------------------------------
+
+        private const string HullPointName = "salvage_hull"; // 동체 바깥 수색(pendingSalvage)의 저장 이름
+
+        /// <summary>지금 월드의 잔해. 월드를 다시 만들면 새 잔해가 이 자리를 넘겨받는다.</summary>
+        private static AirlinerWreck current;
+
+        /// <summary>불러온 남은 개수. 모델이 늦게 로드되면 수거 지점이 생길 때까지 여기서 기다린다.</summary>
+        private List<WreckLootEntry> restored;
+
+        /// <summary>월드에 놓이는 즉시 지금의 잔해로 등록한다. 불러오기는 Start보다 먼저 값을 넘긴다.</summary>
+        private void Awake()
+        {
+            current = this;
+        }
+
+        /// <summary>손댄 지점만 적는다. 목록에 없으면 가득 찬 지점이다.</summary>
+        public static void WriteTo(List<WreckLootEntry> entries)
+        {
+            entries.Clear();
+            if (current == null)
+                return;
+            if (current.restored != null) // 아직 지점이 생기기 전이면 불러온 값을 그대로 돌려준다
+            {
+                entries.AddRange(current.restored);
+                return;
+            }
+            if (current.pendingSalvage != null)
+                entries.Add(new WreckLootEntry { point = HullPointName, remaining = current.pendingSalvage.Count });
+            foreach (AirlinerSalvagePoint point in current.GetComponentsInChildren<AirlinerSalvagePoint>(true))
+            {
+                if (point.RemainingCount >= 0)
+                    entries.Add(new WreckLootEntry { point = point.name, remaining = point.RemainingCount });
+            }
+        }
+
+        /// <summary>월드를 다시 만든 뒤에 부른다. 값은 새 잔해 하나에만 걸리므로 다음 새 게임으로 새지 않는다.</summary>
+        public static void RestoreFrom(List<WreckLootEntry> entries)
+        {
+            if (current == null || entries == null)
+                return;
+            current.restored = new List<WreckLootEntry>(entries);
+            if (current.built)
+                current.ApplyRestored();
+        }
+
+        /// <summary>기다리던 값을 지점마다 적용한다.</summary>
+        private void ApplyRestored()
+        {
+            if (restored == null)
+                return;
+            int hull = WreckLootEntry.Find(restored, HullPointName);
+            if (hull >= 0)
+                pendingSalvage = AirlinerSalvagePoint.BuildRemaining(SalvageTable, hull, "[AirlinerWreck]");
+            foreach (AirlinerSalvagePoint point in GetComponentsInChildren<AirlinerSalvagePoint>(true))
+            {
+                int remaining = WreckLootEntry.Find(restored, point.name);
+                if (remaining >= 0)
+                    point.RestoreRemaining(remaining);
+            }
+            restored = null;
         }
 
         // BuildSalvageList는 AirlinerSalvagePoint.BuildLootList로 공용화되어 제거됐다 -

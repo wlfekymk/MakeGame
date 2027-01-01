@@ -27,7 +27,7 @@ namespace MakeGame.Systems
     /// 그 자체**라 기존 진행이 아무 작업 없이 그대로 이어진다(SlotFilePath 주석). 파일 내용 형식은
     /// 한 글자도 바뀌지 않았고, F5/F9는 항상 "현재 슬롯"(GameSettings.SaveSlot)에 작용한다.
     /// </summary>
-    public class SaveLoadController : MonoBehaviour
+    public partial class SaveLoadController : MonoBehaviour
     {
         [Header("연결")]
         public Transform player;
@@ -92,16 +92,13 @@ namespace MakeGame.Systems
         /// <summary>슬롯의 직전 저장본(.bak). 본 파일이 깨졌을 때 Load가 여기로 폴백한다.</summary>
         public static string SlotBackupPath(int slot) => SlotFilePath(slot) + ".bak";
 
-        /// <summary>슬롯의 기록 중 임시 파일. 다 쓰고 나서야 본 파일로 이름이 바뀐다(WriteSaveFileSafely 참고).</summary>
-        private static string SlotTempPath(int slot) => SlotFilePath(slot) + ".tmp";
-
         /// <summary>
         /// 그 슬롯에 이어할 것이 있는지. 본 파일이 깨져도 .bak만 있으면 Load가 되살리므로 둘 중 하나면 참이다
         /// (Load의 폴백 경로와 같은 판정 - 타이틀의 "이어하기" 활성 여부가 이 값을 쓴다).
         /// </summary>
         public static bool SlotHasSave(int slot)
         {
-            return File.Exists(SlotFilePath(slot)) || File.Exists(SlotBackupPath(slot));
+            return FileOrBackupExists(SlotFilePath(slot)) || FileOrBackupExists(AutoSaveFilePath(slot));
         }
 
         /// <summary>이전 지형의 저장을 불러오려 할 때 플레이어에게 보여 줄 문구.</summary>
@@ -113,8 +110,7 @@ namespace MakeGame.Systems
         /// </summary>
         public static bool SlotCanLoad(int slot)
         {
-            SaveData data = ReadSlot(slot, out _);
-            return data != null && IsCurrentTerrain(data);
+            return CanLoadPath(SlotFilePath(slot)) || CanLoadPath(AutoSaveFilePath(slot));
         }
 
         /// <summary>지금 지형에서 만든 저장인지 확인한다(판 번호가 없는 옛 저장은 0이라 거짓이다).</summary>
@@ -127,11 +123,11 @@ namespace MakeGame.Systems
         /// 슬롯의 저장을 읽는다. 본 파일이 없거나 깨졌으면 직전 저장본(.bak)을 쓴다 - 저장이 쓰다 만 채로
         /// 중단돼도 한 판이 통째로 날아가지 않게 하는 마지막 방어선이다(WriteSaveFileSafely 참고).
         /// </summary>
-        private static SaveData ReadSlot(int slot, out bool fromBackup)
+        private static SaveData ReadWithBackup(string path, out bool fromBackup)
         {
-            SaveData data = ReadSaveData(SlotFilePath(slot));
+            SaveData data = ReadSaveData(path);
             fromBackup = data == null;
-            return data ?? ReadSaveData(SlotBackupPath(slot));
+            return data ?? ReadSaveData(path + ".bak");
         }
 
         /// <summary>가장 최근 저장/불러오기 결과 메시지 (디버그 HUD 등에서 표시할 수 있도록 보관).</summary>
@@ -140,6 +136,8 @@ namespace MakeGame.Systems
         /// <summary>매 프레임 저장/불러오기 단축키 입력을 감시한다.</summary>
         private void Update()
         {
+            TickAutoSave();
+
             bool savePressed = Input.GetKeyDown(saveKey);
             bool loadPressed = Input.GetKeyDown(loadKey);
             if ((!savePressed && !loadPressed) || IsTitleOpen())
@@ -171,11 +169,15 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 현재 슬롯에서 불러온다. F9와 타이틀 "이어하기"가 쓰는 진입점이다.
+        /// 현재 슬롯에서 직접 저장한 것을 불러온다(F9). 타이틀 "이어하기"는 자동 저장까지 보는 LoadNewest를 쓴다.
         /// </summary>
         public void Load()
         {
-            LoadFromSlot(CurrentSlot);
+            // 직접 저장한 것이 없으면 자동 저장이라도 불러온다.
+            if (!FileOrBackupExists(SlotFilePath(CurrentSlot)) && FileOrBackupExists(AutoSaveFilePath(CurrentSlot)))
+                LoadFromPath(CurrentSlot, AutoSaveFilePath(CurrentSlot));
+            else
+                LoadFromSlot(CurrentSlot);
         }
 
         /// <summary>
@@ -186,7 +188,21 @@ namespace MakeGame.Systems
         public void SaveToSlot(int slot)
         {
             slot = GameSettings.ClampSlot(slot);
+            string path = SlotFilePath(slot);
+            if (!WriteSave(path))
+            {
+                lastStatusMessage = $"슬롯 {slot} 저장에 실패했습니다(파일 기록 오류).";
+                return;
+            }
 
+            lastStatusMessage = $"슬롯 {slot} 저장 완료 ({System.DateTime.Now:HH:mm:ss})";
+            AudioManager.Instance?.PlaySaveOrLoadFeedback(); // 저장 완료 확인음
+            Debug.Log($"[SaveLoadController] 게임을 저장했습니다: {path}");
+        }
+
+        /// <summary>현재 게임 상태를 모아 지정한 파일에 기록한다. 직접 저장과 자동 저장이 함께 쓴다.</summary>
+        private bool WriteSave(string path)
+        {
             var data = new SaveData
             {
                 worldSeed = worldMapManager != null ? worldMapManager.worldSeed : 0,
@@ -304,6 +320,7 @@ namespace MakeGame.Systems
                     // [뗏목 v4] 갑판 위 건축 조각이 소속을 되찾는 열쇠. 조각 저장(buildStructureJson)
                     // 보다 반드시 먼저 기록돼야 하는 값은 아니지만, 같은 세이브 안에서 짝이 맞아야 한다.
                     raftId = raft.RaftId,
+                    capsized = raft.Sailing != null && raft.Sailing.Capsized,
                 };
 
                 raft.WriteBaseTileCodes(entry.baseTiles);
@@ -336,6 +353,7 @@ namespace MakeGame.Systems
             SaveStructures(data);
             SaveSmokers(data); // [식량 루프] 훈연기는 StructureType을 늘리지 않으려고 별도 목록으로 나간다.
             SaveFarmPlots(data); // [농사] 밭도 같은 이유로 별도 목록이다(SaveData.farmPlots 주석 참고).
+            SaveFieldObjects(data);
             SaveResourceNodes(data);
             SaveHazardsAndCreatures(data);
             SaveBossProgress(data);
@@ -352,15 +370,7 @@ namespace MakeGame.Systems
                 PetSystem.Instance.WriteTo(data.pets);
 
             string json = JsonUtility.ToJson(data, true);
-            if (!WriteSaveFileSafely(json, slot))
-            {
-                lastStatusMessage = $"슬롯 {slot} 저장에 실패했습니다(파일 기록 오류).";
-                return;
-            }
-
-            lastStatusMessage = $"슬롯 {slot} 저장 완료 ({System.DateTime.Now:HH:mm:ss})";
-            AudioManager.Instance?.PlaySaveOrLoadFeedback(); // 저장 완료 확인음
-            Debug.Log($"[SaveLoadController] 게임을 저장했습니다: {SlotFilePath(slot)}");
+            return WriteSaveFileSafely(json, path);
         }
 
         /// <summary>
@@ -373,13 +383,12 @@ namespace MakeGame.Systems
         /// [세이브 호환성] 파일의 "내용" 형식은 1비트도 바뀌지 않는다 - 기존 makegame_save.json을 그대로
         /// 읽고 그대로 쓴다. 늘어나는 것은 옆에 생기는 .bak/.tmp 파일뿐이다.
         /// </summary>
-        private bool WriteSaveFileSafely(string json, int slot)
+        private static bool WriteSaveFileSafely(string json, string savePath)
         {
             // 슬롯마다 본 파일 / .tmp / .bak 세 짝이 따로 존재한다. 규약 자체는 한 글자도 바뀌지 않았고,
             // 대상 경로만 슬롯에서 나온다(슬롯 1은 기존 makegame_save.json 그대로).
-            string savePath = SlotFilePath(slot);
-            string tempSavePath = SlotTempPath(slot);
-            string backupSavePath = SlotBackupPath(slot);
+            string tempSavePath = savePath + ".tmp";
+            string backupSavePath = savePath + ".bak";
 
             try
             {
@@ -443,9 +452,13 @@ namespace MakeGame.Systems
         public void LoadFromSlot(int slot)
         {
             slot = GameSettings.ClampSlot(slot);
-            string savePath = SlotFilePath(slot);
+            LoadFromPath(slot, SlotFilePath(slot));
+        }
 
-            SaveData data = ReadSlot(slot, out bool fromBackup);
+        /// <summary>저장 파일 하나를 읽어 현재 게임에 적용한다. 직접 저장과 자동 저장이 함께 쓴다.</summary>
+        private void LoadFromPath(int slot, string savePath)
+        {
+            SaveData data = ReadWithBackup(savePath, out bool fromBackup);
             if (data != null && fromBackup)
                 Debug.LogWarning("[SaveLoadController] 본 저장 파일을 읽지 못해 직전 백업(.bak)으로 불러옵니다.");
 
@@ -468,6 +481,9 @@ namespace MakeGame.Systems
                 MakeGame.UI.SaveNoticeUI.Show(lastStatusMessage);
                 return;
             }
+
+            CancelAutoSave();
+            ThrownWeapon.ClearAll();
 
             // [세이브 키 v2] 옛(v1 이하) 세이브의 채집/처치/포획 목록은 러닝 카운터(spawnOrder) 키로
             // 기록돼 있어 새 안정 키(stableKey)와 대조할 수 없다. **그 세 목록만 버리고** 나머지
@@ -622,6 +638,8 @@ namespace MakeGame.Systems
 
                 // ApplySavedState 하나로 값 대입 + 외형 재생성 + ProgressChanged 발행이 끝난다.
                 raft.ApplySavedState(entry.baseTileCount, (RaftPart)entry.installedParts, entry.baseTiles);
+                if (entry.capsized && raft.Sailing != null)
+                    raft.Sailing.RestoreCapsized();
             }
 
             // ★ 세이브에 뗏목이 하나도 없으면 한 대 세운다.
@@ -677,6 +695,7 @@ namespace MakeGame.Systems
             // [농사] 훈연기와 같은 이유로 RestoreStructures **뒤**여야 한다 - 그 안의
             // ClearExistingStructures가 씬에 남아 있던 밭을 먼저 지운다.
             RestoreFarmPlots(data);
+            RestoreFieldObjects(data);
             RestoreResourceNodes(data);
             RestoreHazardsAndCreatures(data);
 
@@ -705,9 +724,9 @@ namespace MakeGame.Systems
         {
             summary = "";
 
-            string path = SlotFilePath(slot);
+            string path = NewestPath(slot);
             if (!File.Exists(path))
-                path = SlotBackupPath(slot);
+                path += ".bak";
             if (!File.Exists(path))
                 return false;
 
@@ -880,10 +899,10 @@ namespace MakeGame.Systems
                 data.structures.Add(new StructureSaveEntry
                 {
                     type = StructureType.Campfire,
-                    posX = cf.transform.position.x,
-                    posY = cf.transform.position.y,
-                    posZ = cf.transform.position.z,
-                    rotY = cf.transform.eulerAngles.y,
+                    posX = DeckSeat.SavePosition(cf.transform).x,
+                    posY = DeckSeat.SavePosition(cf.transform).y,
+                    posZ = DeckSeat.SavePosition(cf.transform).z,
+                    rotY = DeckSeat.SaveYaw(cf.transform),
                     isLit = cf.isLit,
                     remainingFuelSeconds = cf.remainingFuelSeconds,
                 });
@@ -894,10 +913,10 @@ namespace MakeGame.Systems
                 data.structures.Add(new StructureSaveEntry
                 {
                     type = StructureType.Shelter,
-                    posX = sh.transform.position.x,
-                    posY = sh.transform.position.y,
-                    posZ = sh.transform.position.z,
-                    rotY = sh.transform.eulerAngles.y,
+                    posX = DeckSeat.SavePosition(sh.transform).x,
+                    posY = DeckSeat.SavePosition(sh.transform).y,
+                    posZ = DeckSeat.SavePosition(sh.transform).z,
+                    rotY = DeckSeat.SaveYaw(sh.transform),
                     // 정착 배치 1: 단계와 슬롯. 슬롯은 좌표가 아니라 인덱스라 집 한 채가 여전히
                     // StructureSaveEntry 1개 + 정수 1개로 끝난다(Design_Settlement 2-1).
                     level = sh.level,
@@ -915,10 +934,10 @@ namespace MakeGame.Systems
                 data.structures.Add(new StructureSaveEntry
                 {
                     type = StructureType.WaterStill,
-                    posX = ws.transform.position.x,
-                    posY = ws.transform.position.y,
-                    posZ = ws.transform.position.z,
-                    rotY = ws.transform.eulerAngles.y,
+                    posX = DeckSeat.SavePosition(ws.transform).x,
+                    posY = DeckSeat.SavePosition(ws.transform).y,
+                    posZ = DeckSeat.SavePosition(ws.transform).z,
+                    rotY = DeckSeat.SaveYaw(ws.transform),
                     storedWater = ws.storedWater,
                 });
             }
@@ -940,10 +959,10 @@ namespace MakeGame.Systems
                 data.structures.Add(new StructureSaveEntry
                 {
                     type = ToStructureType(station.kind),
-                    posX = station.transform.position.x,
-                    posY = station.transform.position.y,
-                    posZ = station.transform.position.z,
-                    rotY = station.transform.eulerAngles.y,
+                    posX = DeckSeat.SavePosition(station.transform).x,
+                    posY = DeckSeat.SavePosition(station.transform).y,
+                    posZ = DeckSeat.SavePosition(station.transform).z,
+                    rotY = DeckSeat.SaveYaw(station.transform),
                     // 나머지 필드는 전부 기본값으로 둔다 - 제작 시설에는 연료도 내용물도 진행도도 없다.
                 });
             }
@@ -1291,10 +1310,10 @@ namespace MakeGame.Systems
 
                 data.smokers.Add(new SmokerSaveEntry
                 {
-                    posX = smoker.transform.position.x,
-                    posY = smoker.transform.position.y,
-                    posZ = smoker.transform.position.z,
-                    rotY = smoker.transform.eulerAngles.y,
+                    posX = DeckSeat.SavePosition(smoker.transform).x,
+                    posY = DeckSeat.SavePosition(smoker.transform).y,
+                    posZ = DeckSeat.SavePosition(smoker.transform).z,
+                    rotY = DeckSeat.SaveYaw(smoker.transform),
                     isLit = fire != null && fire.isLit,
                     remainingFuelSeconds = fire != null ? fire.remainingFuelSeconds : 0f,
                     pendingRaw = ToItemCountEntriesFromItems(smoker.PendingRaw),
@@ -1371,10 +1390,10 @@ namespace MakeGame.Systems
 
                 data.farmPlots.Add(new FarmPlotSaveEntry
                 {
-                    posX = plot.transform.position.x,
-                    posY = plot.transform.position.y,
-                    posZ = plot.transform.position.z,
-                    rotY = plot.transform.eulerAngles.y,
+                    posX = DeckSeat.SavePosition(plot.transform).x,
+                    posY = DeckSeat.SavePosition(plot.transform).y,
+                    posZ = DeckSeat.SavePosition(plot.transform).z,
+                    rotY = DeckSeat.SaveYaw(plot.transform),
                     hasCrop = plot.HasCrop,
                     cropKind = (int)plot.CropKind,
                     growthSeconds = plot.GrowthSeconds,
@@ -1724,6 +1743,8 @@ namespace MakeGame.Systems
             }
 
             DeepWreckSpawner.WriteTo(data.deepWreckLoot);
+            DeepTrench.WriteTo(data.trenchLoot);
+            AirlinerWreck.WriteTo(data.wreckLoot);
         }
 
         /// <summary>
@@ -1734,6 +1755,8 @@ namespace MakeGame.Systems
         {
             BossCreature.ApplySavedProgress(data.bossDefeated, data.bossTrophyCollected);
             DeepWreckSpawner.RestoreFrom(data.deepWreckLoot);
+            DeepTrench.RestoreFrom(data.trenchLoot);
+            AirlinerWreck.RestoreFrom(data.wreckLoot);
         }
     }
 }

@@ -82,6 +82,9 @@ namespace MakeGame.Systems
         /// <summary>다 따면 숨기고 다시 열리면 켜는 열매 모델. 열매 식물만 갖는다(IslandResourceSpawner.Fruits.cs).</summary>
         [System.NonSerialized] public GameObject[] ripeVisuals;
 
+        /// <summary>지금 딸 수 없을 때만 보이는 모습(갓을 오므린 달빛버섯). 없으면 비워 둔다.</summary>
+        private GameObject unripeVisual;
+
         private float respawnTimer = 0f;
 
         // [채집 스킬] 확률 수치 자체는 여기에 두지 않는다 - 스킬 효과 수치의 단일 소스는
@@ -122,7 +125,13 @@ namespace MakeGame.Systems
         private const int ClumpVisualPrimitives = 8;
 
         /// <summary>현재 채집이 가능한 상태인지 여부(남은 횟수가 있는지).</summary>
-        public bool CanHarvest => remainingHarvestCount > 0;
+        public bool CanHarvest => remainingHarvestCount > 0 && !IsClosedForDay;
+
+        /// <summary>밤에만 피는 자원인지(달빛버섯).</summary>
+        [System.NonSerialized] public bool nightOnly = false;
+
+        /// <summary>밤에만 피는 자원인데 지금이 낮인지.</summary>
+        private bool IsClosedForDay => nightOnly && !NightRules.IsNight;
 
         /// <summary>
         /// [game-designer 최우선 요청] 채집 시도가 거부된 이유. Harvest()가 그냥 false를 반환하던 시절에는
@@ -155,6 +164,9 @@ namespace MakeGame.Systems
             /// "채집이 반응 없이 무시된다" 사고와 같은 유형이다.
             /// </summary>
             InventoryFull = 5,
+
+            /// <summary>밤에만 피는 자원인데 지금은 낮이다.</summary>
+            OnlyAtNight = 6,
         }
 
         /// <summary>
@@ -205,6 +217,9 @@ namespace MakeGame.Systems
                 if (ripeVisuals[i] != null && ripeVisuals[i].activeSelf != CanHarvest)
                     ripeVisuals[i].SetActive(CanHarvest);
             }
+
+            if (unripeVisual != null && unripeVisual.activeSelf == CanHarvest)
+                unripeVisual.SetActive(!CanHarvest);
         }
 
         /// <summary>
@@ -310,6 +325,42 @@ namespace MakeGame.Systems
                         new Vector3(0.17f, 0.10f, 0.17f), emberGlow, null);
                     break;
 
+                case "흑요석":
+                    // 검은 유리 조각 세 개. 매끈해서 햇빛을 받으면 번뜩인다.
+                    if (obsidianGlass == null)
+                        obsidianGlass = CreateGlossMaterial(new Color(0.07f, 0.06f, 0.09f), 0.88f);
+                    AddGlowAccent(ref used, "Shard1", PrimitiveType.Cube, scale, new Vector3(0.03f, bottom + 0.30f, 0.02f),
+                        new Vector3(0.22f, 0.40f, 0.18f), obsidianGlass, ResourceVisualLibrary.StoneFlakeUnit(0));
+                    AddGlowAccent(ref used, "Shard2", PrimitiveType.Cube, scale, new Vector3(-0.17f, bottom + 0.20f, 0.08f),
+                        new Vector3(0.18f, 0.26f, 0.16f), obsidianGlass, ResourceVisualLibrary.StoneFlakeUnit(1));
+                    AddGlowAccent(ref used, "Shard3", PrimitiveType.Cube, scale, new Vector3(0.14f, bottom + 0.16f, -0.14f),
+                        new Vector3(0.20f, 0.20f, 0.22f), obsidianGlass, ResourceVisualLibrary.StoneFlakeUnit(2));
+                    break;
+
+                case "송진":
+                    // 그루터기 옆과 위에 맺힌 호박색 방울.
+                    if (resinGloss == null)
+                        resinGloss = CreateGlossMaterial(new Color(0.94f, 0.56f, 0.12f), 0.85f);
+                    AddGlowAccent(ref used, "Drop1", PrimitiveType.Sphere, scale, new Vector3(0.02f, -bottom, 0.03f),
+                        new Vector3(0.24f, 0.13f, 0.22f), resinGloss, null);
+                    AddGlowAccent(ref used, "Drop2", PrimitiveType.Sphere, scale, new Vector3(0.13f, 0.06f, 0.07f),
+                        new Vector3(0.13f, 0.24f, 0.13f), resinGloss, null);
+                    AddGlowAccent(ref used, "Drop3", PrimitiveType.Sphere, scale, new Vector3(-0.10f, bottom + 0.12f, -0.11f),
+                        new Vector3(0.14f, 0.18f, 0.14f), resinGloss, null);
+                    break;
+
+                case "소금":
+                    // 더미 위로 솟은 소금 결정. 모래와 구별되게 각지고 희다.
+                    AddAccent(ref used, "Crystal1", PrimitiveType.Cube, scale, new Vector3(0.05f, bottom + 0.17f, 0.02f),
+                        new Vector3(0.14f, 0.16f, 0.14f), Color.white, "noise");
+                    AddAccent(ref used, "Crystal2", PrimitiveType.Cube, scale, new Vector3(-0.13f, bottom + 0.13f, 0.09f),
+                        new Vector3(0.10f, 0.10f, 0.10f), Color.white, "noise");
+                    break;
+
+                case "달빛버섯":
+                    BuildMoonMushroom(scale, bottom);
+                    break;
+
                 case "비상식량":
                     // 상자를 두른 결속 밴드 - 자연물에는 없는 "사람이 묶어 포장한 것" 신호.
                     AddAccent(ref used, "Strap", PrimitiveType.Cube, scale,
@@ -382,9 +433,46 @@ namespace MakeGame.Systems
             used++;
         }
 
+        /// <summary>
+        /// 달빛버섯 한 무리를 붙인다. 낮에는 갓을 오므린 모습, 밤에는 갓을 펼치고 빛나는 모습만 보인다.
+        /// 루트 원기둥은 채집 판정과 접지 계산에만 쓰고 그리지 않는다.
+        /// </summary>
+        private void BuildMoonMushroom(Vector3 scale, float bottom)
+        {
+            if (TryGetComponent(out MeshRenderer root))
+                root.enabled = false;
+
+            ripeVisuals = new GameObject[MoonMushroomModel.StalkCount];
+            for (int i = 0; i < ripeVisuals.Length; i++)
+                ripeVisuals[i] = AddMoonMushroomPart("Cap" + i, scale, bottom, MoonMushroomModel.Open(i), MoonMushroomModel.GlowMaterial());
+
+            unripeVisual = AddMoonMushroomPart("Buds", scale, bottom, MoonMushroomModel.Closed(), MoonMushroomModel.DullMaterial());
+            UpdateRipeVisuals();
+        }
+
+        private GameObject AddMoonMushroomPart(string name, Vector3 scale, float bottom, Mesh mesh, Material material)
+        {
+            GameObject part = StructureVisualBuilder.CreateVisualPart(transform, name, PrimitiveType.Cube,
+                new Vector3(0f, bottom / scale.y, 0f), new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z), material);
+            part.GetComponent<MeshFilter>().sharedMesh = mesh;
+            return part;
+        }
+
         // 빛나는 재료의 공용 머티리얼. 노드마다 만들지 않고 종류당 하나만 쓴다.
         private static Material thunderGlow;
         private static Material emberGlow;
+        private static Material obsidianGlass;
+        private static Material resinGloss;
+
+        /// <summary>매끈하게 번들거리는 머티리얼을 만든다.</summary>
+        private static Material CreateGlossMaterial(Color color, float smoothness)
+        {
+            Material material = StructureVisualBuilder.CreateColorMaterial(color, null);
+            if (material.HasProperty("_Smoothness"))
+                material.SetFloat("_Smoothness", smoothness);
+            material.enableInstancing = true;
+            return material;
+        }
 
         /// <summary>스스로 빛나는 머티리얼을 만든다(UnderwaterCaveSpawner의 발광 산호와 같은 방식).</summary>
         public static Material CreateGlowMaterial(Color color, float intensity)
@@ -479,7 +567,7 @@ namespace MakeGame.Systems
         /// </summary>
         public void Tick(float deltaTime)
         {
-            if (CanHarvest)
+            if (remainingHarvestCount > 0)
                 return;
 
             respawnTimer += deltaTime;
@@ -636,6 +724,7 @@ namespace MakeGame.Systems
                 case "석재":
                 case "대리석":
                 case "천둥석":
+                case "흑요석":
                     return true;
                 default:
                     return false;
@@ -678,8 +767,11 @@ namespace MakeGame.Systems
         {
             // 아래 순서는 예전 Harvest()의 조건 순서를 그대로 옮긴 것이다. 순서를 바꾸면 고갈된 노드에
             // 도구가 없을 때 표시되는 사유가 달라지므로 임의로 재배치하지 말 것.
-            if (!CanHarvest)
+            if (remainingHarvestCount <= 0)
                 return HarvestFailure.Depleted;
+
+            if (IsClosedForDay)
+                return HarvestFailure.OnlyAtNight;
 
             if (inventory == null)
                 return HarvestFailure.NoInventory;

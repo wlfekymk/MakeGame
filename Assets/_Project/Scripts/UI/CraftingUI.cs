@@ -131,6 +131,9 @@ namespace MakeGame.UI
             // 갱신마다 다시 계산되는 값
             public bool canCraft;
             public bool skillLocked;
+
+            /// <summary>아직 무엇인지 알려 주지 않는 제작법인가(SecretRecipes). 칸에도 개수에도 나오지 않는다.</summary>
+            public bool hidden;
             public int skillLevel;
 
             /// <summary>
@@ -143,7 +146,7 @@ namespace MakeGame.UI
             /// <summary>stationMissing일 때 필요한 시설 종류(문구에 쓸 이름을 여기서 얻는다).</summary>
             public CraftStationKind requiredStation;
 
-            /// <summary>정렬 키. 0 = 지금 만들 수 있다 · 1 = 재료 부족 · 2 = 기술 레벨 부족 · 3 = 제작대 없음.</summary>
+            /// <summary>정렬 키. 0 = 지금 만들 수 있다 · 1 = 재료 부족 · 2 = 기술 레벨 부족 · 3 = 제작대 없음 · 4 = 감춤.</summary>
             public int sortKey;
         }
 
@@ -232,6 +235,9 @@ namespace MakeGame.UI
 
             return string.Compare(a.displayName, b.displayName, StringComparison.CurrentCulture);
         };
+
+        /// <summary>감춘 것을 뺀 제작법 수.</summary>
+        private int visibleCount;
 
         private bool IsOpen => panelRoot != null && panelRoot.activeSelf;
 
@@ -717,6 +723,7 @@ namespace MakeGame.UI
 
             var skills = craftingSystem != null ? craftingSystem.skills : null;
             int readyCount = 0;
+            visibleCount = 0;
 
             for (int i = 0; i < entries.Count; i++)
             {
@@ -735,6 +742,17 @@ namespace MakeGame.UI
 
                 // 제작대가 없어서 잠긴 칸은 목록의 **맨 끝**에 둔다(3). 기존 세 값(0/1/2)의 의미와
                 // 상대 순서는 한 글자도 바꾸지 않으므로 기존 제작법의 배치는 예전 그대로다.
+                bool wasHidden = entry.hidden;
+                entry.hidden = SecretRecipes.IsHidden(entry.recipe.recipeName, entry.skillLevel, entry.recipe.requiredSkillLevel);
+                if (entry.hidden)
+                {
+                    entry.sortKey = 4; // 맨 뒤로 보내 빈칸이 끝에만 생기게 한다
+                    continue;
+                }
+                visibleCount++;
+                if (wasHidden)
+                    CombatHudUI.ShowNotice($"이제 {entry.displayName} 만드는 법을 알 것 같다");
+
                 entry.sortKey = entry.canCraft ? 0 : (entry.stationMissing ? 3 : (entry.skillLocked ? 2 : 1));
                 if (entry.canCraft)
                     readyCount++;
@@ -745,7 +763,7 @@ namespace MakeGame.UI
             selectedIndex = -1;
             for (int i = 0; i < slots.Count; i++)
             {
-                var entry = i < displayOrder.Count ? displayOrder[i] : null;
+                var entry = i < visibleCount ? displayOrder[i] : null;
                 if (entry != null && entry.recipe == selectedRecipe)
                     selectedIndex = i;
 
@@ -875,12 +893,12 @@ namespace MakeGame.UI
         /// <summary>제작 가능 개수 + 제작 기술 레벨. 실제로 바뀐 갱신에서만 문자열을 새로 만든다.</summary>
         private void UpdateInfoRow(int readyCount)
         {
-            if (readyLabel != null && (readyCount != lastReadyCount || entries.Count != lastEntryCount))
+            if (readyLabel != null && (readyCount != lastReadyCount || visibleCount != lastEntryCount))
             {
                 lastReadyCount = readyCount;
-                lastEntryCount = entries.Count;
+                lastEntryCount = visibleCount;
 
-                readyLabel.text = $"지금 만들 수 있는 것 {readyCount}/{entries.Count}";
+                readyLabel.text = $"지금 만들 수 있는 것 {readyCount}/{visibleCount}";
                 readyLabel.color = readyCount > 0 ? SatisfiedColor : UITheme.TextDim;
             }
 

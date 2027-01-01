@@ -485,6 +485,10 @@ namespace MakeGame.Systems
                 return;
 
             UpdateDeath(Time.deltaTime);
+            // 밤손님은 잡으면 그날 밤 다시 살아나지 않는다. 몸은 아침에 NightProwlers가 거둔다.
+            if (Prowling)
+                return;
+
             respawnTimer += Time.deltaTime;
             if (respawnTimer >= respawnSeconds)
             {
@@ -656,6 +660,7 @@ namespace MakeGame.Systems
         private void ReactToHit(Vector3 fromPosition, float pushMeters, float staggerScale, bool heavy)
         {
             WakeUp();
+            provokedUntil = Time.time + ProvokedSeconds;
             // 경직은 쿨다운이 지났을 때만 새로 걸린다(위 HitStaggerCooldownMultiplier 주석 - 연타 잠금 방지).
             // 센 공격은 기력을 쓰므로 예외다. 넉백은 쿨다운과 무관하게 매번 일어난다.
             if (hitStaggerCooldownTimer <= 0f || heavy)
@@ -690,6 +695,7 @@ namespace MakeGame.Systems
         /// </summary>
         private void ClearHitReaction()
         {
+            provokedUntil = 0f;
             hitStaggerTimer = 0f;
             hitStaggerCooldownTimer = 0f;
             hitKnockbackRemaining = 0f;

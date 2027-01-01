@@ -72,7 +72,7 @@ namespace MakeGame.Systems
         /// </summary>
         private bool CanSleep()
         {
-            if (!enabled || isDefeated || IsDying || ManagesOwnDeath)
+            if (!enabled || isDefeated || IsDying || ManagesOwnDeath || Prowling)
                 return false;
             if (contactCooldownTimer > 0f || flashTimer > 0f || hitStaggerTimer > 0f || hitStaggerCooldownTimer > 0f
                 || hitKnockbackRemaining > 0f)

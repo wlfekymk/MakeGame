@@ -682,13 +682,13 @@ namespace MakeGame.Systems
             {
                 Vector3 contact = WaterPoint(9f);
                 Vector3 ground = TerrainSampler.SnapToGround(contact);
-                bool onSand = ground.y > 0.15f;
+                bool onSand = ground.y > DryGround;
                 effects.Slide(onSand ? ground : contact, onSand, dt);
                 // 기수는 배보다 먼저 땅에 닿는다. 배 밑을 따라 땅에 닿은 자리마다 흙을 튀긴다.
                 foreach (float ahead in DirtSpots)
                 {
                     Vector3 spot = TerrainSampler.SnapToGround(WaterPoint(ahead));
-                    if (spot.y > 0.15f)
+                    if (spot.y > DryGround)
                         effects.ThrowDirt(spot, dt);
                 }
             }
@@ -731,7 +731,10 @@ namespace MakeGame.Systems
         }
 
         /// <summary>미끄러지며 흙을 튀기는 자리(기체 중심에서 앞으로 몇 m).</summary>
-        private static readonly float[] DirtSpots = { 17f, 11f, 4f };
+        private static readonly float[] DirtSpots = { 19f, 12f, 4f };
+
+        /// <summary>이보다 높으면 땅으로 본다. 비행기가 지나는 고랑의 바닥은 해수면 위 0.05m까지 파여 있다(CrashSiteSculptor.MinFloorAboveSea).</summary>
+        private const float DryGround = 0.02f;
 
         /// <summary>비행기 배 앞쪽이 수면과 만나는 점.</summary>
         private Vector3 WaterPoint(float ahead)

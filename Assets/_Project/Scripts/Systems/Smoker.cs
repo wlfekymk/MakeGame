@@ -182,7 +182,9 @@ namespace MakeGame.Systems
             if (IsPlacementTemplate)
                 return;
 
-            transform.position = CaveVolume.SnapToGround(transform.position);
+            // 배 위에 놓았으면 갑판에 붙고, 아니면 땅에 내려놓는다.
+            if (!DeckSeat.TrySeat(transform, false))
+                transform.position = CaveVolume.SnapToGround(transform.position);
             EnsureFire();
         }
 

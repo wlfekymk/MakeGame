@@ -442,8 +442,8 @@ namespace MakeGame.Systems
             // 빨간 고스트가 떴을 때 "아 뒤쪽이 물이구나" 하고 휠로 돌릴 수 있게 여기 그려 둔다.
             // 발판은 고물에서 물가 쪽으로 **내려간다**. 갑판보다 낮게 그려야 "저쪽으로 내려서 올라탄다"가
             // 읽힌다(실제로도 PlaceAt이 발판 밑동을 지면 높이에 맞춰 내린다).
-            Part(root.transform, "Ramp", new Vector3(0f, floatY * 0.35f, -halfZ - RaftStructure.RampRunPublic * 0.5f),
-                new Vector3(width * 0.55f, 0.14f, RaftStructure.RampRunPublic), material);
+            Part(root.transform, "Ramp", new Vector3(RaftStructure.FullRampX, floatY * 0.35f, -halfZ - RaftStructure.RampRunPublic * 0.5f),
+                new Vector3(RaftStructure.FullRampWidth, 0.14f, RaftStructure.RampRunPublic), material);
 
             var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
             for (int i = 0; i < renderers.Length; i++)

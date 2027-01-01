@@ -494,7 +494,7 @@ namespace MakeGame.UI
             // [B24] 퀘스트 창. 지도 설명도 함께 고쳤다 - 배치 21에서 섬 목록 패널이 전체 지도로 흡수돼
             // "섬 목록 / 이동"은 더 이상 존재하지 않는 창을 가리키고 있었다.
             controlsBuilder.Append('[').Append(quest.ToString()).Append("] 퀘스트 (할 일)    [")
-                .Append(build.ToString()).Append("] 건축");
+                .Append(build.ToString()).Append("] 건축    [").Append(HeadLamp.ToggleKey.ToString()).Append("] 머리에 쓰는 등");
             if (PetSystem.Instance != null)
                 controlsBuilder.Append("    [").Append(PetSystem.Instance.feedKey.ToString()).Append("] 동물에게 먹이 (누르고 있기)");
             controlsBuilder.Append('\n');

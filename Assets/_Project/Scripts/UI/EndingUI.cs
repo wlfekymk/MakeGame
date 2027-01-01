@@ -993,7 +993,7 @@ namespace MakeGame.UI
                 return UnknownValue;
 
             int percent = Mathf.RoundToInt(Mathf.Clamp01(raft.GetOverallProgress()) * 100f);
-            return $"{percent}% ({raft.BaseTileCount}/{RaftStructure.MaxBaseTiles}칸)";
+            return $"{percent}% (바닥판 {raft.BaseTileCount}칸)";
         }
 
         /// <summary>자유 건축으로 지은 부품(바닥·벽·지붕 등)의 현재 개수.</summary>

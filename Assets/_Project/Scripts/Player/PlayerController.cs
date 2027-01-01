@@ -182,6 +182,11 @@ namespace MakeGame.Player
         private bool hasSwimFins;
         private bool hasOxygenTank;
 
+        /// <summary>산소통에 여객기의 이상한 재료를 더해 만드는 후반 장비. 숨이 맨몸의 세 배로 늘어난다.</summary>
+        public const string RebreatherItemName = "잠수 호흡기";
+        private const float RebreatherDrainMultiplier = 1f / 3f;
+        private bool hasRebreather;
+
         private CharacterController controller;
         private Vector3 verticalVelocity;
 
@@ -447,6 +452,7 @@ namespace MakeGame.Player
         {
             hasSwimFins = false;
             hasOxygenTank = false;
+            hasRebreather = false;
 
             var items = inventory.items;
             for (int i = 0; i < items.Count; i++)
@@ -459,8 +465,10 @@ namespace MakeGame.Player
                     hasSwimFins = true;
                 else if (item.data.itemName == OxygenTankItemName)
                     hasOxygenTank = true;
+                else if (item.data.itemName == RebreatherItemName)
+                    hasRebreather = true;
 
-                if (hasSwimFins && hasOxygenTank)
+                if (hasSwimFins && hasOxygenTank && hasRebreather)
                     break;
             }
 
@@ -488,11 +496,18 @@ namespace MakeGame.Player
             if (survivalStats == null)
                 return;
 
-            float multiplier = hasOxygenTank ? oxygenTankDrainMultiplier : 1f;
+            float multiplier = TankDrainMultiplier(hasOxygenTank, hasRebreather, oxygenTankDrainMultiplier);
             if (playerSkills != null)
                 multiplier *= playerSkills.GetPhysicalOxygenDrainMultiplier();
 
             survivalStats.oxygenDrainMultiplier = multiplier;
+        }
+
+        /// <summary>갖고 있는 잠수 장비에 따른 숨 소모 배율. 여러 개면 숨이 가장 오래가는 것 하나만 쓴다.</summary>
+        public static float TankDrainMultiplier(bool tank, bool rebreather, float tankMultiplier)
+        {
+            float multiplier = tank ? tankMultiplier : 1f;
+            return rebreather ? Mathf.Min(multiplier, RebreatherDrainMultiplier) : multiplier;
         }
 
         /// <summary>
@@ -936,7 +951,7 @@ namespace MakeGame.Player
                 return;
             }
             StopSwimming();
-            speed *= SwimMotion.WadeSpeedFactor(submersion);
+            speed *= SwimMotion.WadeSpeedFactor(submersion) * MakeGame.Systems.DragCrate.SpeedFactor;
             if (IsSprinting)
                 speed *= runSpeedMultiplier;
 
@@ -979,7 +994,7 @@ namespace MakeGame.Player
         /// </summary>
         private void UpdateSprint()
         {
-            bool canRun = !MovementSuspended && !IsSwimming
+            bool canRun = !MovementSuspended && !IsSwimming && MakeGame.Systems.DragCrate.Dragged == null
                 && dodgeActiveTimer <= 0f && dodgeRecoveryTimer <= 0f
                 && (survivalStats == null || !survivalStats.hasBrokenBone)
                 && CurrentWaterSurfaceY() - transform.position.y < 0.5f;
@@ -1011,7 +1026,7 @@ namespace MakeGame.Player
             float finMultiplier = hasSwimFins && finSwimSpeedMultiplier > 0f ? finSwimSpeedMultiplier : 1f;
 
             Vector3 direction = (transform.right * h + transform.forward * v).normalized;
-            float speed = swimSpeed * finMultiplier;
+            float speed = swimSpeed * finMultiplier * MakeGame.Systems.DragCrate.SpeedFactor;
             IsSwimStroking = direction != Vector3.zero;
 
             float verticalInput = 0f;

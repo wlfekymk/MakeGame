@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 498c0db9026bbd0479dcf44911bc878a, type: 3}
+  m_Name: Item_달빛연고
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.ItemData
+  itemName: "달빛 연고"
+  description: "달빛버섯을 으깨 천에 싼 연고. 체력을 채우고 독과 출혈을 함께 다스린다."
+  icon: {fileID: 21300000, guid: fad3ca18e17d3d188f432ce6b1257b64, type: 3}
+  maxUses: 1
+  blockedFromLargeIslandsByCurrent: 0
+  materialFamily: 0
+  curesBleeding: 1
+  curesPoison: 1
+  healthRestoreAmount: 30

@@ -148,6 +148,12 @@ namespace MakeGame.Systems
             if (!item.data.IsConsumable)
                 return false;
 
+            // 체력을 채우는 약은 나을 것이 없을 때 쓰면 버리는 셈이라 쓰지 않는다.
+            if (item.data.healthRestoreAmount > 0f && survivalStats.health >= survivalStats.maxHealth
+                && !(item.data.curesBleeding && survivalStats.isBleeding)
+                && !(item.data.curesPoison && survivalStats.isPoisoned))
+                return false;
+
             // [식량 루프] **같은 종류 중 가장 오래된 것부터 먹는다(FIFO).**
             // 인벤토리 한 칸은 그 칸에서 가장 상한 것의 신선도를 표시하는데(InventoryStack.oldest),
             // 정작 먹을 때 목록 앞쪽의 신선한 인스턴스가 소모되면 화면과 실제가 갈리고, 플레이어가
@@ -214,6 +220,12 @@ namespace MakeGame.Systems
 
             if (item.data.curesBrokenBone && survivalStats.hasBrokenBone)
                 survivalStats.HealBrokenBone();
+
+            if (item.data.healthRestoreAmount > 0f)
+            {
+                survivalStats.Heal(item.data.healthRestoreAmount);
+                AudioManager.Instance?.PlayHealSuccess();
+            }
 
             inventory.UseItem(item);
             return true;

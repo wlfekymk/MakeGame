@@ -60,6 +60,7 @@ namespace MakeGame.Systems
             Iron,
             Steel,
             Stone,
+            Obsidian,
             Rope,
             Grip,
             Count,
@@ -81,6 +82,8 @@ namespace MakeGame.Systems
                 new Vector3(0.235f, -0.175f, 0.460f), new Vector3(32f, -18f, 8f), Surface.Wood, Surface.Stone, Surface.Rope),
             Tool(CombatSystem.RefinedSpearItemName, "tool_spear_b", Motion.Thrust, "hand_spear", 0.80f, 0.62f,
                 new Vector3(0.235f, -0.175f, 0.460f), new Vector3(32f, -18f, 8f), Surface.Wood, Surface.Steel, Surface.Grip),
+            Tool(CombatSystem.ObsidianSpearItemName, "tool_spear_a", Motion.Thrust, "hand_spear", 0.80f, 0.62f,
+                new Vector3(0.235f, -0.175f, 0.460f), new Vector3(32f, -18f, 8f), Surface.Wood, Surface.Obsidian, Surface.Rope),
             Tool(FishingSystem.RodItemName, "tool_rod_a", Motion.Fish, "hand_rod", 0.105f, 0.60f,
                 new Vector3(0.220f, -0.180f, 0.450f), new Vector3(42f, -16f, 8f), Surface.Bamboo, Surface.Iron, Surface.Rope),
         };
@@ -273,6 +276,8 @@ namespace MakeGame.Systems
                     return BuildPieceVisualBuilder.CreateSurfaceMaterial(new Color(0.84f, 0.83f, 0.81f), "tool_steel", tiling, 0.55f, 0.50f);
                 case Surface.Stone:
                     return BuildPieceVisualBuilder.CreateSurfaceMaterial(new Color(0.60f, 0.59f, 0.57f), "rock", tiling, 0f, 0.15f);
+                case Surface.Obsidian:
+                    return BuildPieceVisualBuilder.CreateSurfaceMaterial(new Color(0.12f, 0.11f, 0.15f), "noise", tiling, 0f, 0.85f);
                 case Surface.Rope:
                     return BuildPieceVisualBuilder.CreateSurfaceMaterial(BuildPieceVisualBuilder.LashingRope, "noise", tiling, 0f, 0.12f);
                 case Surface.Grip:

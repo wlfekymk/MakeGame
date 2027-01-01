@@ -438,6 +438,13 @@ namespace MakeGame.Systems
         private static Material WaterMaterial()
         {
             if (waterMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("Shaders/MGPocketWater");
+                if (shader != null)
+                    waterMaterial = new Material(shader) { name = "WreckWater", hideFlags = HideFlags.HideAndDontSave };
+            }
+            // 셰이더를 못 찾으면 단색 반투명 판으로 대신한다.
+            if (waterMaterial == null)
                 waterMaterial = BuildPieceVisualBuilder.CreateTransparentMaterial(new Color(0.55f, 0.82f, 0.84f), 0.34f);
             return waterMaterial;
         }

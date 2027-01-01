@@ -291,6 +291,10 @@ namespace MakeGame.Systems
         /// </summary>
         private bool TryGetDeepestHome(float baseAngle, out Vector3 home)
         {
+            // 해구가 있으면 그 바닥이 집이다. 없는 월드에서만 예전처럼 해저의 가장 깊은 곳을 찾는다.
+            if (DeepTrench.TryGetLair(morayIslandId, out home))
+                return true;
+
             home = Vector3.zero;
 
             IslandInstance target = PickDeepIsland();

@@ -318,7 +318,7 @@ namespace MakeGame.Systems
                     continue;
 
                 inventory.items.RemoveAt(i);
-                items.Add(new InventoryItem(itemData) { remainingUses = item.remainingUses });
+                items.Add(new InventoryItem(itemData) { remainingUses = item.remainingUses, spoilAgeSeconds = item.spoilAgeSeconds });
                 moved++;
             }
 
@@ -360,7 +360,7 @@ namespace MakeGame.Systems
                 items.RemoveAt(i);
                 // 용량 검사는 방금 CanAccept로 끝냈다. 내구도를 지정해 넣을 수 있는 경로가 이것뿐이라
                 // AddItemIgnoringCapacity를 쓴다(TryAddItem은 remainingUses를 새것으로 되돌린다).
-                inventory.AddItemIgnoringCapacity(itemData, item.remainingUses);
+                inventory.AddItemIgnoringCapacity(itemData, item.remainingUses, item.spoilAgeSeconds);
                 moved++;
             }
 
@@ -447,12 +447,12 @@ namespace MakeGame.Systems
         /// 검사하지 않는 이유는 PlayerInventory.AddItemIgnoringCapacity와 같다 - 상한을 넘긴 옛 기록에서
         /// 넘치는 만큼을 버리면 플레이어의 물건이 사라진다. 넘친 채로 복원하고 이후 투입만 막는다.
         /// </summary>
-        public void AddItemIgnoringCapacity(ItemData itemData, int remainingUses)
+        public void AddItemIgnoringCapacity(ItemData itemData, int remainingUses, float spoilAgeSeconds = 0f)
         {
             if (itemData == null)
                 return;
 
-            State.items.Add(new InventoryItem(itemData) { remainingUses = remainingUses });
+            State.items.Add(new InventoryItem(itemData) { remainingUses = remainingUses, spoilAgeSeconds = spoilAgeSeconds });
             usedSlotsDirty = true;
         }
 

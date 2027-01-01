@@ -227,6 +227,12 @@ namespace MakeGame.UI
             // 문장 끝에 붙는 꼬리말(BuildFishHint)이 맡는다.
             // (&&로 이은 out 변수는 조건이 참인 분기 안에서 확실히 대입돼 있다 - 이 파일의
             //  BuildingSystem.TryGetPieceTier 분기가 이미 쓰고 있는 것과 같은 형태다.)
+            if (DragCrate.Dragged != null)
+            {
+                ShowPrompt($"[{interaction.interactKey}] 끈 놓기", "", false);
+                return;
+            }
+
             if (interaction.TryGetLookTarget(out GameObject target)
                 && TryBuildPrompt(target, out string main, out string sub, out bool blocked))
             {
@@ -344,6 +350,27 @@ namespace MakeGame.UI
             var thrownWeapon = target.GetComponent<ThrownWeapon>();
             if (thrownWeapon != null)
                 return BuildThrownWeaponPrompt(thrownWeapon, inventory, out main, out sub, out blocked);
+
+            var crate = target.GetComponentInParent<DragCrate>();
+            if (crate != null)
+            {
+                crate.BuildPrompt(key, out main, out sub);
+                return true;
+            }
+
+            var bundle = target.GetComponentInParent<GroundBundle>();
+            if (bundle != null)
+            {
+                bundle.BuildPrompt(inventory, key, out main, out sub, out blocked);
+                return true;
+            }
+
+            var trap = target.GetComponentInParent<FoodTrap>();
+            if (trap != null)
+            {
+                trap.BuildPrompt(inventory, key, out main, out sub, out blocked);
+                return true;
+            }
 
             var resourceNode = target.GetComponent<ResourceNode>();
             if (resourceNode != null)
@@ -496,7 +523,7 @@ namespace MakeGame.UI
             // [뗏목 항해] 조타 자리. InteractionController와 **같은 자리**(뗏목 제작 분기 바로 앞)다 -
             // 순서가 뒤집히면 화면에는 "조종 시작"이 뜨는데 E는 제작 창을 열게 된다.
             var helm = target.GetComponent<RaftHelm>();
-            if (helm != null && helm.sailing != null)
+            if (helm != null && helm.sailing != null && helm.sailing.CapsizeAngle <= 0f)
             {
                 main = helm.sailing.GetHelmHeadline(key);
                 sub = helm.sailing.GetHelmDetail(out blocked);
@@ -736,6 +763,13 @@ namespace MakeGame.UI
         {
             blocked = false;
 
+            if (raft.IsCapsized)
+            {
+                main = $"{key} 배 바로 세우기";
+                sub = raft.Sailing.DescribeRighting();
+                return true;
+            }
+
             if (raft.BaseTileCount <= 0)
             {
                 // 아직 아무것도 없는 상태. "제작"이 아니라 "시작"이라고 말해야 여기서 뗏목이라는
@@ -748,7 +782,8 @@ namespace MakeGame.UI
             main = $"{key} 뗏목 제작";
             // [낚시] 갑판 위에서는 어디를 봐도 뗏목이 조준되므로 "대상 없음" 분기에 닿지 못한다.
             // 물 위에서 낚시를 발견할 수 있는 유일한 자리라 꼬리말만 덧붙인다(조건이 안 맞으면 빈 문자열).
-            sub = raft.DescribeState() + BuildFishHint();
+            sub = raft.DescribeState()
+                + (raft.Sailing != null ? " · " + raft.Sailing.DescribeBalance() : string.Empty) + BuildFishHint();
             AppendDepartHint(raft, key, showBlocker: true, ref sub, ref blocked);
             return true;
         }
@@ -956,6 +991,9 @@ namespace MakeGame.UI
                     return node.handPicked
                         ? "다 땄다 - 며칠 지나면 다시 열린다"
                         : "지금은 고갈됨 - 잠시 뒤 다시 자란다";
+
+                case ResourceNode.HarvestFailure.OnlyAtNight:
+                    return "낮에는 오므라져 있다 - 밤에 핀다";
 
                 case ResourceNode.HarvestFailure.MissingTool:
                     // 실측(Balance_SceneSnapshot.md): 금속조각은 손도끼가 있어야 채집된다.

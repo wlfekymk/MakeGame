@@ -64,6 +64,19 @@ namespace MakeGame.Systems
                 ContactSuspended = true;    // 다 큰 곰은 앞발을 내려치는 순간에만 다친다(HazardSource.BearAI)
         }
 
+        // ── 밤과 모닥불(NightRules) ───────────────────────────────────────────────────
+
+        /// <summary>맞은 뒤 이 시간(초) 동안은 모닥불 불빛을 두려워하지 않는다.</summary>
+        private const float ProvokedSeconds = 6f;
+
+        private float provokedUntil;
+
+        /// <summary>방금 플레이어에게 맞았는지.</summary>
+        public bool Provoked => Time.time < provokedUntil;
+
+        /// <summary>밤에 플레이어를 찾아다니는 개체인지(NightProwlers). 잠들지 않고 저장되지 않는다.</summary>
+        public bool Prowling { get; set; }
+
         // ── 맞기 ────────────────────────────────────────────────────────────────────
 
         /// <summary>근접 공격에 맞았다. 실제로 들어간 피해를 돌려주고, 맞지 않는 상태면 음수다.</summary>

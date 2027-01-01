@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bc03dbb5ea3a2a44ea5624a49b0aa223, type: 3}
+  m_Name: Recipe_새덫키트
+  m_EditorClassIdentifier: Assembly-CSharp::MakeGame.Data.CraftingRecipe
+  recipeName: "새덫 키트"
+  description: "가지를 휘어 올가미를 걸어 새덫을 만든다. 놓아두면 낮 동안 새가 걸린다."
+  requiredMaterials:
+  - item: {fileID: 11400000, guid: 519258073502428085c5b0ec1011eb9d, type: 2}
+    quantity: 2
+  - item: {fileID: 11400000, guid: 5d951f1b7640476989632c5784092378, type: 2}
+    quantity: 1
+  - item: {fileID: 11400000, guid: 4dfa08c680734e5abc2e6ed6904ac0c1, type: 2}
+    quantity: 3
+  resultItem: {fileID: 11400000, guid: 482127144a5f124c5a304818bab706d2, type: 2}
+  resultQuantity: 1
+  requiredSkill: 1
+  requiredSkillLevel: 1
+  experienceReward: 12

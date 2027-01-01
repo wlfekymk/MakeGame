@@ -55,7 +55,7 @@ namespace MakeGame.Systems
     /// 해안 정박 자세로 돌아온다(RaftStructure.TryAnchorToShore) - "항해는 세션 안의 행동"이라는 선.
     /// </summary>
     [DisallowMultipleComponent]
-    public class RaftSailing : MonoBehaviour
+    public partial class RaftSailing : MonoBehaviour
     {
         // ── 추진 수치 (Stranded Deep 대응) ────────────────────────────────────────
         /// <summary>노 최고 속도(m/s). 바람과 무관하게 항상 낼 수 있는 최저 보장 속도다.</summary>
@@ -118,16 +118,15 @@ namespace MakeGame.Systems
         /// <summary>올라탄 플레이어의 적재 무게. Stranded Deep도 사람을 짐으로 센다.</summary>
         private const float RiderLoadUnits = 0.9f;
 
-        /// <summary>이 비율까지는 아무 손해가 없다(적재 여유 구간).</summary>
+        /// <summary>이 비율까지는 속도 손해가 없다.</summary>
         private const float LoadFreeRatio = 0.8f;
 
         /// <summary>
-        /// 과적일 때 뗏목이 더 잠기는 최대 깊이(m). **0.25를 넘기지 않는다.**
+        /// 부력 한도를 꽉 채웠을 때 잠기는 깊이(m). 빈 배부터 짐에 비례해 조금씩 내려간다. **0.25를 넘기지 않는다.**
         /// 갑판 윗면과 플레이어 수영 판정 수면의 최소 여유가 폭풍에서 +0.44m라(RaftStructure의
-        /// waveHeaveScale 주석에 있는 실측치), 0.25m까지는 잠겨도 갑판 위에서 수영 모드로 넘어가지
-        /// 않는다. 여기를 더 키우면 "짐을 실었더니 갑판에서 헤엄치기 시작한다"가 된다.
+        /// waveHeaveScale 주석), 여기를 더 키우면 한도 안에서도 갑판에서 헤엄치기 시작한다.
         /// </summary>
-        private const float MaxOverloadSinkMeters = 0.25f;
+        private const float FullLoadSinkMeters = 0.25f;
 
         /// <summary>
         /// **용량을 넘긴 뒤로는 상한이 없다.** 적재 비율이 1.0을 1 넘을 때마다 이만큼 더 잠긴다.
@@ -144,22 +143,23 @@ namespace MakeGame.Systems
 
         // ── 쏠림(정적 기울기) ────────────────────────────────────────────────────
         /// <summary>
-        /// 무게가 한쪽 끝까지 쏠렸을 때의 기울기(도). 파도 기울기 상한(9도)보다 크게 잡았다 -
-        /// 그래야 "파도에 흔들리는 것"과 "짐이 쏠려 기운 것"이 화면에서 구별된다.
+        /// 짐과 사람이 만드는 기울기의 상한(도). 파도 기울기 상한(9도)보다 커야 "파도에 흔들리는 것"과
+        /// "짐이 쏠려 기운 것"이 구별된다.
         /// </summary>
-        private const float MaxListDegrees = 10f;
-
-        // ★ [알아 둘 것] 이 상한은 지금 격자에서 **도달할 수 없다.** 칸 중심이 x = ±1(반폭 2 대비
-        //   0.50), z = ±3(반길이 4 대비 0.75)이라, 불감대를 빼면 계수 상한이 좌우 0.41 / 앞뒤 0.71이다
-        //   = 롤 최대 4.1도, 피치 최대 7.1도. 뗏목 폭이 두 칸뿐이라 좌우 쏠림이 구조적으로 약한 것이며,
-        //   바닥판 자유 증축(다음 판)으로 폭이 넓어지면 그때 실제 상한에 가까워진다.
+        public const float MaxListDegrees = 12f;
 
         /// <summary>
-        /// 무게중심이 이 비율(반폭/반길이 대비) 안쪽이면 **기울지 않는다.**
-        /// 이게 없으면 상자 하나를 갑판 앞쪽에 놓은 것만으로 뗏목이 기울어 물이 든다 -
-        /// "짐을 정확히 한복판에만 놓아야 하는 게임"이 되어 버린다.
+        /// 쏠림을 기울기로 바꾸는 배율. 쏠림 = (무게 x 중심에서의 거리) / (부력 한도 x 반폭).
+        /// 나무 8칸 뗏목 모퉁이에 한도의 1/4을 실으면 옆으로 약 3도, 앞뒤로 약 4.5도다.
+        /// 예전 식은 같은 짐에 1~2도라 파도에 묻혀 보이지 않았다.
         /// </summary>
-        private const float ListDeadZone = 0.15f;
+        private const float ListGain = 2f;
+
+        /// <summary>기울기가 새 값을 따라가는 빠르기(1/초). 짐을 옮기면 천천히 넘어간다.</summary>
+        private const float ListFollowRate = 1.4f;
+
+        /// <summary>이만큼 기울면 안내 문구로 알린다(도).</summary>
+        public const float ListNoticeDegrees = 4.5f;
 
         // ── 침수 ─────────────────────────────────────────────────────────────────
         /// <summary>갑판이 완전히 잠겼을 때 초당 차오르는 물의 무게(부력 단위).</summary>
@@ -187,22 +187,10 @@ namespace MakeGame.Systems
         /// </summary>
         private const float MaxFloodRatio = 0.35f;
 
-        // ── 전복(완화판) ─────────────────────────────────────────────────────────
+        // ── 기울기 위험 ──────────────────────────────────────────────────────────
         //
-        // [판단: 진짜 전복을 넣지 않는다 - 근거]
-        //  1. 뗏목은 Rigidbody 없이 트랜스폼으로 구동된다(프로젝트 규칙). 뒤집힘은 자세만 바꾸면
-        //     끝나는 일이 아니라 "뒤집힌 동안 갑판이 아래를 향한다"는 상태를 승선 판정 · 건축 공간 ·
-        //     복원 절차가 전부 새로 다뤄야 한다. CarryRider의 승선 상자는 로컬 y >= 0.25를 "올라타
-        //     있다"로 보므로, 뒤집힌 순간 플레이어는 승선 판정에서 빠져 지오메트리 사이로 떨어진다.
-        //  2. 갑판 위 건축물은 DeckRoot의 자손이라 뗏목과 함께 뒤집힌다. BuildingSystem의 갑판 격자는
-        //     "갑판 평면이 위를 향한다"를 전제로 셀을 깐다(DeckTopLocalY · IsDeckCellInBounds) -
-        //     뒤집힌 상태에서 건축 입력이 들어오면 조용히 어긋난 자리에 조각이 놓인다.
-        //  3. 세이브 포맷이 불변이라 "뒤집힌 상태"를 저장할 수 없다. 불러오면 멀쩡히 서 있는 뗏목이
-        //     되므로, 전복은 원리적으로 F9 한 번에 사라지는 벌이다.
-        //  4. 이 게임에는 Stranded Deep의 "뗏목이 근처에 떠 있고 헤엄쳐 돌아간다"가 없다. 대양에서
-        //     뗏목을 잃으면 회수 수단이 아예 없어, 같은 사고의 체감 벌이 원작보다 훨씬 무겁다.
-        // → 대신 **기울기 경고 + 속도 급감 + 지속되면 적재물 유실**로 간다. 유실은 갑판 상자의
-        //    내용물에서만 일어난다(지은 집을 부수지 않는다 - 되돌릴 수 없는 손실을 만들지 않기 위해).
+        // 높이 쌓은 짐이나 침수로 위태로우면 경고하고 느려지며 상자의 짐을 잃는다. 짐이 한쪽으로 크게
+        // 쏠리면 배가 아예 뒤집힌다(RaftSailing.Capsize.cs, 사용자 결정 2027-01-01).
 
         /// <summary>안정적인 뗏목이 견디는 기울기(도). 폭풍 실측 최대치(4.8도)보다 위라 절대 안 걸린다.</summary>
         private const float DangerTiltStable = 8f;
@@ -481,6 +469,12 @@ namespace MakeGame.Systems
                 return false;
             }
 
+            if (Capsized)
+            {
+                reason = "배가 뒤집혀 있다";
+                return false;
+            }
+
             if (!raft.HasPropulsion)
             {
                 reason = "추진 수단 필요 - 노 · 모터 · 돛+키 중 하나";
@@ -541,6 +535,7 @@ namespace MakeGame.Systems
 
             IsSteering = false;
             ReleasePlayerLock();
+            raft.ReseatRamp();
             AudioManager.Instance?.PlayPickup();
         }
 
@@ -600,8 +595,11 @@ namespace MakeGame.Systems
             }
 
             RefreshLoad(dt);
+            if (TickCapsized(dt))
+                return;
             UpdateBuoyancy(dt);
             UpdateStability(dt);
+            UpdateCapsizeDanger(dt);
 
             // 뗏목이 없으면(제작 예정지) 항해 자체가 성립하지 않는다. 조종 중이었다면 내보낸다.
             if (raft.BaseTileCount <= 0)
@@ -803,7 +801,7 @@ namespace MakeGame.Systems
             float target = 0f;
             if (IsSteering && !AnchorDown && Mathf.Abs(throttle) > 0.01f)
             {
-                float top = ResolveTopSpeed(forward, dt, throttle > 0f);
+                float top = ResolveTopSpeed(forward, dt, true); // 후진도 모터를 돌리면 연료가 든다
                 target = throttle > 0f
                     ? top * throttle                        // 전진: 입력 크기만큼
                     : top * ReverseFactor * throttle;       // 후진: 부호는 throttle이 이미 음수다
@@ -818,7 +816,8 @@ namespace MakeGame.Systems
             if (StabilityWarning)
                 target *= DangerSpeedFactor;
 
-            float rate = Mathf.Abs(target) > Mathf.Abs(Speed) ? Acceleration : Deceleration;
+            // 무겁고 큰 뗏목일수록 늦게 출발하고 늦게 선다.
+            float rate = (Mathf.Abs(target) > Mathf.Abs(Speed) ? Acceleration : Deceleration) * Handling();
             Speed = Mathf.MoveTowards(Speed, target, rate * dt);
         }
 
@@ -835,7 +834,7 @@ namespace MakeGame.Systems
 
             // 정지 상태에서도 노/장대로 뱃머리를 조금은 돌릴 수 있게 최소 30%를 남긴다.
             float speedFactor = Mathf.Lerp(0.3f, 1f, Mathf.Clamp01(Mathf.Abs(Speed) / OarSpeed));
-            headingDegrees += steer * rate * speedFactor * dt;
+            headingDegrees += steer * rate * speedFactor * Handling() * dt;
 
             if (headingDegrees > 360f)
                 headingDegrees -= 360f;
@@ -859,7 +858,7 @@ namespace MakeGame.Systems
         /// <summary>노를 젓는 동안의 허기/갈증 추가 소모. 노가 실제 추진 수단일 때만 붙는다.</summary>
         private void ConsumeRowingStamina(float throttle, float dt)
         {
-            if (!IsSteering || ActivePropulsion != RaftPart.Oar || Mathf.Abs(throttle) < 0.01f)
+            if (!IsSteering || AnchorDown || ActivePropulsion != RaftPart.Oar || Mathf.Abs(throttle) < 0.01f)
                 return;
 
             if (playerStats == null || playerStats.IsDead)
@@ -939,8 +938,9 @@ namespace MakeGame.Systems
                 }
             }
 
-            cachedCargoUnits = cargo;
             comHeight = cargo > 0.01f ? weightedHeight / cargo : 0f;
+            raft.AddPartLoads(ref cargo, ref weightedPlan);
+            cachedCargoUnits = cargo;
             LoadCenterLocal = cargo > 0.01f ? weightedPlan / cargo : Vector2.zero;
 
             LoadUnits = cargo + (riderAboard ? RiderLoadUnits : 0f) + FloodUnits;
@@ -953,48 +953,16 @@ namespace MakeGame.Systems
         /// </summary>
         private void UpdateBuoyancy(float dt)
         {
-            // (1) 얼마나 잠기는가.
-            HullSinkMeters = ComputeOverloadSink();
+            // 잠기는 깊이와 기울기는 새 값으로 천천히 넘어간다. 짐은 2초마다 다시 재므로 바로 쓰면 툭툭 튄다.
+            float ease = 1f - Mathf.Exp(-ListFollowRate * dt);
+            HullSinkMeters = Mathf.Lerp(HullSinkMeters, ComputeLoadSink(), ease);
+            ListDegrees += (ComputeList() - ListDegrees) * ease;
+            heelDegrees += (rawListDegrees - heelDegrees) * ease;
+            UpdateSway(dt);
 
-            // (2) 얼마나 기우는가.
-            //
-            // ★ 쏠림은 **짐만** 만든다. 사람과 찬 물은 무게에는 들어가되 기울기에는 안 들어간다 -
-            //   사람을 넣으면 갑판 가장자리로 걸어갈 때마다 배가 기울고, 기울면 미끄러지고, 미끄러지면
-            //   더 기우는 왕복이 생긴다. 찬 물은 애초에 한쪽에 고여 있다고 볼 근거가 없다.
+            // 갑판이 잠기면 물이 차고, 찬 물도 무게라 더 잠긴다. 배수는 잠겨 있는 동안에도 계속 돌아
+            // (FloodDrainUnitsPerSecond 주석) 쏠린 짐을 치우면 스스로 회복한다.
             float capacity = Mathf.Max(0.01f, LoadCapacity);
-            float listScale = Mathf.Clamp01(cachedCargoUnits / capacity);
-
-            // 지렛대는 **실제로 깔린 갑판**으로 잰다. 바닥판을 반만 깐 뗏목에서 전체 격자 크기로
-            // 나누면 쏠림이 실제보다 작게 나온다.
-            Vector2 deck = raft.DeckLocalSize;
-            if (deck.x <= 0.01f || deck.y <= 0.01f)
-            {
-                // 갑판이 아직 없다(바닥판 5칸 이하). 화물을 놓을 수도 없으므로 쏠림도 없다.
-                // 여기서 하한을 씌워 억지로 지렛대를 만들면 12cm 치우침에 최대로 기우는 극단이 된다.
-                ListDegrees = Vector2.zero;
-            }
-            else
-            {
-                // 지렛대의 원점은 뗏목 원점이 아니라 **갑판 중심**이다(임의 형태에서는 둘이 다르다).
-                Vector2 deckCenter = raft.DeckCenterLocal;
-                float halfWidth = deck.x * 0.5f;
-                float halfLength = deck.y * 0.5f;
-
-                // 부호: Euler(pitch, 0, roll)에서 +roll은 우현을 **들어올린다**. 짐이 우현(+x)에
-                // 있으면 우현이 내려가야 하므로 roll은 음수다. +pitch는 뱃머리를 내리므로
-                // 짐이 뱃머리(+z)에 있으면 양수다.
-                float roll = -ListAxis((LoadCenterLocal.x - deckCenter.x) / halfWidth)
-                    * MaxListDegrees * listScale;
-                float pitch = ListAxis((LoadCenterLocal.y - deckCenter.y) / halfLength)
-                    * MaxListDegrees * listScale;
-
-                ListDegrees = new Vector2(pitch, roll);
-            }
-
-            // (3) 갑판이 잠기면 물이 찬다. 찬 물은 그대로 무게라 더 잠긴다.
-            //     **배수는 잠겨 있는 동안에도 계속 돈다**(FloodDrainUnitsPerSecond 주석 - 이 시스템에서
-            //     가장 중요한 한 줄이다). 그래서 차오름과 빠짐이 균형을 이루는 평형점이 생기고,
-            //     원인(쏠린 짐)을 없애면 스스로 회복한다.
             float freeboard = raft.DeckFreeboard;
             float severity = freeboard < 0f ? Mathf.Clamp01(-freeboard / FloodFullDepth) : 0f;
 
@@ -1006,17 +974,124 @@ namespace MakeGame.Systems
             FloodWarning = severity > 0f;
         }
 
+        /// <summary>부딪힌 뒤 출렁이는 기울기(도, x = pitch, y = roll). 짐 쏠림(ListDegrees)에 더해진다.</summary>
+        public Vector2 SwayDegrees { get; private set; }
+
+        private Vector2 swayVelocity;
+
         /// <summary>
-        /// 무게중심 치우침(-1~1)을 기울기 계수(-1~1)로 바꾼다. 가운데 ListDeadZone만큼은 0이다.
+        /// 바깥에서 배를 한 번 친다(상어가 들이받는 것 등). 맞은 쪽이 들렸다가 몇 번 출렁이며 돌아온다.
+        /// 배가 크고 짐이 무거울수록 덜 흔들리고, 이미 한쪽으로 기운 배는 그만큼 더 깊이 잠긴다.
         /// </summary>
-        private static float ListAxis(float normalizedOffset)
+        /// <param name="worldPoint">부딪힌 자리(월드). 배 가운데에서 본 방향만 쓴다.</param>
+        /// <param name="strength">세기. 1이면 빈 4칸 배가 약 8도 기운다.</param>
+        /// <returns>이번 충격으로 기울 각도(도). 소리나 피해의 크기를 정할 때 쓴다.</returns>
+        public float Jolt(Vector3 worldPoint, float strength)
         {
-            float magnitude = Mathf.Abs(Mathf.Clamp(normalizedOffset, -1f, 1f));
-            if (magnitude <= ListDeadZone)
+            if (strength <= 0f || !raft.Exists || CapsizeAngle > 0f)
                 return 0f;
 
-            float beyond = (magnitude - ListDeadZone) / (1f - ListDeadZone);
-            return Mathf.Sign(normalizedOffset) * beyond;
+            Vector3 local = raft.transform.InverseTransformPoint(worldPoint);
+            Vector2 middle = raft.BuoyancyCenterLocal;
+            Vector2 side = new Vector2(local.x - middle.x, local.z - middle.y);
+            if (side.magnitude < 0.01f)
+                return 0f;
+            side = side / side.magnitude;
+
+            float heaviness = (raft.BaseTileCount + cachedCargoUnits * 0.5f) / 4f;
+            float peak = Mathf.Min(MaxSwayDegrees, 8f * strength / Mathf.Sqrt(Mathf.Max(0.25f, heaviness)));
+
+            // 앞을 맞으면 뱃머리가(-pitch), 오른쪽을 맞으면 오른쪽이(+roll) 들린다.
+            swayVelocity += new Vector2(-side.y, side.x) * (peak * SwayFrequency * SwayPeakGain);
+            return peak;
+        }
+
+        private const float MaxSwayDegrees = 11f;
+
+        /// <summary>출렁임의 빠르기(rad/s). 한 번 오가는 데 약 2초.</summary>
+        private const float SwayFrequency = 3.2f;
+
+        private const float SwayDamping = 0.22f;
+
+        /// <summary>감쇠로 깎이는 만큼 첫 충격을 키워, 첫 꼭대기가 peak와 맞게 한다.</summary>
+        private const float SwayPeakGain = 1.37f;
+
+        private void UpdateSway(float dt)
+        {
+            if (SwayDegrees == Vector2.zero && swayVelocity == Vector2.zero)
+                return;
+
+            // 프레임이 길어도 튀지 않게 잘게 나눈다.
+            float left = Mathf.Min(dt, 0.2f);
+            while (left > 0f)
+            {
+                float step = Mathf.Min(left, 0.02f);
+                left -= step;
+                swayVelocity += (SwayDegrees * -(SwayFrequency * SwayFrequency)
+                    - swayVelocity * (2f * SwayDamping * SwayFrequency)) * step;
+                SwayDegrees += swayVelocity * step;
+            }
+
+            if (SwayDegrees.magnitude > MaxSwayDegrees)
+                SwayDegrees = SwayDegrees * (MaxSwayDegrees / SwayDegrees.magnitude);
+            if (SwayDegrees.magnitude < 0.02f && swayVelocity.magnitude < 0.05f)
+            {
+                SwayDegrees = Vector2.zero;
+                swayVelocity = Vector2.zero;
+            }
+        }
+
+        /// <summary>짐, 부품, 사람을 모두 합친 무게중심(로컬 XZ). 실은 것이 없으면 뜨는 힘의 중심이다.</summary>
+        public Vector2 WeightCenterLocal { get; private set; }
+
+        /// <summary>
+        /// 무게중심이 뜨는 힘의 중심에서 벗어난 만큼 기운다(x = pitch, y = roll).
+        /// 사람도 넣는다 - 가장자리로 걸어가면 그쪽이 살짝 내려간다. 갑판에서는 미끄러지지 않으므로
+        /// (slopeLimit 45도) 기울기가 사람을 끌고 가 더 기우는 일은 없다.
+        /// 찬 물은 한쪽에 고인다고 볼 근거가 없어 무게로만 센다.
+        /// </summary>
+        private Vector2 ComputeList()
+        {
+            Vector2 middle = raft.BuoyancyCenterLocal;
+            Vector2 moment = (LoadCenterLocal - middle) * cachedCargoUnits;
+            float units = cachedCargoUnits;
+            if (raft.TryGetRiderLocal(out Vector3 rider))
+            {
+                moment += (new Vector2(rider.x, rider.z) - middle) * RiderLoadUnits;
+                units += RiderLoadUnits;
+            }
+            WeightCenterLocal = units > 0.01f ? middle + moment / units : middle;
+
+            raft.GetHullExtent(out _, out float length, out _, out float width);
+            float capacity = Mathf.Max(0.01f, LoadCapacity);
+
+            // 부호: +roll은 오른쪽을 들어올리므로 짐이 오른쪽(+x)이면 음수, +pitch는 뱃머리를 내린다.
+            float roll = -Mathf.Clamp(moment.x / (capacity * width * 0.5f) * ListGain, -1f, 1f);
+            float pitch = Mathf.Clamp(moment.y / (capacity * length * 0.5f) * ListGain, -1f, 1f);
+
+            // 화면의 기울기는 잘리지만, 얼마나 지나치게 쏠렸는지는 뒤집힘 판정이 알아야 한다.
+            rawListDegrees = new Vector2(
+                Mathf.Clamp(moment.y / (capacity * length * 0.5f) * ListGain, -3f, 3f),
+                -Mathf.Clamp(moment.x / (capacity * width * 0.5f) * ListGain, -3f, 3f)) * MaxListDegrees;
+            return new Vector2(pitch, roll) * MaxListDegrees;
+        }
+
+        /// <summary>기운 쪽을 말로("왼쪽 뒤로").</summary>
+        public string DescribeListSide()
+        {
+            float larger = Mathf.Max(Mathf.Abs(ListDegrees.x), Mathf.Abs(ListDegrees.y));
+            string side = Mathf.Abs(ListDegrees.y) < larger * 0.4f ? "" : ListDegrees.y < 0f ? "오른쪽" : "왼쪽";
+            string end = Mathf.Abs(ListDegrees.x) < larger * 0.4f ? "" : ListDegrees.x > 0f ? "앞" : "뒤";
+            return end == "" ? side + "으로" : side == "" ? end + "로" : side + " " + end + "로";
+        }
+
+        /// <summary>제작 창과 안내에 쓰는 한 줄. 얼마나 실었고 어느 쪽으로 기울었는지.</summary>
+        public string DescribeBalance()
+        {
+            string load = $"적재 {LoadRatio * 100f:F0}%";
+            return ListMagnitudeDegrees() < 1f
+                ? load + " · 균형"
+                : $"{load} · {DescribeListSide()} {ListMagnitudeDegrees():F0}도";
         }
 
         /// <summary>컨테이너의 직계 자식을 건축 조각 하나씩으로 세고, 무게중심 높이에 누적한다.</summary>
@@ -1037,17 +1112,36 @@ namespace MakeGame.Systems
                 if (child.GetComponentInChildren<StorageChest>(true) != null)
                     continue;
 
-                total += PieceLoadUnits;
+                // 내려놓은 꾸러미는 담긴 물건의 무게 그대로다.
+                float units = child.TryGetComponent(out GroundBundle bundle) ? bundle.LoadUnits : PieceLoadUnits;
+                total += units;
 
                 Vector3 local = deckRoot.InverseTransformPoint(child.position);
-                weightedHeight += PieceLoadUnits * Mathf.Max(0f, local.y);
-                weightedPlan += PieceLoadUnits * new Vector2(local.x, local.z);
+                weightedHeight += units * Mathf.Max(0f, local.y);
+                weightedPlan += units * new Vector2(local.x, local.z);
             }
             return total;
         }
 
         /// <summary>과적일 때의 속도 배율. 여유 구간(0.8)까지는 손해가 없다.</summary>
         private float LoadSpeedFactor()
+        {
+            return WeightSpeedFactor() * Mathf.Lerp(1f, 0.75f, ListMagnitudeDegrees() / MaxListDegrees);
+        }
+
+        /// <summary>
+        /// 출발과 방향 전환의 둔하기. 빈 8칸 뗏목이 1이다. 길이가 폭보다 더 크게 작용하고
+        /// (Stranded Deep과 같은 방향), 짐이 한도에 차면 40% 둔해진다.
+        /// </summary>
+        private float Handling()
+        {
+            raft.GetHullExtent(out _, out float length, out _, out float width);
+            float size = Mathf.Clamp(1f + (RaftStructure.DeckLength - length) * 0.06f
+                + (RaftStructure.DeckWidth - width) * 0.03f, 0.7f, 1.4f);
+            return size * Mathf.Lerp(1f, 0.6f, LoadRatio);
+        }
+
+        private float WeightSpeedFactor()
         {
             if (LoadRatio <= LoadFreeRatio)
                 return 1f;
@@ -1058,32 +1152,17 @@ namespace MakeGame.Systems
             return Mathf.Lerp(0.85f, 0.35f, Mathf.Clamp01((LoadRatio - 1f) / 0.6f));
         }
 
-        /// <summary>과적으로 뗏목이 더 잠기는 깊이(m). 상한은 MaxOverloadSinkMeters 주석 참고.</summary>
-        private float ComputeOverloadSink()
+        /// <summary>무게 때문에 잠기는 깊이(m). 상한은 MaxTotalSinkMeters.</summary>
+        private float ComputeLoadSink()
         {
-            float over = LoadRatio - LoadFreeRatio;
-            if (over <= 0f)
-                return 0f;
-
-            // 여유 구간(0.8)에서 용량(1.0)까지는 0.25m 예산 안에서만 잠긴다 - 그 안에서는
-            // 갑판 위에서 수영 모드로 넘어가지 않는다(MaxOverloadSinkMeters 주석).
-            float toCapacity = Mathf.Clamp01(over / Mathf.Max(0.01f, 1f - LoadFreeRatio));
-            float sink = toCapacity * MaxOverloadSinkMeters;
-
-            // 용량을 넘기면 계속 잠긴다. 여기서부터가 진짜 "잠긴다"이다.
-            if (LoadRatio > 1f)
-                sink += (LoadRatio - 1f) * SinkMetersPerExcessRatio;
-
-            // ★ 그래도 상한은 있다. 상자 한 칸이 200개까지 들어가므로(BuildPieceCatalog) 금속을 가득
-            //   채우면 적재율이 4를 넘고 침하가 3.8m까지 간다. 승선 판정 상자(갑판 + 헤드룸 2.6m)를
-            //   넘는 순간 CarryRider가 사람을 놓고 IsRiderAboard가 false가 되어 **다시 올라타지도
-            //   조종하지도 못하는** 상태가 된다 - 짐을 덜어 되살릴 길이 사라진다.
+            float sink = Mathf.Clamp01(LoadRatio) * FullLoadSinkMeters
+                + Mathf.Max(0f, LoadRatio - 1f) * SinkMetersPerExcessRatio;
             return Mathf.Min(sink, MaxTotalSinkMeters);
         }
 
         /// <summary>
         /// 무게중심 높이 + 적재율 + 지금 파도의 기울기로 "전복 위험"을 판정한다.
-        /// 진짜로 뒤집지는 않는다 - 판단 근거는 이 파일 위쪽 [판단: 진짜 전복을 넣지 않는다] 참고.
+        /// 한쪽으로 쏠려 뒤집히는 것은 UpdateCapsizeDanger가 따로 잰다.
         /// </summary>
         /// <summary>짐이 사라졌으니 다음 프레임에 곧바로 다시 잰다(2초를 기다리면 무게가 옛 값이다).</summary>
         private void InvalidateLoadScan()
@@ -1125,21 +1204,24 @@ namespace MakeGame.Systems
         /// </summary>
         private void LoseOneCargoItem()
         {
-            for (int i = chestBuffer.Count - 1; i >= 0; i--)
+            // 가장 낮게 내려간 상자부터 쓸려 나간다.
+            StorageChest lowest = null;
+            for (int i = 0; i < chestBuffer.Count; i++)
             {
                 StorageChest chest = chestBuffer[i];
-                if (chest == null || chest.State.items.Count <= 0)
+                if (chest == null || LastLosable(chest) < 0)
                     continue;
-
-                chest.State.items.RemoveAt(chest.State.items.Count - 1);
-                chest.NotifyChanged();
-                AudioManager.Instance?.PlayBreak();
-
-                // ★ 여기가 **무게가 실제로 줄어든** 자리다. 재스캔을 return 뒤에 두었다가
-                //   "아무것도 안 지웠을 때만 다시 잰다"는 정반대 동작이 됐었다.
-                InvalidateLoadScan();
-                return;
+                if (lowest == null || chest.transform.position.y < lowest.transform.position.y)
+                    lowest = chest;
             }
+            if (lowest == null || !RemoveLastLosable(lowest))
+                return;
+
+            lowest.NotifyChanged();
+            AudioManager.Instance?.PlayBreak();
+
+            // 짐이 줄었으니 다음 프레임에 바로 다시 잰다.
+            InvalidateLoadScan();
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -1235,7 +1317,7 @@ namespace MakeGame.Systems
 
         /// <summary>
         /// 좌초했다. 뗏목은 그 자리에 멈추고, 닿은 섬은 지도에 드러난다(WorldMapManager.DiscoverIsland).
-        /// 지도(M) 순간이동(IslandTravel)은 건드리지 않는다 - 실제 항해는 그것과 **별개의 선택지**다.
+        /// 지도의 현재 위치도 닿은 섬으로 바꾼다. 자동 저장은 배에서 내린 뒤에 이루어진다.
         /// </summary>
         private void NotifyLandfall()
         {
@@ -1244,8 +1326,17 @@ namespace MakeGame.Systems
 
             IsBeached = true;
 
-            if (worldMap != null && nearestIsland != null && !nearestIsland.isDiscovered)
+            if (nearestIsland == null)
+                return;
+
+            if (worldMap != null && !nearestIsland.isDiscovered)
                 worldMap.DiscoverIsland(nearestIsland.islandId);
+
+            IslandTravel travel = FindAnyObjectByType<IslandTravel>();
+            if (travel != null)
+                travel.currentIslandId = nearestIsland.islandId;
+
+            SaveLoadController.RequestAutoSave();
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -1318,9 +1409,9 @@ namespace MakeGame.Systems
             // 고물 끝에서 90cm 안쪽. **격자 상수가 아니라 실제 선체 범위**로 잡는다 - 임의 형태
             // 뗏목에서 상수로 잡으면 바닥판이 없는 물 위에 내려놓게 된다.
             raft.GetHullExtent(out float hullMinZ, out float hullLength,
-                out float hullMinX, out float hullWidth);
+                out _, out _);
             Vector3 target = raft.transform.TransformPoint(new Vector3(
-                hullMinX + hullWidth * 0.5f,
+                raft.HelmLocalX,
                 RaftStructure.DeckSurfaceY + 0.05f,
                 hullMinZ + Mathf.Min(0.9f, hullLength * 0.5f)));
 
@@ -1405,6 +1496,9 @@ namespace MakeGame.Systems
                 return $"{islandName} 해안에 얹혔다 - 뗏목에서 내려 뭍으로 갈 수 있다 · [S] 후진";
             }
 
+            if (CapsizeDanger)
+                return DescribeCapsizeDanger();
+
             if (FloodWarning)
                 return $"[침수] 갑판에 물이 든다 - 짐을 덜어라 · 적재 {LoadRatio * 100f:F0}%" +
                        $" · 기운 각 {ListMagnitudeDegrees():F0}도";
@@ -1415,8 +1509,8 @@ namespace MakeGame.Systems
             if (LoadRatio > 1f)
                 return $"[과적] 적재 {LoadRatio * 100f:F0}% - 뗏목이 잠기고 느려진다 · {DescribeWind()}";
 
-            if (ListMagnitudeDegrees() > 6f)
-                return $"[쏠림] 짐이 한쪽으로 몰렸다 - 기운 각 {ListMagnitudeDegrees():F0}도" +
+            if (ListMagnitudeDegrees() > ListNoticeDegrees)
+                return $"[쏠림] {DescribeListSide()} {ListMagnitudeDegrees():F0}도 기울었다 - 짐을 반대쪽으로 옮겨라" +
                        $" · 적재 {LoadRatio * 100f:F0}%";
 
             string anchorHint = raft != null && raft.HasPart(RaftPart.Anchor)

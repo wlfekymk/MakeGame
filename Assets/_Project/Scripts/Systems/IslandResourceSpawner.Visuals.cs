@@ -125,6 +125,26 @@ namespace MakeGame.Systems
                     primitive = PrimitiveType.Cylinder;
                     scale = new Vector3(0.12f, 0.13f, 0.12f);
                     break;
+                case ObsidianItemName: // 검은 유리 덩어리. 날카로운 조각은 ResourceNode가 붙인다
+                    primitive = PrimitiveType.Sphere;
+                    scale = new Vector3(0.56f, 0.34f, 0.56f);
+                    break;
+                case ResinItemName: // 송진이 흘러내린 나무 그루터기. 송진은 ResourceNode가 붙인다
+                    primitive = PrimitiveType.Cylinder;
+                    scale = new Vector3(0.30f, 0.24f, 0.30f);
+                    break;
+                case SaltItemName: // 낮게 깔린 하얀 소금 더미
+                    primitive = PrimitiveType.Sphere;
+                    scale = new Vector3(0.64f, 0.20f, 0.64f);
+                    break;
+                case MoonMushroomItemName: // 채집 판정만 맡는 원기둥. 보이는 버섯은 ResourceNode가 붙인다
+                    primitive = PrimitiveType.Cylinder;
+                    scale = new Vector3(0.10f, 0.15f, 0.10f);
+                    break;
+                case HerbItemName: // 모델은 AddWildHerb가 붙인다. 이 크기는 채집 판정이다
+                    primitive = PrimitiveType.Sphere;
+                    scale = new Vector3(0.60f, 0.55f, 0.60f);
+                    break;
                 case "생수": // 표류한 생수병 (목/뚜껑은 AddResourceDetailParts에서 추가)
                     // [B28 버그 수정] 씬 resourceEntries 13번째 항목이 생수인데(baseCount 1, 중형 섬 이상)
                     // 여기에 case가 없어서 default로 떨어졌다 - 중형 이상 섬마다 **1×1.5×1m짜리 파란 큐브**가
@@ -195,7 +215,9 @@ namespace MakeGame.Systems
                 // 실물 바위 모델이 로드되면 AddResourceDetailParts가 루트 렌더러를 끄고 모델로 갈아 끼운다.
                 case StoneOreItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
                 case MarbleOreItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
-                case ThunderStoneItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
+                case ThunderStoneItemName:
+                case ObsidianItemName:
+                case SaltItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
             }
 
             if (mesh == null)
@@ -228,18 +250,19 @@ namespace MakeGame.Systems
         /// </summary>
         private void WidenHarvestCollider(GameObject go, string itemName, Vector3 scale)
         {
-            if (itemName != "야자잎")
+            if (itemName != "야자잎" && itemName != MoonMushroomItemName)
                 return;
 
             var capsule = go.GetComponent<CapsuleCollider>();
             if (capsule == null)
                 return;
 
-            const float FrondHitRadiusMeters = 0.24f;
+            // 달빛버섯은 펼친 갓의 반지름에 맞춘다. 대의 굵기만으로는 조준하기 어렵다.
+            float hitRadiusMeters = itemName == MoonMushroomItemName ? 0.13f : 0.24f;
 
             // CapsuleCollider의 월드 반지름 = radius x max(|scale.x|, |scale.z|).
             float horizontal = Mathf.Max(0.0001f, Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z)));
-            capsule.radius = FrondHitRadiusMeters / horizontal;
+            capsule.radius = hitRadiusMeters / horizontal;
         }
 
         /// <summary>
@@ -250,6 +273,7 @@ namespace MakeGame.Systems
         private void AddResourceDetailParts(GameObject go, string itemName, Vector3 parentScale, Color color, string textureName, System.Random rng)
         {
             AddFruitPlant(go, itemName, parentScale);
+            AddWildHerb(go, itemName, parentScale);
 
             switch (itemName)
             {
@@ -732,6 +756,11 @@ namespace MakeGame.Systems
                 case "천조각": return FadedClothColor;
                 case ThunderStoneItemName: return new Color(0.30f, 0.32f, 0.40f);
                 case EmberMushroomItemName: return new Color(0.88f, 0.80f, 0.68f);
+                case ObsidianItemName: return new Color(0.11f, 0.10f, 0.13f);
+                case ResinItemName: return new Color(0.42f, 0.29f, 0.18f);
+                case SaltItemName: return new Color(0.93f, 0.94f, 0.95f);
+                case HerbItemName: return StructureVisualBuilder.MeadowGreen;
+                case MoonMushroomItemName: return new Color(0.80f, 0.86f, 0.84f);
             }
 
             if (FruitPlants.TryGetValue(itemName, out FruitPlant fruit))
@@ -764,6 +793,10 @@ namespace MakeGame.Systems
                 case "부싯돌": return "rock";
                 case StoneOreItemName: return "rock";   // [4티어] 석재 원석 = 거친 암석 그대로(밝은 틴트로만 구분)
                 case ThunderStoneItemName: return "rock";
+                case ObsidianItemName:
+                case SaltItemName: return "noise";
+                case ResinItemName: return "bark";
+                case HerbItemName: return "leaf";
                 case MarbleOreItemName: return "noise"; // [4티어] 대리석 원석 = 매끈한 표면(거친 rock 결을 쓰지 않는다)
                 case "천조각": return "thatch";   // 엮인 섬유
                 case "코코넛": return "thatch";   // 코코넛 겉껍질의 섬유질

@@ -347,6 +347,15 @@ namespace MakeGame.Systems
 
             bool inLoseRange = distance <= bearLoseRadius;
 
+            // 밤에 모닥불 곁에 있는 플레이어에게는 먼저 덤비지 않고, 쫓던 중이면 돌아간다.
+            if (player != null && !Provoked && NightRules.IsFirelit(player.position))
+            {
+                inDetectCone = false;
+                inLoseRange = false;
+                if (bearState == BearState.Chase)
+                    EnterBearState(BearState.Return);
+            }
+
             Vector3 fromHome = self - bearHome;
             fromHome.y = 0f;
             float homeDistance = fromHome.magnitude;

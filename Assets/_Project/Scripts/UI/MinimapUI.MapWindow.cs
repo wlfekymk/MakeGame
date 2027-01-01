@@ -1104,7 +1104,24 @@ namespace MakeGame.UI
             string statusText = island.isStartingIsland ? "시작 섬" : (island.isDiscovered ? "발견함" : "미발견");
             // [카토그래피] 표식은 가본 섬에만 붙는다 - 미발견 섬에 꼬리표가 뜨면 그 자체가 정보 누출이다.
             string markTag = revealed ? GetMarkTag(GetIslandMark(island.islandId)) : "";
-            return $"섬 {island.islandId}  ·  {sizeText}  ·  {distance:F0}m  ·  {statusText}{markTag}";
+            // 유형을 적는 섬은 이미 가본 섬이므로 "발견함"을 빼서 줄 길이를 지킨다.
+            string typeTag = GetTypeTag(island, revealed);
+            if (typeTag.Length > 0 && !island.isStartingIsland)
+                return $"섬 {island.islandId}  ·  {sizeText}{typeTag}  ·  {distance:F0}m{markTag}";
+
+            return $"섬 {island.islandId}  ·  {sizeText}{typeTag}  ·  {distance:F0}m  ·  {statusText}{markTag}";
+        }
+
+        /// <summary>가본 섬의 유형과 특산 자원. 가보지 않은 섬은 알려주지 않는다.</summary>
+        private string GetTypeTag(IslandInstance island, bool revealed)
+        {
+            if (!revealed || islandTravel == null || islandTravel.worldMapManager == null)
+                return "";
+
+            int seed = islandTravel.worldMapManager.worldSeed;
+            string specialty = IslandResourceSpawner.GetSpecialtyName(island.GetArchetype(seed));
+            string type = $"  ·  {island.GetArchetypeProfile(seed).displayName}";
+            return specialty != null ? $"{type}({specialty})" : type;
         }
 
         private string GetSizeKoreanName(IslandSize size)

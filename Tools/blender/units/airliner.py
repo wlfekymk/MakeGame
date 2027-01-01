@@ -13,9 +13,11 @@ v2에서 바뀐 점: 멀리서도 부서진 여객기로 읽히게 겉면 그림
 OpeningSequence.WreckFuselage가 계속 맞는다. 좌표는 +Z = 기수, +Y = 위, 지면 y = 0.
 Unity의 OBJ 임포터는 X를 뒤집는다. AirlinerWreck.cs가 이를 알아보고 충돌 상자도 함께 뒤집는다.
 
-오브젝트 5개 = 런타임 재질 5개(o 순서 = 서브메시 순서):
-  airliner_hull 겉면(airliner_skin)   airliner_dark 바닥, 엔진 속, 부러진 쇠   airliner_inner 안쪽 벽과 뼈대
-  airliner_window 유리                airliner_soot 지면 그을음
+오브젝트 8개 = 런타임 재질 8개(o 순서 = 서브메시 순서):
+  airliner_hull 겉면(airliner_skin)   airliner_dark 바닥, 엔진 속, 부러진 쇠   airliner_inner 절단부의 안쪽 벽과 뼈대
+  airliner_window 유리                airliner_soot 지면 그을음                airliner_trim 객실의 밝은 벽판과 짐칸
+  airliner_seat 좌석 천               airliner_carpet 바닥 깔개와 벽 아랫단
+airliner_wreck_col.obj는 같은 자리의 충돌 모델이다(AirlinerWreck.BuildColliders). 겉면, 벽판, 날개, 엔진, 꼬리, 좌석 줄, 경사판만 담는다.
 씨앗 고정이라 다시 구워도 같은 파일이 나온다.
 """
 
@@ -39,7 +41,7 @@ R = 1.95               # 동체 반지름
 CY = 2.05              # 동체 중심 높이
 FLOOR_Y = 0.95         # 객실 바닥 윗면
 ALIGN = Vector((2.8246, 0.0, -2.8362))   # AirlinerWreck.cs AlignOffset과 같은 값
-TRI_LIMIT = 24000      # 섬에 하나뿐이고 걸어 들어가는 물체라 hero(20000)보다 조금 넉넉하게 둔다
+TRI_LIMIT = 30000      # 섬에 하나뿐이고 객실 안을 걸어 다니는 물체라 hero(20000)보다 넉넉하게 둔다
 
 FRONT_BREAK, REAR_BREAK = skin.FRONT_BREAK, skin.REAR_BREAK
 REAR = (Matrix.Translation(Vector((-4.2, 0.0, 0.0)))
@@ -130,6 +132,17 @@ class Build:
         for v in self.bm.verts[start:]:
             v.co = matrix @ v.co
 
+    def crease(self, start, degrees=40.0):
+        """start 뒤에 더한 면에서 그보다 크게 꺾인 모서리를 갈라 노멀을 나눈다. 이어 두면 앞면까지 아래를 보는 노멀이 번져 검어진다."""
+        self.bm.verts.ensure_lookup_table()
+        fresh = set(self.bm.verts[start:])
+        faces = {f for v in fresh for f in v.link_faces}
+        for f in faces:
+            f.normal_update()
+        sharp = [e for e in {e for f in faces for e in f.edges}
+                 if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(degrees)]
+        bmesh.ops.split_edges(self.bm, edges=sharp)
+
     def finish(self):
         self.bm.normal_update()
         for v in self.bm.verts:
@@ -175,9 +188,15 @@ def tear_line(rng, brk, inward):
     return [brk + inward * d for d in line]
 
 
+def outward(quad):
+    """동체 축에서 그 면으로 향하는 바깥 방향."""
+    mid = (quad[0] + quad[2]) / 2
+    return Vector((mid.x, mid.y - CY - intact.fuse_at(mid.z)[0], 0))
+
+
 def shell(hull, inner, window, rng, sheet, brk, inward, zs, wins, matrix, inner_end):
     """겉면과 안쪽 벽 한 겹씩. 창 칸은 뚫고 유리를 안쪽에 끼운다. 절단부는 tear_line을 따라 끊는다."""
-    line = tear_line(rng, brk, inward)
+    line = TEARS[brk] = tear_line(rng, brk, inward)
     curl = [rng.uniform(0.02, 0.30) * (1 if rng.random() < 0.6 else -0.7) for _ in ANGLES]
     order = sorted(zs, key=lambda z: z * inward)        # 절단부에서 끝으로
 
@@ -237,8 +256,11 @@ def shell(hull, inner, window, rng, sheet, brk, inward, zs, wins, matrix, inner_
             if w < 2 or rng.random() < 0.18:
                 continue                                    # 터져 나가 하늘이 비치는 창
             g = [a.lerp(b, 0.35) for a, b in zip(o, q)]
-            for quad in (g, list(reversed(g))):
-                window.face(quad, [(0, 0), (1, 0), (1, 1), (0, 1)])
+            # 바깥을 보는 면만 둔다. 안에서는 뒷면이라 안 그려져 창밖 풍경이 그대로 보인다.
+            radial = outward(g)
+            if (g[1] - g[0]).cross(g[2] - g[0]).dot(radial) < 0:
+                g.reverse()
+            window.face(g, [(0, 0), (1, 0), (1, 1), (0, 1)])
 
     # 드러난 뼈대: 찢어진 자리 안쪽의 둥근 틀과, 밖으로 삐져나온 가는 보강재
     for step in range(4):
@@ -319,8 +341,8 @@ def fin_uv(st, c):
 
 def wings(hull, dark, rng):
     # 오른쪽 날개: 동체에 붙은 채 끝이 들려 있다. 윗면은 걸어 오르는 충돌 상자와 높이가 맞는다.
-    span = [(1.76, 1.56, 11.45, 5.9, 0.72), (6.0, 1.99, 9.8, 4.6, 0.58), (11.0, 2.44, 8.05, 3.4, 0.46), (15.0, 2.78, 6.7, 2.4, 0.34)]
-    airfoil(hull, span, wing_uv(1.76, 15.0))
+    span = [(1.82, 1.56, 11.45, 5.9, 0.72), (6.0, 1.99, 9.8, 4.6, 0.58), (11.0, 2.44, 8.05, 3.4, 0.46), (15.0, 2.78, 6.7, 2.4, 0.34)]
+    airfoil(hull, span, wing_uv(1.82, 15.0))
     # 왼쪽 날개: 뜯겨 나가 앞왼쪽 모래에 누웠다. 뿌리는 톱니처럼 찢기고 안쪽 뼈대가 나와 있다.
     lay = Matrix.Translation(Vector((-12.4, 0.0, 11.6))) @ Matrix.Rotation(math.radians(146.0), 4, "Y")
     start = airfoil(hull, [(0.2, 0.36, 2.6, 5.0, 0.62), (4.0, 0.30, 1.75, 3.95, 0.52), (7.6, 0.25, 0.95, 3.0, 0.40), (10.6, 0.20, 0.4, 2.3, 0.28)],
@@ -393,27 +415,276 @@ def engine(hull, dark, matrix, torn, rng):
 
 
 # ── 객실 안과 파편 ────────────────────────────────────────────────────────────
-def cabin(inner, dark, z0, z1, matrix, inward):
-    """바닥판, 머리 위 짐칸, 천장의 배관."""
-    s0, s1 = inner.mark(), dark.mark()
-    lo, hi = min(z0, z1), max(z0, z1)
+LINER = 0.14            # 벽판이 겉면에서 안으로 들어온 거리
+SEAT_PITCH = 0.84
+REAR_WALL = -10.15       # 꼬리날개 뿌리(z -10.2부터)가 객실로 튀어나오지 않게 그 앞을 막는다
+SEAT_X = (0.93, 1.365)  # 좌석 두 개의 가운데
+AISLE = 0.70            # 통로 반폭. 플레이어(반지름 0.5m, 벽과의 틈 0.08m)가 좌석에 걸리지 않고 지나갈 수 있어야 한다
+TEARS = {}              # 절단부마다 찢어진 끝의 z(각도 순서). 충돌 껍질이 보이는 끝과 같은 자리에서 끝나게 한다
+
+
+def extrude(part, poly, x0, x1, matrix=None, tile=1.0):
+    """(z, y) 단면을 x 방향으로 늘인 덩어리. 옆면은 부드럽고 양 끝은 평평하다."""
+    matrix = matrix or Matrix.Identity(4)
+    rows = [[matrix @ Vector((x, y, z)) for z, y in poly] for x in (x0, x1)]
+    mid = sum((p for row in rows for p in row), Vector()) / (2 * len(poly))
+    axis = (rows[1][0] - rows[0][0]).normalized()
+
+    def out(p):
+        q = p - mid
+        return q - axis * q.dot(axis)
+    # 오목한 단면은 가운데에서 재는 바깥 방향이 틀리므로 볼록한 단면만 넣는다.
+    start = part.mark()
+    part.grid(rows, lambda a, b, j: (rows[a][b].z / tile, (rows[a][b].x + rows[a][b].y) / tile), out=out, weld=True)
+    part.crease(start)
+    for row, sgn in ((rows[0], -1), (rows[1], 1)):
+        q = list(row)
+        if (q[1] - q[0]).cross(q[2] - q[0]).dot(axis) * sgn < 0:
+            q.reverse()
+        part.face(q, [(v.z / tile, v.y / tile) for v in q])
+
+
+CUSHION = [(-0.24, 0.33), (0.20, 0.34), (0.27, 0.39), (0.27, 0.45), (0.20, 0.49), (-0.20, 0.46)]
+BACK = [(-0.19, 0.42), (-0.13, 0.50), (-0.21, 0.82), (-0.25, 1.10), (-0.30, 1.17), (-0.36, 1.16), (-0.39, 1.08), (-0.29, 0.44)]
+COVER = [(-0.215, 0.90), (-0.236, 1.105), (-0.295, 1.187), (-0.37, 1.175), (-0.408, 1.08), (-0.385, 0.92)]
+
+
+def seat_row(seat, trim, dark, side, z, fold, tilt, rng):
+    """2인 좌석 한 줄. fold = 등받이가 앞으로 꺾인 도, tilt = 통째로 기운 도."""
+    place = Matrix.Translation(Vector((0, FLOOR_Y, z))) @ Matrix.Rotation(math.radians(tilt), 4, "X")
+    for k, x in enumerate(SEAT_X):
+        x *= side
+        extrude(seat, CUSHION, x - 0.20, x + 0.20, place)
+        lean = fold if k == 0 or fold < 25 else rng.uniform(-6, 8)
+        hinge = place @ Matrix.Translation(Vector((0, 0.44, -0.22))) @ Matrix.Rotation(math.radians(lean), 4, "X") @ Matrix.Translation(Vector((0, -0.44, 0.22)))
+        extrude(seat, BACK, x - 0.195, x + 0.195, hinge)
+        extrude(trim, COVER, x - 0.15, x + 0.15, hinge)
+    for x in (SEAT_X[0] - 0.215, (SEAT_X[0] + SEAT_X[1]) / 2, SEAT_X[1] + 0.215):
+        dark.bar(place @ Vector((side * x, 0.64, -0.22)), place @ Vector((side * x, 0.64, 0.16)), 0.05, 0.04)
+        dark.bar(place @ Vector((side * x, 0.36, -0.16)), place @ Vector((side * x, 0.64, -0.12)), 0.04, 0.03, up=Vector((0, 0, 1)))
+    for x in (SEAT_X[0], SEAT_X[1]):
+        dark.bar(place @ Vector((side * x, 0.0, -0.10)), place @ Vector((side * x, 0.36, 0.02)), 0.05, 0.05, up=Vector((0, 0, 1)))
+
+
+def torn_ramp(inner, dark, carpet, a, b):
+    """뜯겨 내려온 바닥판. 가운데가 꺾이고 비틀렸으며 옆과 끝은 들쭉날쭉하다. 밟는 높이는 충돌(곧은 판)과 5cm 안에서만 다르다."""
+    rng = random.Random(6127)
+    up = (b - a).cross(Vector((1, 0, 0))).normalized()
+    up = up if up.y > 0 else -up
+    cols, n = (-1.0, -0.62, -0.2, 0.22, 0.6, 1.0), 9
+    tip = [rng.uniform(0.80, 1.0) for _ in cols]
+    half = [[0.78 if i == 0 else rng.uniform(0.66, 0.84) for i in range(n)] for _ in (0, 1)]
+
+    def spot(i, c, lift):
+        """i번째 줄, 옆 자리 c(-1~1)의 점. lift = 판 윗면에서 잰 높이."""
+        k = i / (n - 1) * tip[cols.index(c)]
+        fold = 0.045 - 0.09 * abs(k - 0.45) / 0.55            # 가운데가 솟고 양 끝이 처진다
+        twist = 0.04 * c * (k - 0.35)
+        return a.lerp(b, k) + Vector((c * half[c > 0][i], 0, 0)) + up * (0.06 + (fold + twist if i else 0) + lift)
+
+    def sheet(part, lift, keep_cols, last, out, tile):
+        rows = [[spot(i, c, lift) for c in keep_cols] for i in range(last)]
+        part.grid(rows, lambda i, j, c: (rows[i][j].x / tile, rows[i][j].z / tile), smooth=False, out=lambda p: out)
+    sheet(dark, 0.0, cols, n, up, 1.8)
+    sheet(inner, -0.07, cols, n, -up, 1.8)
+    sheet(carpet, 0.012, cols[1:], 5, up, 0.9)                # 깔개는 가운데 꺾인 데까지만 붙어 있다
+    for side, c in ((-1, -1.0), (1, 1.0)):                    # 옆면
+        rows = [[spot(i, c, 0.0), spot(i, c, -0.07)] for i in range(n)]
+        dark.grid(rows, lambda i, j, k: (i / 4, j * 0.05), smooth=False, out=lambda p: Vector((side, 0, 0)))
+    rows = [[spot(n - 1, c, lift) for c in cols] for lift in (0.0, -0.07)]
+    dark.grid(rows, lambda i, j, k: (j / 4, i * 0.05), smooth=False, out=lambda p: b - a)
+    for i in range(1, n - 1, 2):                              # 판 밑을 가로지르던 뼈대가 옆으로 삐져나왔다
+        l, r = spot(i, -1.0, -0.10), spot(i, 1.0, -0.10)
+        l.x -= rng.uniform(0.0, 0.22)
+        r.x += rng.uniform(0.0, 0.22)
+        l.y += rng.uniform(-0.05, 0.02)
+        inner.bar(l, r, 0.07, 0.07)
+
+
+def cabin(parts, col, brk, end, wins, matrix, inward, taken):
+    """객실 안: 바닥과 깔개, 벽판과 창 안틀, 머리 위 짐칸, 줄지은 좌석, 끝 벽. taken = 수거 물건이 놓인 (옆, z)."""
+    inner, dark, trim, seat, carpet = parts
+    marks = [p.mark() for p in parts]
+    col_mark = col.mark()
+    rng = random.Random(4409 + int(brk * 10))
+    start = brk + inward * 0.2
+    lined = brk + inward * 1.9                              # 여기까지는 벽판이 뜯겨 뼈대가 보인다
+
+    def half_at(z, lift=0.0):
+        cy, rr = intact.fuse_at(z)
+        return math.sqrt(max(0.01, (rr - 0.12) ** 2 - (CY + cy - FLOOR_Y + 0.16 - lift) ** 2))
+
+    lo, hi = min(start, end), max(start, end)
     z = lo
     while z < hi - 0.01:                                    # 꼬리와 기수로 갈수록 좁아지는 동체 안에 맞춘다
         e = min(z + 1.6, hi)
-        half = min(math.sqrt(max(0.01, (rr - 0.12) ** 2 - (CY + cy - FLOOR_Y + 0.16) ** 2)) for cy, rr in (intact.fuse_at(z), intact.fuse_at(e)))
+        half = min(half_at(z), half_at(e))
         dark.bar((0, FLOOR_Y - 0.08, z), (0, FLOOR_Y - 0.08, e), half * 2, 0.16, tile=1.8)
         z = e
+
+    # 깔개: 절단부 쪽 끝은 들쭉날쭉하게 찢겼다
+    cols = [-1.0, -0.6, -0.25, 0.1, 0.45, 0.8, 1.0]
+    length = abs(end - start)
+    steps = max(2, int(length / 1.4))
+    rows = []
+    for i in range(steps + 1):
+        zz = start + inward * (0.7 + (length - 0.7) * i / steps)
+        rows.append([Vector((c * (half_at(zz) + 0.16), FLOOR_Y + (0.05 if abs(c) == 1.0 else 0.014), zz + (inward * rng.uniform(-0.5, 0.7) if i == 0 else 0))) for c in cols])
+    carpet.grid(rows, lambda i, j, c: (rows[i][j].x / 0.9, rows[i][j].z / 0.9), smooth=False, out=lambda p: Vector((0, 1, 0)))
+
+    # 벽판. 창이 있는 칸은 비우고 안쪽으로 좁아지는 창틀을 끼운다.
+    zs = sorted({round(v, 4) for w in wins for v in (w, w + skin.WIN_W)} | {round(lined, 4), round(end, 4)}
+                | {round(v, 4) for v in (14.6, 15.6, -10.8) if lo < v < hi}, key=lambda v: v * inward)
+    zs = [v for v in zs if (v - lined) * inward >= -1e-4 and (end - v) * inward >= -1e-4]
+    first, last = ANGLES.index(-36), ANGLES.index(216)
+    cols = list(range(first, last + 1))
+
+    def wall(z, j, off):
+        cy, rr = intact.fuse_at(z)
+        return at(ANGLES[j], rr - off, z, cy)
+    torn = [inward * rng.uniform(-0.45, 0.25) for _ in cols]
+    rows = [[wall(v, j, LINER) + Vector((0, 0, torn[k] if i == 0 else 0)) for k, j in enumerate(cols)] for i, v in enumerate(zs)]
+
+    def is_window(i, k):
+        a, b = sorted((zs[i], zs[i + 1]))
+        return cols[k] in WIN_LEFT and any(abs(a - w) < 1e-3 and abs(b - w - skin.WIN_W) < 1e-3 for w in wins)
+
+    def low(k):
+        return ANGLES[cols[k]] < -6 or ANGLES[cols[k]] >= 186
+
+    def inside(p):
+        return -Vector((p.x, p.y - CY - intact.fuse_at(p.z)[0], 0))
+
+    def wall_uv(i, j, c):
+        return rows[i][j].z / 1.5, ANGLES[cols[j]] / 50.0
+    trim.grid(rows, wall_uv, keep=lambda i, k: not is_window(i, k) and not low(k), out=inside)
+    carpet.grid(rows, wall_uv, keep=lambda i, k: low(k), out=inside)
+    for i in range(len(zs) - 1):
+        for k in range(len(cols) - 1):
+            if not is_window(i, k):
+                continue
+            j = cols[k]
+            o = [rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], rows[i + 1][k]]
+            deep = [wall(zs[i], j, 0.05), wall(zs[i], j + 1, 0.05), wall(zs[i + 1], j + 1, 0.05), wall(zs[i + 1], j, 0.05)]
+            mid = sum(deep, Vector()) / 4
+            deep = [mid + (p - mid) * 0.86 for p in deep]
+            for e in range(4):
+                f = (e + 1) % 4
+                quad = [o[e], o[f], deep[f], deep[e]]
+                if (quad[1] - quad[0]).cross(quad[2] - quad[0]).dot(mid - (quad[0] + quad[1]) / 2) < 0:
+                    quad.reverse()
+                trim.face(quad, [(0, 0), (.2, 0), (.2, .1), (0, .1)])
+
+    # 벽판 이음매: 창 두 칸마다 얇은 세로 줄
+    for n, w in enumerate(sorted(wins, key=lambda v: v * inward)):
+        z = w - (skin.WIN_PITCH - skin.WIN_W) / 2
+        if n % 2 or (z - lined) * inward < 0.3 or (end - z) * inward < 0.3:
+            continue
+        for side in (0, 1):
+            angs = (-6, 10, 26, 40)
+            cy, rr = intact.fuse_at(z)
+            pts = [at(a if side == 0 else 180 - a, rr - LINER - 0.004, z, cy) for a in angs]
+            for a, b in zip(pts, pts[1:]):
+                dark.bar(a, b, 0.012, 0.014, up=Vector((-1 if side == 0 else 1, 0, 0)))
+
+    # 머리 위 짐칸: 배가 둥근 상자. 하나씩 처지거나 떨어져 나갔다.
     for side in (1, -1):
-        a = z0 + inward * (0.5 if side > 0 else 1.6)
-        while (z1 - a) * inward > (1.6 if inward > 0 else 3.6):                      # 짐칸은 토막토막 이어지고 하나씩 비스듬히 처졌다
-            b = a + inward * 1.42
-            sag = 0.10 if int(abs(a) * 7) % 4 == 0 else 0.0
-            inner.bar((side * 1.03, 3.16 - sag, a), (side * 1.03, 3.16, b), 0.44, 0.30)
-            a = b + inward * 0.06
-    dark.bar((0.35, 3.72, z0 + inward * 0.3), (0.35, 3.80, z0 + inward * 5.0), 0.16, 0.12)
-    dark.bar((-0.30, 3.74, z0 - inward * 0.2), (-0.30, 3.78, z0 + inward * 6.0), 0.09, 0.09)
-    inner.move(s0, matrix)
-    dark.move(s1, matrix)
+        a = lined + inward * (0.1 if side > 0 else 0.5)
+        n = 0
+        while (end - a) * inward > 1.5:
+            b = a + inward * 1.44
+            cy, rr = (min(intact.fuse_at(v)[0] for v in (a, b)), min(intact.fuse_at(v)[1] for v in (a, b)))
+            n += 1
+            if not (n == 2 and side < 0):
+                drop = 0.09 if n % 4 == 1 else 0.0
+                top = CY + cy + 1.36 * rr / R
+                x_out = math.sqrt(max(0.1, (rr - 0.18) ** 2 - (top - 0.42 - CY - cy) ** 2))
+                x_top = math.sqrt(max(0.1, (rr - 0.18) ** 2 - (top - CY - cy) ** 2))
+                prof = [(x_out, top - 0.44), (1.05, top - 0.50), (0.84, top - 0.42), (0.72, top - 0.26), (0.72, top - 0.10), (0.80, top), (x_top, top)]
+                tip = Matrix.Translation(Vector((0, -drop, 0))) if drop else Matrix.Identity(4)
+                rows = [[tip @ Vector((side * x, y, v)) for x, y in prof] for v in (a, b - inward * 0.02)]
+                mid = Vector((side * 1.1, top - 0.24, 0))
+                bins = rows
+                fresh = trim.mark()
+                trim.grid(rows, lambda i, j, c: (bins[i][j].z / 1.5, j / 6), out=lambda p: Vector((p.x - mid.x, p.y - mid.y, 0)), weld=True)
+                trim.crease(fresh)
+                for row, sgn in ((rows[0], -inward), (rows[1], inward)):
+                    q = list(row)
+                    if (q[1] - q[0]).cross(q[2] - q[0]).z * sgn < 0:
+                        q.reverse()
+                    trim.face(q, [(v.x, v.y) for v in q])
+                # 손잡이
+                m = (a + b) / 2
+                dark.bar((side * 0.712, top - 0.28 - drop, m - 0.07), (side * 0.712, top - 0.28 - drop, m + 0.07), 0.02, 0.05)
+            a = b + inward * 0.03
+
+    # 천장 가운데의 불 꺼진 등판과, 절단부에서 늘어진 배관
+    z = lined + inward * 0.3
+    while (end - z) * inward > 1.3:
+        cy, rr = intact.fuse_at(z + inward * 1.2)
+        y = CY + cy + rr - LINER - 0.05
+        dark.bar((0, y, z), (0, y, z + inward * 1.2), 0.40, 0.02)
+        trim.bar((0, y - 0.012, z + inward * 0.02), (0, y - 0.012, z + inward * 1.18), 0.34, 0.02)
+        z += inward * 1.32
+    dark.bar((0.35, 3.72, start + inward * 0.1), (0.35, 3.74, lined + inward * 0.5), 0.10, 0.08)
+    dark.bar((-0.30, 3.52, start - inward * 0.3), (-0.30, 3.76, lined + inward * 0.4), 0.06, 0.06)
+
+    # 좌석: 모두 기수를 본다. 절단부에 가까울수록 많이 부서졌다.
+    runs = {1: [], -1: []}
+    z = lined - inward * 0.2
+    n = 0
+    while (end - z) * inward > 0.75:
+        for side in (1, -1):
+            n += 1
+            near = max(0.0, 1 - abs(z - brk) / 6.0)
+            if any(side * x > 0 and abs(z - tz) < 0.95 for x, tz in taken) or half_at(z) < 1.28:
+                continue
+            runs[side].append(z)
+            if rng.random() < 0.08 + 0.22 * near:            # 바닥에서 뜯겨 통째로 앞으로 엎어진 좌석
+                seat_row(seat, trim, dark, side, z - 0.18, rng.uniform(-4, 30), rng.uniform(38, 62), rng)
+                continue
+            fold = rng.uniform(35, 72) if rng.random() < 0.16 + 0.3 * near else rng.uniform(-5, 4)
+            seat_row(seat, trim, dark, side, z + rng.uniform(-0.03, 0.03), fold, rng.uniform(-9, 9) * near, rng)
+        z += inward * SEAT_PITCH
+
+    # 좌석의 충돌. 줄 사이 틈에 몸이 끼지 않게 이어진 줄은 한 덩어리로 막는다. 높이는 팔걸이까지만 두어
+    # 좌석 너머의 물건을 겨눌 수 있게 한다(천장이 낮아 그 위로는 올라서지 못한다).
+    for side, zs_run in runs.items():
+        zs_run.sort()
+        while zs_run:
+            k = 1
+            while k < len(zs_run) and zs_run[k] - zs_run[k - 1] < SEAT_PITCH * 1.5:
+                k += 1
+            mid = side * (AISLE + 1.66) / 2
+            col.bar((mid, FLOOR_Y + 0.40, zs_run[0] - 0.40), (mid, FLOOR_Y + 0.40, zs_run[k - 1] + 0.30), 1.66 - AISLE, 0.80)
+            del zs_run[:k]
+
+    # 끊어진 바닥이 앞으로 꺾여 내려온 경사판. 바닥이 땅보다 0.95m 높아 이것이 없으면 점프로도 겨우 올라선다.
+    a, b = Vector((0, FLOOR_Y - 0.06, start + inward * 0.04)), Vector((0, 0.0, start - inward * 2.7))
+    col.bar(a, a.lerp(b, 1.3), 1.56, 0.12)                    # 충돌은 땅속까지 이어 끝에 턱이 생기지 않게 한다
+    torn_ramp(inner, dark, carpet, a, b)
+
+    # 끝 벽의 충돌
+    cy, rr = intact.fuse_at(end)
+    pts = [at(a_, rr - 0.05, end, cy) for a_ in ANGLES]
+    if (pts[1] - pts[0]).cross(pts[9] - pts[0]).z * -inward < 0:
+        pts.reverse()
+    col.face(pts, [(0, 0)] * len(pts))
+    col.move(col_mark, matrix)
+
+    # 끝 벽과 문
+    cy, rr = intact.fuse_at(end)
+    pts = [at(a, rr - 0.09, end, cy) for a in ANGLES]
+    if (pts[1] - pts[0]).cross(pts[9] - pts[0]).z * -inward < 0:
+        pts.reverse()
+    trim.face(pts, [(p.x / 1.5, p.y / 1.5) for p in pts])
+    z = end - inward * 0.02
+    top = FLOOR_Y + min(1.98, CY + cy + rr - 0.35 - FLOOR_Y)
+    dark.bar((0, FLOOR_Y, z), (0, top, z), 0.86, 0.04, up=Vector((0, 0, 1)))
+    trim.bar((0, FLOOR_Y + 0.03, z - inward * 0.015), (0, top - 0.03, z - inward * 0.015), 0.80, 0.05, up=Vector((0, 0, 1)))
+    dark.bar((0.27, FLOOR_Y + 0.98, z - inward * 0.05), (0.33, FLOOR_Y + 0.98, z - inward * 0.05), 0.05, 0.03)
+    for part, m in zip(parts, marks):
+        part.move(m, matrix)
 
 
 def scraps(hull, inner, rng):
@@ -448,7 +719,7 @@ def scraps(hull, inner, rng):
 
 def soot(rng):
     part = Build("airliner_soot")
-    for (cx, cy, cz, radius) in ((0.4, 0.015, 1.6, 4.4), (-3.6, 0.012, 4.6, 2.2), (-5.2, 0.018, -1.4, 3.0)):
+    for (cx, cy, cz, radius) in ((0.4, 0.015, 1.6, 4.4), (-4.5, 0.012, 4.6, 2.2), (-5.2, 0.018, -1.4, 3.0)):
         rim = [(cx + math.cos(math.tau * i / 20) * r, cz + math.sin(math.tau * i / 20) * r)
                for i in range(20) for r in (radius * rng.uniform(0.6, 1.3),)]
         for i in range(20):
@@ -468,36 +739,82 @@ def cockpit(window, matrix):
     window.move(start, matrix)
 
 
+def copy_solid(col, part, start):
+    """part에서 start 뒤에 더한 면을 그대로 충돌 쪽에 옮긴다."""
+    part.bm.verts.index_update()
+    twins = {}
+    for f in list(part.bm.faces):
+        if all(v.index >= start for v in f.verts):
+            for v in f.verts:
+                if v.index not in twins:
+                    twins[v.index] = col.bm.verts.new(v.co)
+            col.bm.faces.new([twins[v.index] for v in f.verts])
+
+
+def shell_solid(col, brk, inward, stops, end, matrix):
+    """걸어 들어가는 동체의 충돌 껍질. 바깥 면은 겉면, 안쪽 면은 벽판과 같은 자리이고 창은 막는다."""
+    line = TEARS[brk]
+    clear = (max(line) if inward > 0 else min(line)) + inward * 0.1
+
+    def rows(off, limit):
+        zs = [None, clear] + [z for z in stops if (z - clear) * inward > 0.2 and (limit - z) * inward > 0.05] + [limit]
+        out = []
+        for z in zs:
+            row = []
+            for j, a in enumerate(ANGLES):
+                zz = line[j] if z is None else z
+                cy, rr = intact.fuse_at(zz)
+                row.append(at(a, max(0.02, rr - off), zz, cy))
+            out.append(row)
+        return out
+
+    def outward_of(p):
+        return Vector((p.x, p.y - CY - intact.fuse_at(p.z)[0], 0))
+    start = col.mark()
+    skin_rows, liner = rows(0.0, stops[-1]), rows(LINER, end)
+    col.grid(skin_rows, lambda i, j, c: (0, 0), out=outward_of, weld=True)
+    col.grid(liner, lambda i, j, c: (0, 0), out=lambda p: -outward_of(p), weld=True)
+    n = len(ANGLES)
+    for j in range(n):                                       # 찢어진 끝의 두께
+        k = (j + 1) % n
+        q = [skin_rows[0][j], skin_rows[0][k], liner[0][k], liner[0][j]]
+        if (q[1] - q[0]).cross(q[2] - q[0]).z * inward > 0:
+            q.reverse()
+        col.face(q, [(0, 0)] * 4)
+    col.move(start, matrix)
+
+
 def build():
-    hull, dark, inner, window = (Build("airliner_" + n) for n in ("hull", "dark", "inner", "window"))
+    hull, dark, inner, window, trim, seat, carpet = (
+        Build("airliner_" + n) for n in ("hull", "dark", "inner", "window", "trim", "seat", "carpet"))
+    col = Build("airliner_col")                             # 눈에 안 보이는 충돌 모델. 따로 내보낸다
     rng = random.Random(78211)
     zs = stations(1.6, 20.95, skin.FRONT_WIN, [2.0, 2.4, 2.8, 14.6, 15.6, 16.0, 16.6, 17.4, 18.1, 18.7, 19.2, 19.65, 20.0, 20.3, 20.55, 20.75, 20.88])
     shell(hull, inner, window, rng, skin.FRONT, FRONT_BREAK, +1, zs, skin.FRONT_WIN, FRONT, 16.0)
     zs = stations(-17.2, -0.6, skin.REAR_WIN, [-1.0, -1.5, -2.0, -12.0, -13.0, -14.0, -15.0, -16.0, -16.6])
     shell(hull, inner, window, rng, skin.REAR, REAR_BREAK, -1, zs, skin.REAR_WIN, REAR, -13.0)
     cockpit(window, FRONT)
+    shell_solid(col, FRONT_BREAK, +1, [14.6, 15.6, 16.6, 17.4, 18.1, 18.7, 19.2, 19.65, 20.0, 20.3, 20.55, 20.75, 20.95], 16.0, FRONT)
+    shell_solid(col, REAR_BREAK, -1, [-6.0, -8.4, -10.8, -13.0, -15.0, -16.6, -17.2], REAR_WALL, REAR)
+    solid, bones = hull.mark(), dark.mark()
     wings(hull, dark, rng)
     tail(hull)
+    copy_solid(col, dark, bones)
     engine(hull, dark, Matrix.Translation(Vector((7.6, 1.02, 6.6))), False, rng)
-    engine(hull, dark, Matrix.Translation(Vector((-3.4, 0.95, 4.6))) @ Matrix.Rotation(math.radians(50.0), 4, "Y")
+    engine(hull, dark, Matrix.Translation(Vector((-4.3, 0.95, 4.6))) @ Matrix.Rotation(math.radians(50.0), 4, "Y")
            @ Matrix.Rotation(math.radians(8.0), 4, "Z"), True, rng)
-    cabin(inner, dark, FRONT_BREAK + 0.2, 16.6, FRONT, +1)
-    cabin(inner, dark, REAR_BREAK - 0.2, -10.4, REAR, -1)
+    copy_solid(col, hull, solid)
+    # 수거 물건 자리는 AirlinerWreck.BuildSalvagePoints와 같다(뒤쪽은 뒤쪽 동체 기준 좌표).
+    parts = (inner, dark, trim, seat, carpet)
+    cabin(parts, col, FRONT_BREAK, 16.0, skin.FRONT_WIN, FRONT, +1, ((-1.15, 11.0), (1.15, 6.0), (-1.40, 2.9), (-1.25, 5.6)))
+    cabin(parts, col, REAR_BREAK, REAR_WALL, skin.REAR_WIN, REAR, -1, ((1.10, -3.0), (-1.12, -9.0), (-1.15, -7.3), (1.25, -8.3)))
     scraps(hull, inner, rng)
-    # 기수와 객실을 나누는 벽, 꼬리 쪽 벽
-    for z, m, normal in ((16.0, FRONT, -1), (-13.0, REAR, 1)):
-        cy, r = intact.fuse_at(z)
-        pts = [m @ at(a, r - 0.09, z, cy) for a in ANGLES]
-        f = inner.face(pts, [(p.x / 2, p.y / 2) for p in pts])
-        f.normal_update()
-        if f.normal.z * normal < 0:
-            f.normal_flip()
-    return [p.finish() for p in (hull, dark, inner, window, soot(rng))]
+    return [p.finish() for p in (hull, dark, inner, window, soot(rng), trim, seat, carpet, col)]
 
 
 def main():
     mg.reset_scene()
-    objs = build()
+    *objs, solid = build()
     tris = {o.name: len(o.data.polygons) for o in objs}
     lo, hi = mg.union_bbox(objs)
     assert sum(tris.values()) <= TRI_LIMIT, tris
@@ -507,6 +824,10 @@ def main():
     mg.export_obj(objs, out)
     mg.inject_usemtl(out)
     print("OK tris", sum(tris.values()), tris, "lo", [round(v, 2) for v in lo], "hi", [round(v, 2) for v in hi])
+    out = os.path.join(mg.MODELS_DIR, "airliner_wreck_col.obj")
+    mg.export_obj([solid], out)
+    print("OK col tris", len(solid.data.polygons))
+    solid.hide_render = True
     return objs
 
 

@@ -40,6 +40,9 @@ namespace MakeGame.Systems
         /// 복원이 대표 뗏목에 귀속시킨다 - 뗏목이 한 대뿐이던 시절과 정확히 같은 동작이다.
         /// </summary>
         public string raftId;
+
+        /// <summary>뒤집힌 채 떠 있는가. 옛 저장에는 없어 false로 읽힌다.</summary>
+        public bool capsized;
     }
 
     /// <summary>
@@ -324,7 +327,7 @@ namespace MakeGame.Systems
         /// 지금 지형의 판 번호. **섬의 높이나 모양, 위치가 바뀌는 작업을 합칠 때마다 1씩 올린다**
         /// (색·재질·풀만 바뀌면 올리지 않는다). 올리면 그 전의 저장은 모두 이어할 수 없게 된다.
         /// </summary>
-        public const int CurrentTerrainVersion = 7;
+        public const int CurrentTerrainVersion = 10;
 
         // ── 본 엔딩 기록 ──────────────────────────────────────────────────────────────────
         // **맨 끝에 추가만 했다.** 이 필드가 없는 옛 세이브는 0으로 읽히고, 엔딩을 이미 본 저장이면
@@ -346,6 +349,69 @@ namespace MakeGame.Systems
         [Header("깊은 바다 난파선")]
         [Tooltip("손댄 수거 지점의 남은 개수(DeepWreckSpawner).")]
         public List<DeepWreckLootEntry> deepWreckLoot = new List<DeepWreckLootEntry>();
+
+        [Header("시작 비행기 잔해")]
+        [Tooltip("손댄 수거 지점의 남은 개수(AirlinerWreck).")]
+        public List<WreckLootEntry> wreckLoot = new List<WreckLootEntry>();
+
+        // **맨 끝에 추가만 했다.** 이 필드가 없는 옛 세이브는 빈 목록으로 읽히고, 그때는 모든 지점이 가득 찬 상태다.
+
+        [Header("해구")]
+        [Tooltip("손댄 발광석과 조개의 남은 개수(DeepTrench).")]
+        public List<DeepWreckLootEntry> trenchLoot = new List<DeepWreckLootEntry>();
+
+        [Header("들에 놓아둔 것")]
+        [Tooltip("통발과 새덫(FoodTrap).")]
+        public List<FoodTrapSaveEntry> foodTraps = new List<FoodTrapSaveEntry>();
+
+        [Tooltip("가방에서 내려놓은 물건(GroundBundle).")]
+        public List<FieldCargoSaveEntry> groundBundles = new List<FieldCargoSaveEntry>();
+
+        [Tooltip("끄는 궤짝(DragCrate).")]
+        public List<FieldCargoSaveEntry> dragCrates = new List<FieldCargoSaveEntry>();
+    }
+
+    /// <summary>내려놓은 꾸러미나 궤짝 하나. 배 위의 것은 잔잔할 때의 자리로 적는다(DeckSeat.SavePosition).</summary>
+    [System.Serializable]
+    public class FieldCargoSaveEntry
+    {
+        public float posX, posY, posZ, yaw;
+        public bool floating;
+        public bool onDeck;
+        [Tooltip("궤짝 등급. 꾸러미는 0.")]
+        public int tier;
+        public List<ChestItemSaveEntry> items = new List<ChestItemSaveEntry>();
+    }
+
+    /// <summary>통발이나 새덫 하나. kind = FoodTrapKind, depth = 놓은 자리의 물 깊이(m).</summary>
+    [System.Serializable]
+    public class FoodTrapSaveEntry
+    {
+        public int kind;
+        public float posX, posY, posZ, yaw;
+        public float depth;
+        public float progressSeconds;
+        public int caught;
+        public bool baited;
+    }
+
+    /// <summary>시작 비행기 잔해의 수거 지점 하나. point = 오브젝트 이름.</summary>
+    [System.Serializable]
+    public class WreckLootEntry
+    {
+        public string point;
+        public int remaining;
+
+        /// <summary>이 지점의 남은 개수. 적혀 있지 않으면 -1(손대지 않음).</summary>
+        public static int Find(List<WreckLootEntry> entries, string point)
+        {
+            for (int i = 0; entries != null && i < entries.Count; i++)
+            {
+                if (entries[i].point == point)
+                    return entries[i].remaining;
+            }
+            return -1;
+        }
     }
 
     /// <summary>깊은 난파선 수거 지점 하나. key = 섬 번호 x 100 + 지점 번호.</summary>
@@ -499,6 +565,9 @@ namespace MakeGame.Systems
         public int count = 1;
 
         public int remainingUses;
+
+        [Tooltip("넣을 때의 부패 경과 시간(초). 상자 안에서는 늘지 않는다.")]
+        public float spoilAgeSeconds;
 
         /// <summary>실제 개수. 0 이하는 1로 해석한다.</summary>
         public int Count => count > 0 ? count : 1;

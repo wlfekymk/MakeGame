@@ -893,7 +893,7 @@ namespace MakeGame.Systems
             for (int i = 0; i < rafts.Count; i++)
             {
                 RaftStructure raft = rafts[i];
-                if (raft == null || !raft.HasDeck)
+                if (raft == null || !raft.HasDeck || raft.IsCapsized)
                     continue;
 
                 Transform deckRoot = raft.DeckRoot;

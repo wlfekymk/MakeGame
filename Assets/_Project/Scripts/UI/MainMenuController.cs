@@ -26,7 +26,7 @@ namespace MakeGame.UI
     {
         // 예전 인스펙터 필드(gameTitle/gameSubtitle)는 씬에 옛 이름이 저장돼 있어 쓰지 않고 상수로 둔다.
         private const string TitleText = "LOST SURVIVOR";
-        private const string SubtitleText = "절해의 생존자";
+        private const string SubtitleText = "홀로 남은 섬";
 
         [Tooltip("시작 전 비활성화할 이동/시점 컨트롤러")]
         public PlayerController playerController;
@@ -58,7 +58,7 @@ namespace MakeGame.UI
         /// 없으므로 여기 한 곳에만 둔다(VERSION이 올라가면 이 값도 같이 올린다). PlayerSettings의
         /// bundleVersion이 VERSION과 동기화되어 있다면 Application.version으로 바꿔도 된다.
         /// </summary>
-        public const string DisplayVersion = "0.7.03";
+        public const string DisplayVersion = "0.8.02";
 
         // [슬롯 3개] 예전에는 저장 파일 이름("makegame_save.json")을 여기에 복사해 두고 직접 File.Exists로
         // 확인했다. 같은 문자열이 두 파일에 살아 있는 것은 이 프로젝트가 반복해서 낸 사고 유형이라,
@@ -211,7 +211,7 @@ namespace MakeGame.UI
 
         /// <summary>
         /// "이어하기" 버튼. 새 게임과 똑같이 게임을 시작한 뒤(시간·조작 복구) 곧바로 저장 파일을 불러온다.
-        /// SaveLoadController.Load()는 Time.timeScale에 의존하지 않지만, 불러온 뒤 바로 조작이 가능해야
+        /// SaveLoadController.LoadNewest()는 Time.timeScale에 의존하지 않지만, 불러온 뒤 바로 조작이 가능해야
         /// 하므로 순서는 반드시 "시작 → 불러오기"다.
         /// </summary>
         private void ContinueGame()
@@ -220,7 +220,7 @@ namespace MakeGame.UI
 
             var loader = ResolveSaveLoadController();
             if (loader != null)
-                loader.Load();
+                loader.LoadNewest();
             else
                 Debug.LogWarning("[MainMenuController] SaveLoadController를 찾지 못해 이어하기를 처리하지 못했습니다.");
         }

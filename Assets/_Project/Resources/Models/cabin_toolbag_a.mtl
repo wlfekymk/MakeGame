@@ -1,0 +1,10 @@
+newmtl bag_cloth
+Kd 0.8 0.8 0.8
+newmtl bag_band
+Kd 0.8 0.8 0.8
+newmtl tool_steel
+Kd 0.8 0.8 0.8
+newmtl tool_grip
+Kd 0.8 0.8 0.8
+newmtl tool_wire
+Kd 0.8 0.8 0.8

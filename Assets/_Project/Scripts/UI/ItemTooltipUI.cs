@@ -312,6 +312,9 @@ namespace MakeGame.UI
             if (data.thirstRestoreAmount > 0f)
                 AddLine($"갈증 +{data.thirstRestoreAmount:0.#}", 12, NeutralGray);
 
+            if (data.healthRestoreAmount > 0f)
+                AddLine($"체력 +{data.healthRestoreAmount:0.#}", 12, MedicGreen);
+
             if (data.curesBleeding)
                 AddLine("출혈 치료", 12, MedicGreen);
 

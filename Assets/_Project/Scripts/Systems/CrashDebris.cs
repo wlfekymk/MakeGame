@@ -5,7 +5,7 @@ using UnityEngine;
 namespace MakeGame.Systems
 {
     /// <summary>
-    /// 여객기 잔해 둘레에 흩어진 짐, 좌석, 파편. 겉모습 전용이라 충돌도 수색도 없고 저장하지 않는다.
+    /// 여객기 잔해 둘레에 흩어진 짐, 좌석, 파편. 뒤질 수 없고 저장하지 않는다. 얇은 외피 조각 말고는 몸이 부딪힌다.
     /// 자리는 고정된 수열과 실제 지면으로 정하므로(게임 난수 소비 없음) 섬 모양이 바뀌어도 땅 위에 놓인다.
     /// 잔해의 자식이라 월드를 다시 만들면 함께 사라지고, 오프닝이 잔해를 가리고 드러낼 때도 함께 움직인다.
     /// 플레이어가 그 자리에 건축물을 지으면 치운다.
@@ -62,7 +62,7 @@ namespace MakeGame.Systems
             public float radius;
         }
 
-        // 물건에는 충돌체가 없다. 짐승이 좌석이나 바퀴 속에 서지 않도록 놓인 자리를 알려 준다.
+        // 짐승이 좌석이나 바퀴 속에 서지 않도록 놓인 자리를 알려 준다.
         private static readonly List<Footprint> footprints = new List<Footprint>();
         private static CrashDebris footprintOwner;
         private static Vector2 footprintCenter;
@@ -253,6 +253,17 @@ namespace MakeGame.Systems
             for (int i = 0; i < palette.Length; i++)
                 materials[i] = ResourceVisualLibrary.GetMaterial(palette[i], kind.texture ?? "noise");
             ResourceVisualLibrary.BuildMultiPartVisual(piece.transform, kind.model, kind.merged, kind.parts, kind.meshes, materials);
+
+            // 얇은 외피 조각은 밟고 지나가고, 부피가 있는 물건은 막는다. 모서리에 걸리지 않게 보이는 크기보다 조금 작게 둔다.
+            if (kind.model != "crash_panel_a")
+            {
+                Bounds size = (kind.merged != null ? kind.merged : kind.meshes[0]).bounds;
+                for (int i = 1; kind.merged == null && i < kind.meshes.Length; i++)
+                    size.Encapsulate(kind.meshes[i].bounds);
+                var box = piece.AddComponent<BoxCollider>();
+                box.center = size.center;
+                box.size = size.size * 0.86f;
+            }
 
             // 멀리서는 그리지 않는다. 작은 가방은 약 40m, 외피 조각은 약 110m까지 보인다.
             var group = piece.AddComponent<LODGroup>();
