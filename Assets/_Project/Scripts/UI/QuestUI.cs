@@ -64,13 +64,6 @@ namespace MakeGame.UI
         /// <summary>묶음 표시 이름. QuestCategory의 정수값 순서와 반드시 일치해야 한다.</summary>
         private static readonly string[] CategoryNames = { "생존", "정착", "항해" };
 
-        /// <summary>
-        /// 창 위치를 세션 동안 기억한다. static인 이유: 이 컴포넌트는 씬 로드마다 새로 생성되므로
-        /// 인스턴스 필드에 두면 "새 게임/불러오기 후 창이 처음 자리로 돌아간다"(인벤토리와 같은 처리).
-        /// </summary>
-        private static bool hasSavedWindowPosition;
-        private static Vector2 savedWindowPosition;
-
         private QuestSystem questSystem;
 
         private RectTransform canvasRect;
@@ -195,13 +188,9 @@ namespace MakeGame.UI
             if (!open)
                 return;
 
-            if (hasSavedWindowPosition)
-                windowRt.anchoredPosition = savedWindowPosition;
-            else
-                windowRt.anchoredPosition = DefaultWindowPosition();
-
+            // 끌어 둔 자리(없으면 처음 자리)에 연다. 화면 크기가 바뀌었으면 손잡이가 안으로 다시 맞춘다.
             if (dragHandle != null)
-                dragHandle.ClampNow();
+                dragHandle.Place();
 
             // 창을 여는 순간의 값이 최신이어야 한다(폴링 주기 0.5초를 기다리지 않는다).
             if (questSystem != null)
@@ -246,11 +235,7 @@ namespace MakeGame.UI
             dragHandle = frame.drag;
             if (dragHandle != null)
             {
-                dragHandle.onMoved = position =>
-                {
-                    savedWindowPosition = position;
-                    hasSavedWindowPosition = true;
-                };
+                dragHandle.Remember(DefaultWindowPosition, FitToScreen);
             }
 
             BuildList();

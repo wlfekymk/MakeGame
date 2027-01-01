@@ -106,13 +106,6 @@ namespace MakeGame.UI
         private const string HexOk = "CCCCCC";
         private const string HexShort = "FF9E94";
 
-        /// <summary>
-        /// 창 위치를 세션 동안 기억한다. static인 이유는 인벤토리 창과 같다 - 이 컴포넌트는 씬 로드마다
-        /// 통째로 새로 생성되므로 인스턴스 필드에 두면 씬을 다시 불러올 때마다 처음 자리로 돌아간다.
-        /// </summary>
-        private static bool hasSavedWindowPosition;
-        private static Vector2 savedWindowPosition;
-
         // ── 대상 ────────────────────────────────────────────────────────────────
         private StorageChest chest;
         private bool chestSubscribed;
@@ -325,10 +318,9 @@ namespace MakeGame.UI
                 return;
             }
 
-            // 옮겨둔 자리를 복원하고, 해상도가 바뀌었을 경우를 대비해 화면 안으로 다시 맞춘다.
-            windowRt.anchoredPosition = hasSavedWindowPosition ? savedWindowPosition : DefaultWindowPosition();
+            // 끌어 둔 자리(없으면 처음 자리)에 연다. 화면 크기가 바뀌었으면 손잡이가 안으로 다시 맞춘다.
             if (dragHandle != null)
-                dragHandle.ClampNow();
+                dragHandle.Place();
 
             refreshTimer = RefreshInterval;
             RefreshAll();
@@ -497,11 +489,7 @@ namespace MakeGame.UI
 
             // 제목 표시줄이 곧 드래그 손잡이이자, CursorLockController가 "창이 열렸다"를 판정하는 근거다.
             dragHandle = frame.drag;
-            dragHandle.onMoved = position =>
-            {
-                savedWindowPosition = position;
-                hasSavedWindowPosition = true;
-            };
+            dragHandle.Remember(DefaultWindowPosition);
 
             chestCaption = CreateColumnCaption("ChestCaption", 0f, "상자");
             playerCaption = CreateColumnCaption("PlayerCaption", PanelWidth + PanelGap, "내 소지품");

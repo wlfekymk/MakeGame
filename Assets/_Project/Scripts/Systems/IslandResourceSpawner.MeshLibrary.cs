@@ -336,6 +336,9 @@ namespace MakeGame.Systems
         private static readonly Mesh[] bambooFarLeafMeshes = new Mesh[BambooModelResourcePaths.Length];
         private static int bambooModelProbeFrame = -1;
 
+        /// <summary>줄기 메시가 몇 번째 대나무 모델인지. 모르면 -1이다(그루터기를 고를 때 쓴다).</summary>
+        internal static int BambooVariantOf(Mesh culms) => culms != null ? System.Array.IndexOf(bambooCulmMeshes, culms) : -1;
+
         /// <summary>
         /// 목표 높이에 맞는 대나무 모델의 **공유 메시 두 장**(줄기 다발 / 잎)을 돌려준다.
         /// 하나도 못 찾으면 false이고, 그때 호출부는 예전 절차 포기(곁줄기 + 잎다발)로 돌아간다.

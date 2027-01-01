@@ -602,7 +602,7 @@ Shader "MG/Ocean"
                 float threshold = 1.0 - foamAmt;
                 float lace = saturate(fx.r * lerp(0.55, 1.0, fx.a) * (1.5 + 0.8 * crestSeed))
                     * smoothstep(threshold, threshold + lerp(0.22, 0.50, gentle), fx.g) * lerp(1.0, smoothstep(0.0, 0.45, foamAmt), gentle);
-                float foam = saturate(max(lace, foamAmt * foamAmt * foamAmt * 0.55));
+                float foam = saturate(max(lace, foamAmt * foamAmt * foamAmt * lerp(0.55, 0.08, gentle))); // 잔잔한 날에는 고른 띠 없이 무늬만 남긴다
 
                 // 물가는 부서지는 거품과 같은 실 무늬로 푼다. 흰 파도용 그림(꽉 찬 덩어리)을 쓰면 얕은 물 위에
                 // 흰 판이 떠 있는 것처럼 보였다. 크기와 방향이 다른 두 장을 겹쳐 두꺼운 곳과 얇은 곳을 만든다.
@@ -695,13 +695,17 @@ Shader "MG/Ocean"
                 UNITY_BRANCH
                 if (highSun > 0.001)
                 {
-                    float sparkle = MGSunSparkle(posXZ, pixelMeters, min(glow * 3.2, 0.5), t);
+                    // 눈앞의 물결은 면이 넓게 보여 점이 몰린다. 가까울수록 점을 줄이고 작게 한다.
+                    float farDots = smoothstep(5.0, 45.0, viewDist);
+                    float sparkle = MGSunSparkle(posXZ, pixelMeters * lerp(0.75, 1.0, farDots), min(glow * 3.2, lerp(0.14, 0.3, farDots)), t);
                     half3 white = dot(mainLight.color, half3(0.2126, 0.7152, 0.0722)) * half3(0.94, 1.0, 1.04);
                     glint = lerp(glint, white * ((glow * 0.16 + sparkle * 4.5) * (1.0 - 0.85 * saturate(_MG_RainIntensity))), highSun);
                 }
                 glint *= step(0.001, ndotl);
 
                 half3 foamColor = _FoamColor.rgb * (0.80 + 0.30 * fx.b) * (ambient + mainLight.color * (0.25 + 0.75 * ndotl));
+                // 남색 바다 위에서는 한낮의 햇빛 색도 크림색으로 읽힌다. 물가의 거품은 부서지는 파도 띠(MGShoreBreak)와 같아야 하므로 둔다.
+                foamColor = lerp(foamColor, dot(foamColor, half3(0.2126, 0.7152, 0.0722)) * half3(0.97, 1.0, 1.03), 0.85 * highSun * openSea);
 
                 half3 color;
                 half alpha;

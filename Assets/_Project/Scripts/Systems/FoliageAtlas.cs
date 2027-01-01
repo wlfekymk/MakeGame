@@ -58,7 +58,7 @@ namespace MakeGame.Systems
             material.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
 
             materials[key] = material;
-            SurfaceWetness.Register(material); // 값을 다 정한 뒤에 올려야 이 값이 "마른 값"이 된다
+            SurfaceWetness.Register(material, SurfaceWetness.LeafDarken); // 값을 다 정한 뒤에 올려야 이 값이 "마른 값"이 된다
             return material;
         }
     }

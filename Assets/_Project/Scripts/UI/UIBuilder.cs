@@ -367,6 +367,9 @@ namespace MakeGame.UI
         private static readonly System.Collections.Generic.List<Canvas> hudCanvases = new System.Collections.Generic.List<Canvas>();
         private static bool hudVisible = true;
 
+        /// <summary>플레이 중 표시가 켜져 있는지. 타이틀과 오프닝 동안에는 false다.</summary>
+        public static bool GameplayHudVisible => hudVisible;
+
         /// <summary>
         /// 플레이 중 표시(HUD, 지도, 창)를 한꺼번에 숨기거나 보인다. 숨긴 동안 새로 만들어진 캔버스도
         /// 숨은 채로 시작한다(HUD들의 Start 순서에 기대지 않는다). 오브젝트가 아니라 Canvas만 끈다.

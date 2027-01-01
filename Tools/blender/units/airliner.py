@@ -299,13 +299,18 @@ def stations(lo, hi, wins, extra):
 
 
 # ── 날개, 꼬리, 엔진 ──────────────────────────────────────────────────────────
+# 두께 1, 시위 1의 날개 단면(앞전 0 → 뒷전 1, 위쪽 먼저).
+AIRFOIL = [(0.0, 0.0), (0.03, 0.26), (0.12, 0.46), (0.30, 0.54), (0.55, 0.42), (0.80, 0.20), (1.0, 0.03),
+           (1.0, -0.03), (0.80, -0.12), (0.55, -0.26), (0.30, -0.36), (0.12, -0.32), (0.03, -0.18)]
+
+
 def airfoil(part, stations, uv, vertical=False, open_root=False):
-    """airliner_intact.wing과 같은 단면. stations = (뻗은 거리, 높이, 앞전 z, 시위, 두께)."""
+    """stations = (뻗은 거리, 높이, 앞전 z, 시위, 두께)."""
     rows = []
     for span, height, lead, chord, thick in stations:
         rows.append([Vector((t * thick, span, lead - c * chord)) if vertical else Vector((span, height + t * thick, lead - c * chord))
-                     for c, t in intact.AIRFOIL])
-    n = len(intact.AIRFOIL)
+                     for c, t in AIRFOIL])
+    n = len(AIRFOIL)
     start = part.mark()
     vs = [[part.bm.verts.new(p) for p in row] for row in rows]
     faces = []
@@ -313,14 +318,14 @@ def airfoil(part, stations, uv, vertical=False, open_root=False):
         for i in range(n):
             k = (i + 1) % n
             f = part.bm.faces.new((a[i], a[k], b[k], b[i]))
-            ci, ck = intact.AIRFOIL[i][0], intact.AIRFOIL[k][0]
+            ci, ck = AIRFOIL[i][0], AIRFOIL[k][0]
             for loop, val in zip(f.loops, (uv(sa, ci), uv(sa, ck), uv(sb, ck), uv(sb, ci))):
                 loop[part.uv].uv = val
             f.smooth = True
             faces.append(f)
     for loop, st in ((vs[0], stations[0]), (vs[-1], stations[-1])):
         f = part.bm.faces.new(loop)
-        for lp, (c, _) in zip(f.loops, intact.AIRFOIL):
+        for lp, (c, _) in zip(f.loops, AIRFOIL):
             lp[part.uv].uv = uv(st, c)
         faces.append(f)
     bmesh.ops.recalc_face_normals(part.bm, faces=faces)
@@ -348,7 +353,7 @@ def wings(hull, dark, rng):
     start = airfoil(hull, [(0.2, 0.36, 2.6, 5.0, 0.62), (4.0, 0.30, 1.75, 3.95, 0.52), (7.6, 0.25, 0.95, 3.0, 0.40), (10.6, 0.20, 0.4, 2.3, 0.28)],
                     wing_uv(0.2, 10.6))
     hull.bm.verts.ensure_lookup_table()
-    for v in hull.bm.verts[start:start + len(intact.AIRFOIL)]:
+    for v in hull.bm.verts[start:start + len(AIRFOIL)]:
         v.co.x += rng.uniform(-0.55, 0.75)
     hull.move(start, lay)
     start = dark.mark()

@@ -7,9 +7,15 @@ Kd 0.8 0.8 0.8
 newmtl intact_dark
 Kd 0.8 0.8 0.8
 
-newmtl intact_stripe
+newmtl intact_window
 Kd 0.8 0.8 0.8
 
-newmtl intact_window
+newmtl intact_red
+Kd 0.8 0.8 0.8
+
+newmtl intact_green
+Kd 0.8 0.8 0.8
+
+newmtl intact_white
 Kd 0.8 0.8 0.8
 

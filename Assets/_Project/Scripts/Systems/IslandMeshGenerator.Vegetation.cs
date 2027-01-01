@@ -2289,7 +2289,7 @@ namespace MakeGame.Systems
             foliageMaterials[source] = material;
 
             // 비 젖음 명부는 값을 다 정한 뒤에 올린다(등록 시점의 값이 "마른 값"이 된다).
-            SurfaceWetness.Register(material);
+            SurfaceWetness.Register(material, SurfaceWetness.LeafDarken);
             return material;
         }
 

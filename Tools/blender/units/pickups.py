@@ -29,10 +29,11 @@ def wave(rng, b, count, rough):
 def coconut(path, seed, width, tilt):
     """열매 하나를 쓴다. 긴 축은 x이고, 꼭지가 +x쪽으로 tilt도만큼 들린다."""
     rng = np.random.default_rng(seed)
-    sides, rings = 22, 14
+    sides, rings = 28, 16
     around = 2 * np.pi * np.arange(sides + 1) / sides
     around[-1] = 0
     dent, lean = rng.uniform(0, 6.28, 2)
+    lean = lean * 0.1 - 0.3          # 세 모 가운데 둘이 땅을 짚고 눕는다(모 하나로 서면 팽이처럼 보인다)
     pts, uv, faces = [], [], []
 
     def radius(t, b):
@@ -120,6 +121,9 @@ def coconut(path, seed, width, tilt):
         np.add.at(total, inverse.ravel(), n[start:stop])
         n[start:stop] = total[inverse.ravel()]
     n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
+    # 아랫면은 땅에서 되비친 빛을 받는다. 게임에는 그 빛이 없어 새까매지므로 아래를 보는 노멀을 옆으로 눕힌다.
+    n[:, 1] = np.where(n[:, 1] < 0, n[:, 1] * 0.35, n[:, 1])
+    n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
     with open(path, 'w', newline='\n') as out:
         out.write('# pickups.py\no %s\n' % os.path.basename(path)[:-4])
         for row in v:
@@ -162,6 +166,11 @@ def picture(folder):
     c = c * (1 + 0.075 * strand + 0.085 * thread + 0.05 * fine - 0.35 * scar)[..., None]
     shade = smooth(0.10, 0.0, v) * 0.35 + smooth(0.79, BODY, v) * 0.40              # 뾰족한 끝과 받침 밑은 어둡다
     c = c * (1 - shade)[..., None]
+    # 누운 열매의 아래쪽(둘레의 가운데)은 모래가 묻고 모래빛이 비쳐 밝은 갈색이다.
+    u = (np.arange(W)[None, :] + 0.5) / W
+    under = smooth(0.21, 0.03, np.abs(u - 0.5) + 0.02 * broad + 0.012 * strand)[..., None]
+    dusty = c * 1.35 + np.array((0.075, 0.055, 0.035))
+    c = c * (1 - under) + dusty * under
     cap = (v > BODY + 0.005).astype(float)[..., None]
     sepal = mix((0.40, 0.325, 0.235), (0.235, 0.18, 0.13), np.clip(0.5 + 0.3 * noise(rng, 1.2, 3.0, 0.5, 2), 0, 1))
     c = c * (1 - cap) + sepal * (1 + 0.08 * thread)[..., None] * cap

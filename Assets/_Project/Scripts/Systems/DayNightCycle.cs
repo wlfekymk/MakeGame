@@ -170,7 +170,7 @@ namespace MakeGame.Systems
         public Color nightAmbientGround = new Color(0.10f, 0.125f, 0.18f);
 
         [Tooltip("비가 올 때 환경광이 섞여 들어갈 색(채도 빠진 차가운 회색). 젖은 날의 흐린 빛을 만든다.")]
-        public Color rainAmbientTint = new Color(0.38f, 0.42f, 0.46f);
+        public Color rainAmbientTint = new Color(0.50f, 0.55f, 0.58f);
 
         [Tooltip("비 오는 밤의 안개색. 낮에는 WeatherSystem.rainFogColor를 쓰고 해가 지면서 이 색으로 넘어간다.")]
         public Color rainNightFogColor = new Color(0.19f, 0.235f, 0.32f);
@@ -700,12 +700,12 @@ namespace MakeGame.Systems
             equator = Color.Lerp(equator, rainAmbientTint, rainBlend);
             ground = Color.Lerp(ground, rainAmbientTint, rainBlend);
 
-            // 비가 오면 태양광과 같은 비율로 환경광도 함께 죽인다. 다만 환경광까지 rainDimFactor를
-            // 그대로 곱하면 낮인데도 시야가 지나치게 어두워지므로 절반만 적용한다.
+            // 낮의 비구름은 햇빛을 막는 대신 하늘 전체를 고른 등으로 만든다. 환경광까지 줄이면 해가 닿지 않는 숲이
+            // 한낮에도 밤처럼 검어지므로(0.9.00의 34번) 맑은 날보다 조금 높게 둔다. 어둑함은 줄어든 햇빛이 맡는다.
             // 밤에는 거꾸로 조금 올린다. 두꺼운 구름이 희미한 빛을 고루 흩어 놓아 발밑과 나무 윤곽은 읽혀야 한다.
             float ambientRainMultiplier = Mathf.Lerp(
-                Mathf.Lerp(1f, 1.25f, Mathf.Clamp01((1f - rainMultiplier) * 2f)),
-                Mathf.Lerp(1f, rainMultiplier, 0.5f), RainDaylight01);
+                Mathf.Lerp(1f, 1.4f, Mathf.Clamp01((1f - rainMultiplier) * 2f)),
+                Mathf.Lerp(1f, 1.05f, Mathf.Clamp01((1f - rainMultiplier) * 2f)), RainDaylight01);
 
             // 하늘빛은 동굴 안에도 똑같이 들어온다. 굴 바위는 스스로 줄이지만 손과 지은 물건은 그러지 못하므로
             // 안으로 들어온 만큼 전체를 줄이고, 굴 바위에는 줄인 만큼 되돌려 준다(_MG_CaveSkyGain).

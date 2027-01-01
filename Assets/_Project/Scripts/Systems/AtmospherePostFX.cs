@@ -105,6 +105,12 @@ namespace MakeGame.Systems
         [Tooltip("동굴 깊은 곳에서 더하는 노출(EV). 어둠에 눈이 익는 정도다.")]
         public float caveExposure = 0.8f;
 
+        [Tooltip("비가 가장 셀 때 더하는 노출(EV). 눈이 흐린 빛에 익는 만큼이다. 낮의 값이고 밤에는 rainNightExposure를 쓴다.")]
+        public float rainDayExposure = 0.35f;
+
+        [Tooltip("비 오는 밤에 더하는 노출(EV). 숲길의 윤곽이 읽힐 만큼만 올린다.")]
+        public float rainNightExposure = 0.25f;
+
         [Tooltip("번개 섬광이 안개색을 섬광색 쪽으로 미는 최대 비율. 원경의 빗줄기 벽이 함께 번쩍인다.")]
         [Range(0f, 1f)]
         public float flashFogBrighten = 0.5f;
@@ -345,7 +351,7 @@ namespace MakeGame.Systems
             // 섬광 세기는 StormEffects가 **Update에서** 갱신하므로 여기서 읽어도 이번 프레임 값이다.
             float flash = underwater ? 0f : Mathf.Clamp01(StormEffects.FlashIntensity01);
 
-            ApplyStormPostProcessing(rain, flash);
+            ApplyStormPostProcessing(rain, flash, underwater);
 
             if (!underwater)
                 ApplyStormFog(rain, flash);
@@ -358,14 +364,16 @@ namespace MakeGame.Systems
         ///  · 비네트/채도: 강우에 정비례. Update가 매 프레임 자기 값을 다시 쓰므로, 여기서 더한 값은
         ///    다음 프레임 Update에서 자동으로 원복된다(래치되는 상태가 없다).
         /// </summary>
-        private void ApplyStormPostProcessing(float rain, float flash)
+        private void ApplyStormPostProcessing(float rain, float flash, bool underwater)
         {
             if (colorAdjustments != null)
             {
                 // 어두운 굴에 들어가면 눈이 천천히 익는다. 바깥은 그만큼 눈부시게 보인다.
                 colorAdjustments.postExposure.Override(baseExposure + flash * flashPostExposure
                     + blastExposure * BlastEffect.Flash01
-                    + caveExposure * IslandAmbience.CaveLevel);
+                    + caveExposure * IslandAmbience.CaveLevel
+                    + (underwater ? 0f : rain) * (1f - IslandAmbience.CaveLevel)
+                    * Mathf.Lerp(rainNightExposure, rainDayExposure, DayNightCycle.RainDaylight01));
                 colorAdjustments.saturation.Override(saturation - rainSaturationDrop * rain);
             }
 

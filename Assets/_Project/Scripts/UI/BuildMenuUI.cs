@@ -110,10 +110,6 @@ namespace MakeGame.UI
         private static readonly Color NeutralGray = new Color(0.82f, 0.82f, 0.82f, 1f);
         private static readonly Color HintGray = new Color(1f, 1f, 1f, 0.62f);
 
-        /// <summary>창 위치를 세션 동안 기억한다(씬 로드마다 새로 생성되므로 static이어야 한다).</summary>
-        private static bool hasSavedWindowPosition;
-        private static Vector2 savedWindowPosition;
-
         /// <summary>핫바 칸 하나가 들고 있는 화면 부품.</summary>
         private class BuildSlot
         {
@@ -325,8 +321,9 @@ namespace MakeGame.UI
             if (!open)
                 return;
 
-            windowRt.anchoredPosition = hasSavedWindowPosition ? savedWindowPosition : DefaultWindowPosition();
-            dragHandle?.ClampNow();
+            // 끌어 둔 자리(없으면 처음 자리)에 연다. 화면 크기가 바뀌었으면 손잡이가 안으로 다시 맞춘다.
+            if (dragHandle != null)
+                dragHandle.Place();
 
             RefreshSlots();
             RefreshStatus();
@@ -367,11 +364,7 @@ namespace MakeGame.UI
             statusLabel = frame.status;
 
             dragHandle = frame.drag;
-            dragHandle.onMoved = position =>
-            {
-                savedWindowPosition = position;
-                hasSavedWindowPosition = true;
-            };
+            dragHandle.Remember(DefaultWindowPosition);
 
             RectTransform grid = UIBuilder.CreateSlotGrid(body, "PieceGrid", SlotTypes.Length, SlotSize, SlotSpacing, GridTop);
             grid.GetComponent<GridLayoutGroup>().cellSize = new Vector2(SlotSize, SlotHeight);

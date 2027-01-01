@@ -54,6 +54,7 @@ namespace MakeGame.UI
         private Button difficultyButton;
         private Text difficultyLabel;
         private Text graphicsLabel;
+        private Text forageHintLabel;
 
         // 세이브 슬롯 선택(플레이 중 F5/F9가 어느 슬롯에 걸리는지를 여기서 바꾼다).
         private Button[] slotButtons;
@@ -232,7 +233,7 @@ namespace MakeGame.UI
             sensitivitySlider.gameObject.AddComponent<LayoutElement>().minHeight = 24f;
             sensitivitySlider.onValueChanged.AddListener(OnSensitivitySliderChanged);
 
-            // ── Y축 반전 · 난이도 · 그래픽 (버튼 세 개를 한 줄에) ─────────────────────────────────────
+            // ── Y축 반전 · 난이도 · 그래픽 · 채집 표시 (버튼 네 개를 한 줄에) ─────────────────────────────────────
             var optionRow = CreateRow(box, "OptionRow", 34f);
 
             invertYButton = UIBuilder.CreateButton(optionRow, "InvertYButton", "", ToggleInvertY);
@@ -248,6 +249,10 @@ namespace MakeGame.UI
             graphicsLabel = UIBuilder.CreateButton(optionRow, "GraphicsButton", "", ToggleGraphics).GetComponentInChildren<Text>();
             if (graphicsLabel != null)
                 graphicsLabel.fontSize = 14;
+
+            forageHintLabel = UIBuilder.CreateButton(optionRow, "ForageHintButton", "", ToggleForageHint).GetComponentInChildren<Text>();
+            if (forageHintLabel != null)
+                forageHintLabel.fontSize = 14;
 
             // ── 세이브 슬롯 ────────────────────────────────────────────────────────────────
             // 플레이 중에도 바꿀 수 있어야 한다 - F5/F9가 어느 슬롯에 걸리는지가 이 값이다.
@@ -353,7 +358,14 @@ namespace MakeGame.UI
             RefreshOptionLabels();
         }
 
-        /// <summary>Y축 반전/난이도/그래픽 버튼의 글자를 현재 값으로 다시 쓴다.</summary>
+        /// <summary>가까운 채집물의 은은한 빛을 켜고 끈다.</summary>
+        private void ToggleForageHint()
+        {
+            GameSettings.ForageHint = !GameSettings.ForageHint;
+            RefreshOptionLabels();
+        }
+
+        /// <summary>Y축 반전/난이도/그래픽/채집 표시 버튼의 글자를 현재 값으로 다시 쓴다.</summary>
         private void RefreshOptionLabels()
         {
             if (invertYLabel != null)
@@ -364,6 +376,9 @@ namespace MakeGame.UI
 
             if (graphicsLabel != null)
                 graphicsLabel.text = GameSettings.Graphics == GraphicsQuality.Low ? "그래픽: 낮음" : "그래픽: 높음";
+
+            if (forageHintLabel != null)
+                forageHintLabel.text = GameSettings.ForageHint ? "채집 표시: 켜짐" : "채집 표시: 꺼짐";
         }
 
         /// <summary>

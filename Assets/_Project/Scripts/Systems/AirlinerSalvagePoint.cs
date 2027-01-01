@@ -49,6 +49,15 @@ namespace MakeGame.Systems
         /// <summary>아직 수거로 얻을 부품이 남아 있는가(수거 전이면 true). InteractionPromptUI가 쓴다.</summary>
         public bool HasLoot => pendingLoot == null || pendingLoot.Count > 0;
 
+        private static readonly List<AirlinerSalvagePoint> active = new List<AirlinerSalvagePoint>();
+
+        /// <summary>지금 세상에 있는 수거 지점(채집 표시용).</summary>
+        internal static IReadOnlyList<AirlinerSalvagePoint> Active => active;
+
+        private void OnEnable() => active.Add(this);
+
+        private void OnDisable() => active.Remove(this);
+
         /// <summary>남은 개수. 아직 손대지 않았으면 -1.</summary>
         public int RemainingCount => pendingLoot == null ? -1 : pendingLoot.Count;
 

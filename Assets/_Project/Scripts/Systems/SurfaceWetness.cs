@@ -34,6 +34,12 @@ namespace MakeGame.Systems
         private const float WetDarken = 0.70f;
 
         /// <summary>
+        /// 잎의 값. 물이 스며들지 않고 겉에 맺히므로 나무나 모래처럼 어두워지지 않고 윤기만 돈다.
+        /// 0.70을 그대로 쓰면 비 오는 숲이 통째로 검어진다.
+        /// </summary>
+        public const float LeafDarken = 0.90f;
+
+        /// <summary>
         /// 완전히 젖었을 때의 매끈함. 마른 값(보통 0.1 안팎)에서 여기까지 올라간다.
         /// 0.78에서는 나무줄기와 바위가 플라스틱처럼 번들거렸다. 0.50이면 낮은 각도에서만 은은하게 비친다.
         /// 지형은 MGTerrain이 이 값을 받아 더 낮추고, 웅덩이만 따로 매끈하게 한다.
@@ -56,6 +62,7 @@ namespace MakeGame.Systems
             public Color dryColor;
             public float drySmoothness;
             public bool hasSmoothness;
+            public float darken;
         }
 
         private static readonly List<Entry> entries = new List<Entry>();
@@ -98,9 +105,9 @@ namespace MakeGame.Systems
         /// <summary>
         /// 머티리얼을 젖음 명부에 올린다. **마른 값을 만든 직후에 부를 것** - 이미 젖음이 적용된
         /// 뒤에 부르면 그 젖은 값이 "마른 값"으로 굳어 비가 그쳐도 안 마른다.
-        /// 같은 머티리얼을 두 번 올려도 안전하다(무시한다).
+        /// 같은 머티리얼을 두 번 올려도 안전하다(무시한다). darken = 흠뻑 젖었을 때 색에 곱할 값(잎은 LeafDarken).
         /// </summary>
-        public static void Register(Material material)
+        public static void Register(Material material, float darken = WetDarken)
         {
             if (material == null)
                 return;
@@ -113,6 +120,7 @@ namespace MakeGame.Systems
                 material = material,
                 dryColor = material.color,
                 hasSmoothness = material.HasProperty("_Smoothness"),
+                darken = darken,
             };
             entry.drySmoothness = entry.hasSmoothness ? material.GetFloat("_Smoothness") : 0f;
 
@@ -220,7 +228,7 @@ namespace MakeGame.Systems
                 wetness = 0f;
 
             Color dry = entry.dryColor;
-            float darken = Mathf.Lerp(1f, WetDarken, wetness);
+            float darken = Mathf.Lerp(1f, entry.darken, wetness);
 
             // ★ 알파는 **지금 값을 그대로 유지한다.** 등록 시점의 dry.a를 다시 써 넣으면 안 된다 -
             //   건축 미리보기 고스트는 CreateColorMaterial(= 등록) 직후에 알파를 0.38로 낮추므로,

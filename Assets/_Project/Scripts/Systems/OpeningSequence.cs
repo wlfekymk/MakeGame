@@ -26,7 +26,7 @@ namespace MakeGame.Systems
 
         private const string PlaneModelPath = "Models/airliner_intact_a";
         private static readonly string[] PlaneParts =
-            { "intact_hull", "intact_metal", "intact_dark", "intact_stripe", "intact_window" };
+            { "intact_hull", "intact_metal", "intact_dark", "intact_window", "intact_red", "intact_green", "intact_white" };
 
         /// <summary>
         /// 잔해 원점에서 앞쪽 동체의 중심까지(airliner.py의 AlignOffset과 바닥 높이). x의 부호는 모델을
@@ -72,6 +72,7 @@ namespace MakeGame.Systems
         private Transform stage;
         private Transform plane;
         private readonly List<Material> planeMaterials = new List<Material>();
+        private readonly List<Texture2D> planeTextures = new List<Texture2D>();
         private OpeningEffects effects;
         private OpeningStorm storm;
         private OpeningOverlay overlay;
@@ -131,6 +132,8 @@ namespace MakeGame.Systems
             effects?.Release();
             if (stage != null)
                 Destroy(stage.gameObject);
+            foreach (Texture2D texture in planeTextures)
+                Resources.UnloadAsset(texture);
         }
 
         /// <summary>다음 씬의 등록을 지우지 않도록 내가 건 것일 때만 푼다.</summary>
@@ -354,14 +357,25 @@ namespace MakeGame.Systems
 
             plane = new GameObject("OpeningPlane").transform;
             plane.SetParent(stage, false);
-            // 색은 해변 잔해(AirlinerWreck)와 같다. 날고 있는 동안은 도장이 살아 있어 더 매끈하다.
+            // 겉면은 해변 잔해(AirlinerWreck)와 같은 도장의 새 비행기 그림이다. 날고 있는 동안은 더 매끈하다.
+            Material hull = PlaneMaterial(Color.white, 0.55f, 0f);
+            hull.SetTexture("_BaseMap", LoadSkin("airliner_clean"));
+            Texture2D bumps = LoadSkin("airliner_clean_n");
+            if (bumps != null)
+            {
+                hull.SetTexture("_BumpMap", bumps);
+                hull.EnableKeyword("_NORMALMAP");
+            }
+
             var materials = new[]
             {
-                PlaneMaterial(new Color(0.92f, 0.93f, 0.94f), 0.62f, 0f),
-                PlaneMaterial(new Color(0.62f, 0.64f, 0.67f), 0.70f, 0.75f),
-                PlaneMaterial(new Color(0.10f, 0.11f, 0.12f), 0.35f, 0f),
-                PlaneMaterial(new Color(0.68f, 0.13f, 0.11f), 0.62f, 0f),
-                PlaneMaterial(new Color(0.03f, 0.04f, 0.06f), 0.90f, 0f),
+                hull,
+                PlaneMaterial(new Color(0.72f, 0.73f, 0.75f), 0.68f, 0.8f),
+                PlaneMaterial(new Color(0.13f, 0.14f, 0.15f), 0.35f, 0f),
+                PlaneMaterial(new Color(0.04f, 0.05f, 0.07f), 0.90f, 0f),
+                LampMaterial(new Color(1f, 0.10f, 0.05f)),
+                LampMaterial(new Color(0.08f, 1f, 0.25f)),
+                LampMaterial(new Color(1f, 0.96f, 0.86f)),
             };
             ResourceVisualLibrary.BuildMultiPartVisual(plane, "opening_plane_body", merged, PlaneParts, parts, materials);
             return true;
@@ -374,6 +388,24 @@ namespace MakeGame.Systems
             material.SetFloat("_Metallic", metallic);
             planeMaterials.Add(material);
             return material;
+        }
+
+        /// <summary>스스로 빛나는 등. SetColor는 1보다 큰 값을 더 키우므로 SetVector로 넣는다.</summary>
+        private Material LampMaterial(Color color)
+        {
+            Material material = PlaneMaterial(color, 0.5f, 0f);
+            material.EnableKeyword("_EMISSION");
+            material.SetVector("_EmissionColor", color.linear * 4f);
+            return material;
+        }
+
+        /// <summary>오프닝에서만 쓰는 큰 그림이라, 끝나면 내릴 수 있게 적어 둔다.</summary>
+        private Texture2D LoadSkin(string name)
+        {
+            var texture = Resources.Load<Texture2D>("Textures/" + name);
+            if (texture != null)
+                planeTextures.Add(texture);
+            return texture;
         }
 
         private AudioSource AddSource(string clip, bool loop)

@@ -41,6 +41,7 @@ namespace MakeGame.Systems
         private const string DifficultyKey = "MakeGame_Difficulty";
         private const string SaveSlotKey = "MakeGame_SaveSlot";
         private const string GraphicsKey = "MakeGame_Graphics";
+        private const string ForageHintKey = "MakeGame_ForageHint";
 
         /// <summary>감도 슬라이더의 하한. 0에 닿으면 시야가 아예 안 돌아 "고장"으로 보이므로 0으로 두지 않는다.</summary>
         public const float MinMouseSensitivity = 0.3f;
@@ -68,6 +69,7 @@ namespace MakeGame.Systems
         private static GameDifficulty difficulty = GameDifficulty.Normal;
         private static int saveSlot = 1;
         private static GraphicsQuality graphics = GraphicsQuality.High;
+        private static bool forageHint = true;
 
         /// <summary>
         /// [R1 규약] 도메인 리로드를 끈 에디터에서 이전 플레이 세션의 캐시/구독자가 남지 않게 리셋한다.
@@ -82,6 +84,7 @@ namespace MakeGame.Systems
             difficulty = GameDifficulty.Normal;
             saveSlot = 1;
             graphics = GraphicsQuality.High;
+            forageHint = true;
             Changed = null;
         }
 
@@ -110,6 +113,8 @@ namespace MakeGame.Systems
 
             if (PlayerPrefs.GetInt(GraphicsKey, 0) == (int)GraphicsQuality.Low)
                 graphics = GraphicsQuality.Low;
+
+            forageHint = PlayerPrefs.GetInt(ForageHintKey, 1) != 0;
         }
 
         /// <summary>
@@ -225,6 +230,27 @@ namespace MakeGame.Systems
 
                 graphics = value;
                 PlayerPrefs.SetInt(GraphicsKey, (int)value);
+                PlayerPrefs.Save();
+                Changed?.Invoke();
+            }
+        }
+
+        /// <summary>가까운 채집물을 은은하게 빛내 보일지(ForageHint). 기본은 켜짐.</summary>
+        public static bool ForageHint
+        {
+            get
+            {
+                EnsureLoaded();
+                return forageHint;
+            }
+            set
+            {
+                EnsureLoaded();
+                if (forageHint == value)
+                    return;
+
+                forageHint = value;
+                PlayerPrefs.SetInt(ForageHintKey, value ? 1 : 0);
                 PlayerPrefs.Save();
                 Changed?.Invoke();
             }

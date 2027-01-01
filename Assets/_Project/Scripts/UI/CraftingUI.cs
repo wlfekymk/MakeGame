@@ -62,7 +62,7 @@ namespace MakeGame.UI
         private const float InfoRowHeight = 26f;
         private const float FooterButtonHeight = 28f;
         private const float HintHeight = 16f;
-        private const float SkillChipWidth = 150f;
+        private const float SkillChipWidth = 120f;
 
         /// <summary>왼쪽 격자 단의 폭. 인벤토리와 같은 6열에 같은 칸이라 두 창의 칸이 같은 크기로 보인다.</summary>
         private const float GridWidth = Columns * SlotSize + (Columns - 1) * SlotSpacing;
@@ -130,14 +130,6 @@ namespace MakeGame.UI
 
         private static readonly Color SlotSelectedOutline = new Color(0.31f, 0.659f, 0.478f, 1f);
 
-        /// <summary>
-        /// 창 위치를 세션 동안 기억한다. static인 이유는 인벤토리와 같다 - 이 컴포넌트는 씬에 배치돼
-        /// 있어 씬을 다시 로드하면 통째로 새로 생성되고, 인스턴스 필드에 두면 "새 게임/불러오기 후
-        /// 창이 처음 자리로 돌아간다". 세이브 파일에는 쓰지 않는다.
-        /// </summary>
-        private static bool hasSavedWindowPosition;
-        private static Vector2 savedWindowPosition;
-
         /// <summary>제작법 하나의 표시 상태. 화면에 그릴 값과 정렬 키를 함께 들고 있다.</summary>
         private class RecipeEntry
         {
@@ -166,6 +158,9 @@ namespace MakeGame.UI
 
             /// <summary>정렬 키. 0 = 지금 만들 수 있다 · 1 = 재료 부족 · 2 = 기술 레벨 부족 · 3 = 제작대 없음 · 4 = 감춤.</summary>
             public int sortKey;
+
+            /// <summary>제작법 목록에서의 처음 순서. 정렬의 마지막 동점을 가른다.</summary>
+            public int order;
         }
 
         /// <summary>격자 칸 하나. 화면 부품(UIBuilder가 만든다)과 "지금 무엇을 보여주는지" 캐시.</summary>
@@ -260,8 +255,61 @@ namespace MakeGame.UI
             if (categoryCompare != 0)
                 return categoryCompare;
 
-            return string.Compare(a.displayName, b.displayName, StringComparison.CurrentCulture);
+            return CompareByName(a, b);
         };
+
+        // 정렬 기준. 순서가 SortNames와 같고, 고른 번호가 PlayerPrefs에 남는다.
+        private static readonly string[] SortNames = { "제작 가능", "종류", "이름", "기술 레벨" };
+        private SortStrip sortStrip;
+
+        private static readonly Comparison<RecipeEntry> CategoryOrder = (a, b) =>
+        {
+            int compare = a.hidden.CompareTo(b.hidden); // 감춘 제작법은 어떤 기준에서도 맨 뒤(빈칸이 끝에만 생기게)
+            if (compare == 0)
+                compare = a.category.CompareTo(b.category);
+            return compare != 0 ? compare : CompareByName(a, b);
+        };
+
+        private static readonly Comparison<RecipeEntry> NameOrder = (a, b) =>
+        {
+            int compare = a.hidden.CompareTo(b.hidden);
+            return compare != 0 ? compare : CompareByName(a, b);
+        };
+
+        private static readonly Comparison<RecipeEntry> SkillOrder = (a, b) =>
+        {
+            int compare = a.hidden.CompareTo(b.hidden);
+            if (compare == 0)
+                compare = a.recipe.requiredSkillLevel.CompareTo(b.recipe.requiredSkillLevel);
+            return compare != 0 ? compare : CategoryOrder(a, b);
+        };
+
+        /// <summary>같은 이름의 제작법이 둘 이상이면(재료만 다른 것) 제작법 이름과 처음 순서로 가른다.</summary>
+        private static int CompareByName(RecipeEntry a, RecipeEntry b)
+        {
+            int compare = string.Compare(a.displayName, b.displayName, StringComparison.CurrentCulture);
+            if (compare == 0)
+                compare = string.Compare(a.recipe.recipeName, b.recipe.recipeName, StringComparison.CurrentCulture);
+            return compare != 0 ? compare : a.order.CompareTo(b.order);
+        }
+
+        private Comparison<RecipeEntry> CurrentOrder()
+        {
+            switch (sortStrip != null ? sortStrip.Selected : 0)
+            {
+                case 1: return CategoryOrder;
+                case 2: return NameOrder;
+                case 3: return SkillOrder;
+                default: return EntryOrder;
+            }
+        }
+
+        /// <summary>정렬 단추를 눌렀을 때. 새 기준의 맨 앞부터 보여 준다.</summary>
+        private void OnSortChanged()
+        {
+            gridScroll.verticalNormalizedPosition = 1f;
+            RefreshAll();
+        }
 
         /// <summary>감춘 것을 뺀 제작법 수.</summary>
         private int visibleCount;
@@ -399,6 +447,7 @@ namespace MakeGame.UI
                         : (recipe.resultItem != null ? recipe.resultItem.itemName : "?"),
                     category = UIBuilder.GetItemCategory(recipe.resultItem),
                     sortKey = 1,
+                    order = entries.Count,
                 };
 
                 entries.Add(entry);
@@ -439,17 +488,10 @@ namespace MakeGame.UI
             BuildFooter(frame.body);
             ApplyWindowLayout();
 
-            // 위치 기억은 **레이아웃을 다 잡은 뒤에** 연결한다. ApplyWindowLayout이 부르는 ClampNow도
-            // onMoved를 발행하므로, 먼저 연결해 두면 아직 아무 데도 놓지 않은 (0,0)이 "사용자가 옮겨둔
-            // 자리"로 기록돼 처음 열 때 DefaultWindowPosition이 통째로 무시된다.
-            dragHandle.onMoved = position =>
-            {
-                savedWindowPosition = position;
-                hasSavedWindowPosition = true;
-            };
+            dragHandle.Remember(DefaultWindowPosition);
         }
 
-        /// <summary>왼쪽 단 첫 줄: 제작 기술 레벨(제작 가능 개수는 제목 옆 보조 정보로 옮겼다).</summary>
+        /// <summary>왼쪽 단 첫 줄: 정렬 단추와 제작 기술 레벨(제작 가능 개수는 제목 옆 보조 정보로 옮겼다).</summary>
         private void BuildInfoRow(RectTransform body)
         {
             // 제작 기술 레벨을 상시 노출하는 이유: 재료를 다 모았는데도 잠긴 제작법(물 증류기 키트는
@@ -464,6 +506,9 @@ namespace MakeGame.UI
             skillRt.sizeDelta = new Vector2(SkillChipWidth, InfoRowHeight);
             // 격자 단의 오른쪽 끝에 맞춘다 - 창 오른쪽 끝은 이제 상세 단이 쓰고 있다.
             skillRt.anchoredPosition = new Vector2(GridWidth, 0f);
+
+            sortStrip = new SortStrip(body, "MakeGame_CraftingSort", SortNames,
+                0f, GridWidth - SkillChipWidth, InfoRowHeight, OnSortChanged);
         }
 
         /// <summary>
@@ -779,14 +824,9 @@ namespace MakeGame.UI
                 return;
             }
 
-            // 옮겨둔 자리를 그대로 복원하고, 해상도가 바뀌었을 경우를 대비해 화면 안으로 다시 맞춘다.
-            if (hasSavedWindowPosition)
-                windowRt.anchoredPosition = savedWindowPosition;
-            else
-                windowRt.anchoredPosition = DefaultWindowPosition();
-
+            // 끌어 둔 자리(없으면 처음 자리)에 연다. 화면 크기가 바뀌었으면 손잡이가 안으로 다시 맞춘다.
             if (dragHandle != null)
-                dragHandle.ClampNow();
+                dragHandle.Place();
 
             // 씬 로드 순서에 따라 Start 시점에 craftingSystem.inventory가 아직 비어 있을 수 있다.
             SubscribeInventory();
@@ -862,7 +902,7 @@ namespace MakeGame.UI
                     readyCount++;
             }
 
-            displayOrder.Sort(EntryOrder);
+            displayOrder.Sort(CurrentOrder());
 
             selectedIndex = -1;
             for (int i = 0; i < slots.Count; i++)

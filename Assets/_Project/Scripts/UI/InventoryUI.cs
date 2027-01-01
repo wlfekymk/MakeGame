@@ -77,13 +77,10 @@ namespace MakeGame.UI
         private const float InfoRowHeight = 26f;
         private const float FooterButtonHeight = 28f;
         private const float HintHeight = 16f;
-        private const float FilterChipWidth = 180f;
+        private const float FilterChipWidth = 140f;
 
-        /// <summary>정렬 칩 폭. "정렬: 수동(드래그로 이동)"이 한 줄에 들어가는 값.</summary>
-        private const float SortChipWidth = 200f;
-
-        /// <summary>칩 사이 간격.</summary>
-        private const float ChipGap = 8f;
+        /// <summary>분류 칩과 정렬 단추 줄 사이 간격.</summary>
+        private const float ChipGap = 12f;
 
         /// <summary>상세 패널 안쪽 여백. 패널 폭이 좁아 이보다 키우면 아이템 이름이 세 줄로 깨진다.</summary>
         private const float DetailPadding = 12f;
@@ -128,32 +125,28 @@ namespace MakeGame.UI
         private static readonly Color SlotHoverColor = UIBuilder.SlotHoverColor;
         private static readonly Color SlotArmedColor = new Color(0.45f, 0.13f, 0.10f, 1f);
 
-        /// <summary>
-        /// 창 위치를 세션 동안 기억한다. static인 이유: 이 컴포넌트는 씬에 배치돼 있어 씬을 다시 로드하면
-        /// 통째로 새로 생성된다. 인스턴스 필드에 두면 "새 게임/불러오기 후 창이 처음 자리로 돌아간다".
-        /// 세이브까지 갈 필요는 없다는 요구라 파일에는 쓰지 않는다.
-        /// </summary>
-        private static bool hasSavedWindowPosition;
-        private static Vector2 savedWindowPosition;
-
         // 필터 인덱스 0은 "전체"를 뜻하고, 1부터는 ItemCategory 값 + 1에 대응한다.
         private int currentFilterIndex = 0;
         private int lastDisplayedFilterIndex = -1;
 
+        // 정렬 기준. 순서가 SortNames와 같고, 고른 번호가 PlayerPrefs에 남는다.
+        private const int SortByCategory = 0;
+        private const int SortByName = 1;
+        private const int SortByCount = 2;
+        private const int SortManual = 3;
+        private static readonly string[] SortNames = { "종류", "이름", "개수", "직접" };
+
+        private SortStrip sortStrip;
+
         /// <summary>
-        /// 칸 순서를 손으로 정하는 모드인가. false면 예전과 같이 매 갱신마다 카테고리+이름순으로
-        /// 다시 정렬한다(<see cref="StackOrder"/>).
+        /// 칸 순서를 손으로 정하는 모드("직접")인가. 아니면 매 갱신마다 고른 기준으로 다시 정렬한다.
         ///
-        /// 두 모드를 다 두는 이유: 자동 정렬은 "무엇을 가졌는지 훑을 때" 이기고, 수동 정렬은
-        /// "자주 쓰는 것을 앞 몇 칸에 고정해 두고 싶을 때" 이긴다. 한쪽만 두면 다른 쪽이 불가능해진다.
-        /// 자동 정렬 상태에서 칸을 끌면 **그 순간 자동으로 수동으로 넘어간다** - 끌었는데 손을 떼자마자
+        /// 자동과 직접을 다 두는 이유: 자동 정렬은 "무엇을 가졌는지 훑을 때" 이기고, 직접 정리는
+        /// "자주 쓰는 것을 앞 몇 칸에 고정해 두고 싶을 때" 이긴다.
+        /// 자동 정렬 상태에서 칸을 끌면 **그 순간 직접으로 넘어간다** - 끌었는데 손을 떼자마자
         /// 제자리로 돌아가는 것만큼 나쁜 반응이 없기 때문이다.
         /// </summary>
-        private bool manualOrder;
-
-        /// <summary>정렬 칩 글자를 다시 만들지 판단하는 캐시(-1 = 아직 한 번도 안 씀).</summary>
-        private int lastDisplayedSortMode = -1;
-        private Text sortLabel;
+        private bool ManualOrder => sortStrip != null && sortStrip.Selected == SortManual;
 
         // ── 드래그로 칸 옮기기 (ui-toolkit-pt4 ItemDragManipulator 이식) ────────────────
         //
@@ -233,7 +226,7 @@ namespace MakeGame.UI
         private int lastFooterCount = -1;
         private bool lastFooterArmed;
         private bool lastFooterWhole;
-        private int lastHintState = -1; // 0 = 조작 안내, 1 = 가득 참 경고
+        private int lastHintState = -1; // 0 = 조작 안내, 1 = 가득 참 경고, 2·3 = 직접 정리 안내
         private string lastHintRejectedName;
 
         // 상세 패널이 마지막으로 채운 내용. 커서/선택이 같은 칸에 머무는 동안 0.2초마다 문자열을
@@ -247,20 +240,56 @@ namespace MakeGame.UI
         private string lastDetailFreshness;
 
         // 캡처가 없는 정적 람다는 컴파일러가 한 번만 만들어 캐시하므로 정렬마다 델리게이트가 새로 생기지 않는다.
-        private static readonly Comparison<InventoryStack> StackOrder = (a, b) =>
+        private static readonly Comparison<InventoryStack> CategoryOrder = (a, b) =>
         {
-            int categoryCompare = GetCategory(a.data).CompareTo(GetCategory(b.data));
-            if (categoryCompare != 0)
-                return categoryCompare;
-
-            int nameCompare = string.Compare(a.data.itemName, b.data.itemName, StringComparison.CurrentCulture);
-            if (nameCompare != 0)
-                return nameCompare;
-
-            // 같은 종류의 칸이 여러 개일 때(야자잎 20/20/2) 가득 찬 칸을 앞으로 모아 순서가 흔들리지 않게 한다.
-            // List.Sort는 불안정 정렬이라 동점을 남겨두면 갱신마다 칸 순서가 뒤바뀔 수 있다.
-            return b.count.CompareTo(a.count);
+            int compare = GetCategory(a.data).CompareTo(GetCategory(b.data));
+            return compare != 0 ? compare : CompareByName(a, b);
         };
+
+        private static readonly Comparison<InventoryStack> NameOrder = CompareByName;
+
+        /// <summary>많이 가진 물건부터. 칸 하나의 개수가 아니라 **여러 칸을 합친 개수**로 견줘 같은 물건이 흩어지지 않는다.</summary>
+        private static readonly Comparison<InventoryStack> CountOrder = (a, b) =>
+        {
+            int compare = totalCounts[b.data].CompareTo(totalCounts[a.data]);
+            return compare != 0 ? compare : CompareByName(a, b);
+        };
+
+        private static readonly Dictionary<ItemData, int> totalCounts = new Dictionary<ItemData, int>();
+
+        private static int CompareByName(InventoryStack a, InventoryStack b)
+        {
+            int compare = string.Compare(a.data.itemName, b.data.itemName, StringComparison.CurrentCulture);
+            if (compare != 0)
+                return compare;
+
+            // 같은 종류의 칸이 여러 개일 때(야자잎 20/20/2) 가득 찬 칸을, 도구는 많이 남은 것을 앞에 둔다.
+            // List.Sort는 불안정 정렬이라 동점을 남겨두면 갱신마다 칸 순서가 뒤바뀔 수 있다.
+            compare = b.count.CompareTo(a.count);
+            if (compare != 0 || a.representative == null || b.representative == null)
+                return compare;
+
+            return b.representative.remainingUses.CompareTo(a.representative.remainingUses);
+        }
+
+        /// <summary>고른 자동 기준으로 정렬한다("직접"일 때는 부르지 않는다).</summary>
+        private static void SortStacks(List<InventoryStack> stacks, int mode)
+        {
+            if (mode == SortByCount)
+            {
+                totalCounts.Clear();
+                foreach (InventoryStack stack in stacks)
+                {
+                    totalCounts.TryGetValue(stack.data, out int total);
+                    totalCounts[stack.data] = total + stack.count;
+                }
+            }
+
+            stacks.Sort(mode == SortByCount ? CountOrder : mode == SortByName ? NameOrder : CategoryOrder);
+        }
+
+        /// <summary>마지막으로 쓴 자동 기준. "직접"으로 넘어갈 때 보고 있던 순서를 이 기준으로 굳힌다.</summary>
+        private int lastAutoSort = SortByCategory;
 
         private bool IsOpen => panelRoot != null && panelRoot.activeSelf;
 
@@ -397,33 +426,30 @@ namespace MakeGame.UI
         // 목록형 인벤토리에서는 이쪽이 자연스럽다 - 맞바꿈은 빈 칸을 사이에 남기기 때문이다.
         // ────────────────────────────────────────────────────────────────────────
 
-        /// <summary>정렬 모드를 자동 ↔ 수동으로 넘긴다.</summary>
-        private void ToggleSortMode()
-        {
-            SetManualOrder(!manualOrder);
-        }
-
         /// <summary>
-        /// 정렬 모드를 바꾼다. 자동 → 수동으로 넘어갈 때는 **지금 보이는 순서를 그대로 굳힌다**.
-        /// 굳히지 않으면 수동으로 넘어간 순간 격자가 items의 습득 순서로 튀어, 방금 보고 있던
-        /// 배치가 눈앞에서 흐트러진다.
+        /// 정렬 단추를 눌렀을 때. 직접으로 넘어갈 때는 **지금 보이는 순서를 그대로 굳힌다**.
+        /// 굳히지 않으면 넘어간 순간 격자가 items의 습득 순서로 튀어, 방금 보고 있던 배치가 흐트러진다.
         /// </summary>
-        private void SetManualOrder(bool manual)
+        private void OnSortChanged()
         {
-            if (manualOrder == manual)
-                return;
+            CancelDrag();
 
-            manualOrder = manual;
-
-            if (manual)
+            if (ManualOrder)
+            {
                 CommitSortedOrder();
+            }
+            else
+            {
+                lastAutoSort = sortStrip.Selected;
+                grid.ResetScroll(); // 새 기준의 맨 앞부터 보여 준다
+            }
 
             RefreshGrid();
         }
 
         /// <summary>
         /// 자동 정렬이 만들어 내던 순서를 items에 실제로 써 넣는다. 필터와 무관하게 **전체**를
-        /// 대상으로 한다 - 필터를 켠 채 수동으로 넘어갔다고 가려져 있던 물건이 뒤로 밀리면 안 된다.
+        /// 대상으로 한다 - 필터를 켠 채 직접으로 넘어갔다고 가려져 있던 물건이 뒤로 밀리면 안 된다.
         /// </summary>
         private void CommitSortedOrder()
         {
@@ -431,7 +457,8 @@ namespace MakeGame.UI
                 return;
 
             inventory.GetStacks(stackBuffer);
-            stackBuffer.Sort(StackOrder);
+            stackBuffer.RemoveAll(stack => stack.data == null);
+            SortStacks(stackBuffer, lastAutoSort);
             inventory.ApplyStackOrder(stackBuffer);
         }
 
@@ -451,12 +478,12 @@ namespace MakeGame.UI
             if (stack == null || stack.data == null)
                 return false;
 
-            // 자동 정렬 중이었으면 여기서 수동으로 넘어간다. 이 시점의 화면 순서는 CommitSortedOrder가
-            // 쓰는 순서와 정확히 같으므로(둘 다 StackOrder, 필터는 위에서 막았다) index는 그대로 유효하다.
-            if (!manualOrder)
+            // 자동 정렬 중이었으면 여기서 직접으로 넘어간다. 이 시점의 화면 순서는 CommitSortedOrder가
+            // 쓰는 순서와 정확히 같으므로(같은 기준, 필터는 위에서 막았다) index는 그대로 유효하다.
+            if (!ManualOrder)
             {
-                manualOrder = true;
                 CommitSortedOrder();
+                sortStrip.SetWithoutNotify(SortManual);
             }
 
             dragFromIndex = index;
@@ -615,11 +642,7 @@ namespace MakeGame.UI
 
             if (dragHandle != null)
             {
-                dragHandle.onMoved = position =>
-                {
-                    savedWindowPosition = position;
-                    hasSavedWindowPosition = true;
-                };
+                dragHandle.Remember(DefaultWindowPosition);
             }
 
             BuildFilterRow(frame.body);
@@ -642,7 +665,7 @@ namespace MakeGame.UI
             BuildDetailPane(frame.body);
         }
 
-        /// <summary>본문 왼쪽 단의 첫 줄: 카테고리 필터 칩.</summary>
+        /// <summary>본문 왼쪽 단의 첫 줄: 카테고리 필터 칩과 정렬 단추.</summary>
         private void BuildFilterRow(RectTransform body)
         {
             // 필터를 F키로만 돌릴 수 있으면 마우스만 쓰는 사람에게는 없는 기능이나 마찬가지다.
@@ -657,21 +680,15 @@ namespace MakeGame.UI
 
             filterLabel = StyleChip(filterButton);
 
-            // 정렬 칩. 필터 바로 옆에 같은 재질로 둔다 - 둘 다 "지금 격자를 어떻게 보여줄지"를
-            // 정하는 조회 조작이고, 성격이 같은 것은 같은 자리에 모아 두는 편이 배우기 쉽다.
-            var sortButton = UIBuilder.CreateButton(body, "SortChip", "", ToggleSortMode);
-            var sortRt = sortButton.GetComponent<RectTransform>();
-            sortRt.anchorMin = new Vector2(0f, 1f);
-            sortRt.anchorMax = new Vector2(0f, 1f);
-            sortRt.pivot = new Vector2(0f, 1f);
-            sortRt.sizeDelta = new Vector2(SortChipWidth, InfoRowHeight);
-            sortRt.anchoredPosition = new Vector2(FilterChipWidth + ChipGap, 0f);
-
-            sortLabel = StyleChip(sortButton);
+            // 정렬은 필터 바로 옆이다 - 둘 다 "지금 격자를 어떻게 보여줄지"를 정하는 조작이다.
+            float sortX = FilterChipWidth + ChipGap;
+            sortStrip = new SortStrip(body, "MakeGame_InventorySort", SortNames,
+                sortX, GridWidth - sortX, InfoRowHeight, OnSortChanged);
+            lastAutoSort = ManualOrder ? SortByCategory : sortStrip.Selected;
         }
 
         /// <summary>
-        /// 칩 버튼(필터·정렬)의 색과 글자를 맞춘다. 기본 버튼색(초록)을 그대로 두면 같은 창의
+        /// 필터 칩의 색과 글자를 맞춘다. 기본 버튼색(초록)을 그대로 두면 같은 창의
         /// '버리기'와 같은 무게로 보인다 - 칩은 아무 때나 눌러도 되는 조회 조작이고 버리기는
         /// 되돌릴 수 없는 조작이라, 둘의 시각적 무게가 같으면 안 된다. 칸과 같은 짙은 갈색을 쓴다
         /// (흰색 알파만 낮추면 Linear 색 공간에서 회색으로 떠 글자가 묻힌다).
@@ -953,14 +970,9 @@ namespace MakeGame.UI
                 return;
             }
 
-            // 옮겨둔 자리를 그대로 복원하고, 해상도가 바뀌었을 경우를 대비해 화면 안으로 다시 맞춘다.
-            if (hasSavedWindowPosition)
-                windowRt.anchoredPosition = savedWindowPosition;
-            else
-                windowRt.anchoredPosition = DefaultWindowPosition();
-
+            // 끌어 둔 자리(없으면 처음 자리)에 연다. 화면 크기가 바뀌었으면 손잡이가 안으로 다시 맞춘다.
             if (dragHandle != null)
-                dragHandle.ClampNow();
+                dragHandle.Place();
 
             // 다시 열 때는 항상 첫 줄부터 보여준다(닫기 전에 내려둔 스크롤이 남아 있으면,
             // 그 사이 물건이 줄어든 경우 빈 칸만 있는 화면으로 열린다).
@@ -1024,11 +1036,10 @@ namespace MakeGame.UI
                 display.Add(stack);
             }
 
-            // 카테고리별로 묶이도록 정렬하고, 같은 카테고리 안에서는 이름순으로 정렬해 찾기 쉽게 한다.
-            // 수동 정렬 모드에서는 건드리지 않는다 - 그 모드의 순서는 items에 이미 써 넣은 것이고,
-            // 여기서 다시 정렬하면 방금 드래그로 옮긴 칸이 손을 떼는 즉시 제자리로 튄다.
-            if (!manualOrder)
-                display.Sort(StackOrder);
+            // 직접 정리에서는 건드리지 않는다 - 그 순서는 items에 이미 써 넣은 것이고,
+            // 여기서 다시 정렬하면 방금 끌어 옮긴 칸이 손을 떼는 즉시 제자리로 튄다.
+            if (!ManualOrder)
+                SortStacks(display, sortStrip.Selected);
 
             grid.SetCapacity(inventory.SlotCapacity);
             ResolveSelection();
@@ -1036,7 +1047,6 @@ namespace MakeGame.UI
 
             UpdateCapacity();
             UpdateFilterLabel();
-            UpdateSortLabel();
             UpdateFooter();
             UpdateHint();
             RefreshDetail();
@@ -1111,29 +1121,6 @@ namespace MakeGame.UI
         }
 
         /// <summary>필터 칩 라벨. 실제로 바뀐 갱신에서만 문자열을 새로 만든다.</summary>
-        /// <summary>
-        /// 정렬 칩 글자를 갱신한다. 수동 모드에서는 **왜 지금 드래그가 되는지/안 되는지**까지 적는다 -
-        /// 필터가 켜져 있으면 드래그를 막는데, 그 이유가 화면 어디에도 없으면 고장으로 읽힌다.
-        /// </summary>
-        private void UpdateSortLabel()
-        {
-            if (sortLabel == null)
-                return;
-
-            int mode = manualOrder ? (CanReorder ? 1 : 2) : 0;
-            if (mode == lastDisplayedSortMode)
-                return;
-
-            switch (mode)
-            {
-                case 0: sortLabel.text = "정렬: 자동 (이름순)"; break;
-                case 1: sortLabel.text = "정렬: 수동 (끌어서 이동)"; break;
-                default: sortLabel.text = "정렬: 수동 (필터 중엔 이동 불가)"; break;
-            }
-
-            lastDisplayedSortMode = mode;
-        }
-
         private void UpdateFilterLabel()
         {
             if (filterLabel == null || currentFilterIndex == lastDisplayedFilterIndex)
@@ -1216,7 +1203,8 @@ namespace MakeGame.UI
                 return;
 
             bool warning = rejectedUntil > Time.unscaledTime;
-            int state = warning ? 1 : 0;
+            // 끌기를 막는 이유가 화면에 없으면 고장으로 읽힌다. 직접 정리 중에는 그것부터 적는다.
+            int state = warning ? 1 : !ManualOrder ? 0 : CanReorder ? 2 : 3;
             if (state == lastHintState && (!warning || rejectedName == lastHintRejectedName))
                 return;
 
@@ -1231,6 +1219,13 @@ namespace MakeGame.UI
                     ? "칸이 가득 차 줍지 못했다"
                     : $"가득 참: {rejectedName} 못 주움";
                 hintLabel.color = UITheme.DangerText;
+                return;
+            }
+
+            if (state >= 2)
+            {
+                hintLabel.text = state == 2 ? "칸을 끌어서 자리 옮기기" : "분류를 전체로 바꾸면 옮길 수 있음";
+                hintLabel.color = UITheme.TextDim;
                 return;
             }
 

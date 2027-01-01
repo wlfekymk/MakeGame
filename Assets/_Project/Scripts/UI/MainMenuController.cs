@@ -58,55 +58,67 @@ namespace MakeGame.UI
         /// 없으므로 여기 한 곳에만 둔다(VERSION이 올라가면 이 값도 같이 올린다). PlayerSettings의
         /// bundleVersion이 VERSION과 동기화되어 있다면 Application.version으로 바꿔도 된다.
         /// </summary>
-        public const string DisplayVersion = "0.9.00";
+        public const string DisplayVersion = "0.9.01";
 
         // [슬롯 3개] 예전에는 저장 파일 이름("makegame_save.json")을 여기에 복사해 두고 직접 File.Exists로
         // 확인했다. 같은 문자열이 두 파일에 살아 있는 것은 이 프로젝트가 반복해서 낸 사고 유형이라,
         // 슬롯이 생기면서 판정을 파일의 주인(SaveLoadController.SlotHasSave)에게 넘겼다.
         // 이제 이 파일에는 저장 경로 지식이 한 글자도 없다.
 
-        /// <summary>세이브 슬롯 버튼들(길이 = SaveLoadController.SlotCount). 아트/폴백 화면 양쪽에서 쓴다.</summary>
+        /// <summary>세이브 슬롯 카드들(길이 = SaveLoadController.SlotCount).</summary>
         private Button[] slotButtons;
         private Text[] slotButtonLabels;
+        private Text[] slotButtonTitles;
+        private Image[] slotMarks;
 
-        // 슬롯을 바꾸면 "이어하기" 버튼의 활성/잠금 표시도 같이 바뀌어야 하므로 참조를 들고 있는다.
-        private Button continueButton;
-        private Image continueBorder;
-        private Text continueKoreanLabel;
-        private Text continueEnglishLabel;
-        private GameObject continueLockIcon;
+        /// <summary>메뉴 한 줄. 상자 없이 글자만 두고, 고른 줄만 막대와 번짐으로 드러낸다.</summary>
+        private class MenuItem
+        {
+            public Button button;
+            public RectTransform content;
+            public Text label;
+            public Text detail;
+            public Image glow;
+            public Image bar;
+            public UnityEngine.Events.UnityAction action;
+            public bool detailAlways;
+            public float focus;
+        }
 
-        /// <summary>슬롯 버튼의 평소 색과 "지금 쓰는 슬롯" 색.</summary>
-        private static readonly Color SlotIdleColor = new Color(0.04f, 0.05f, 0.06f, 0.55f);
-        private static readonly Color SlotSelectedColor = UITheme.SlotInUse;
+        private readonly System.Collections.Generic.List<MenuItem> items = new System.Collections.Generic.List<MenuItem>();
+        private MenuItem continueItem;
+        private int focused = -1;
 
         // ── 메뉴 단의 자리(1920x1080 기준 px, 화면 오른쪽 위에서부터). 캔버스가 이보다 작아지지 않으므로
         //    (UIBuilder.CreateCanvas의 Expand) 어떤 화면 비율에서도 잘리지 않는다.
+        //    제목, 메뉴, 저장 칸이 모두 단의 왼쪽 끝에 맞춰 선다.
         private const float ColumnRight = 90f;
-        private const float ColumnWidth = 440f;
-        private const float LogoTop = 64f;
+        private const float ColumnWidth = 560f;
         private const float LogoWidth = 740f;
-        private const float TitleTop = 110f;
-        private const float ButtonsTop = 300f;
-        private const float ButtonHeight = 64f;
-        private const float ButtonGap = 10f;
-        private const float SlotsTop = 640f;
-        private const float SlotHeight = 54f;
+        private const float LogoPad = 12f;      // 로고 그림에서 글자 왼쪽에 둔 그림자 여백
+        private const float TitleTop = 84f;
+        private const float ItemsTop = 336f;
+        private const float ItemHeight = 72f;
+        private const float SlotsTop = 726f;
+        private const float SlotHeight = 92f;
+        private const float SlotGap = 12f;
 
-        /// <summary>메뉴가 처음 나타나는 시간(초, 실시간).</summary>
-        private const float FadeInSeconds = 0.6f;
+        /// <summary>고른 줄이 안쪽으로 들어오는 거리(px).</summary>
+        private const float FocusShift = 22f;
 
-        private static readonly Color ButtonNormalColor = new Color(0.04f, 0.05f, 0.06f, 0.55f);
-        private static readonly Color ButtonHoverColor = new Color(0.30f, 0.24f, 0.18f, 0.92f);
-        private static readonly Color ButtonPressedColor = new Color(0.16f, 0.13f, 0.10f, 0.95f);
-        private static readonly Color ButtonLockedColor = new Color(0.04f, 0.05f, 0.06f, 0.35f);
-        private static readonly Color AccentIdleColor = new Color(1f, 1f, 1f, 0.25f);
-        private static readonly Color AccentHoverColor = new Color(1f, 0.72f, 0.42f, 1f);
-        private static readonly Color AccentLockedColor = new Color(1f, 1f, 1f, 0.08f);
-        private static readonly Color LabelKoreanColor = new Color(0.97f, 0.95f, 0.91f, 1f);
-        private static readonly Color LabelEnglishColor = new Color(0.85f, 0.82f, 0.76f, 0.75f);
-        private static readonly Color LabelKoreanLockedColor = new Color(0.62f, 0.60f, 0.56f, 0.8f);
-        private static readonly Color LabelEnglishLockedColor = new Color(0.50f, 0.49f, 0.46f, 0.6f);
+        // 처음 나타날 때 위에서부터 차례로 들어온다(초, 실시간).
+        private const float EnterSeconds = 0.5f;
+        private const float EnterStagger = 0.07f;
+        private const float EnterSlide = 36f;
+
+        private static readonly Color AccentColor = new Color(1f, 0.72f, 0.42f, 1f);
+        private static readonly Color LabelColor = new Color(0.97f, 0.95f, 0.91f, 0.82f);
+        private static readonly Color LabelFocusColor = Color.white;
+        private static readonly Color LabelLockedColor = new Color(0.62f, 0.62f, 0.62f, 0.75f);
+        private static readonly Color DetailColor = new Color(0.90f, 0.86f, 0.79f, 1f);
+        private static readonly Color HintColor = new Color(0.90f, 0.87f, 0.81f, 0.8f);
+        private static readonly Color SlotIdleColor = new Color(0.02f, 0.025f, 0.03f, 0.62f);
+        private static readonly Color SlotSelectedColor = new Color(0.10f, 0.082f, 0.066f, 0.94f);
 
         /// <summary>글자가 없는 정지 배경(Resources/UI/MainMenu_Background). 없으면 단색으로 대신한다.</summary>
         private Sprite backgroundSprite;
@@ -114,6 +126,9 @@ namespace MakeGame.UI
         /// <summary>정지 배경 묶음. LiveBackdrop이면 꺼진다.</summary>
         private GameObject stillBackdrop;
         private CanvasGroup menuGroup;
+        private readonly System.Collections.Generic.List<(CanvasGroup group, RectTransform rt, Vector2 home)> entering =
+            new System.Collections.Generic.List<(CanvasGroup, RectTransform, Vector2)>();
+        private float enterClock;
         private bool startRequested;
 
         private GameObject panelRoot;
@@ -194,19 +209,112 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 메뉴가 떠 있는 동안 배경 종류를 따라가고, 처음 한 번 서서히 나타나게 한다.
+        /// 메뉴가 떠 있는 동안 배경 종류를 따라가고, 들어오는 움직임과 고른 줄의 표시를 진행한다.
         /// timeScale이 0이라 실시간으로 센다.
         /// </summary>
         private void Update()
         {
-            if (!isMenuOpen || menuGroup == null)
+            if (!isMenuOpen || menuGroup == null || !panelRoot.activeSelf)
                 return;
 
             if (stillBackdrop.activeSelf == LiveBackdrop)
                 stillBackdrop.SetActive(!LiveBackdrop);
 
-            if (menuGroup.alpha < 1f)
-                menuGroup.alpha = Mathf.MoveTowards(menuGroup.alpha, 1f, Time.unscaledDeltaTime / FadeInSeconds);
+            // 월드를 만드는 동안 한 프레임이 길어져도 움직임이 통째로 건너뛰지 않게 한다.
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 1f / 30f);
+            TickEnter(dt);
+            TickFocus(dt);
+
+            if (settingsMenu == null || !settingsMenu.isOpen)
+                ReadKeys();
+        }
+
+        /// <summary>제목 → 메뉴 → 저장 칸 순서로 조금씩 늦게, 오른쪽에서 밀려 들어오며 나타난다.</summary>
+        private void TickEnter(float dt)
+        {
+            if (entering.Count == 0)
+                return;
+
+            enterClock += dt;
+            menuGroup.alpha = Mathf.Clamp01(enterClock / EnterSeconds);
+            bool done = true;
+            for (int i = 0; i < entering.Count; i++)
+            {
+                float t = Mathf.Clamp01((enterClock - i * EnterStagger) / EnterSeconds);
+                float eased = 1f - (1f - t) * (1f - t) * (1f - t);
+                entering[i].group.alpha = eased;
+                entering[i].rt.anchoredPosition = entering[i].home + new Vector2(EnterSlide * (1f - eased), 0f);
+                done &= t >= 1f;
+            }
+            if (done)
+                entering.Clear();
+        }
+
+        /// <summary>고른 줄은 안으로 들어오며 밝아지고, 나머지는 제자리로 돌아간다.</summary>
+        private void TickFocus(float dt)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                MenuItem item = items[i];
+                bool usable = item.button.interactable;
+                item.focus = Mathf.MoveTowards(item.focus, i == focused && usable ? 1f : 0f, dt * 7f);
+                float f = Mathf.SmoothStep(0f, 1f, item.focus);
+
+                item.content.anchoredPosition = new Vector2(FocusShift * f, 0f);
+                item.label.color = usable ? Color.Lerp(LabelColor, LabelFocusColor, f) : LabelLockedColor;
+                SetAlpha(item.detail, item.detailAlways ? Mathf.Lerp(0.72f, 1f, f) : f);
+                SetAlpha(item.glow, 0.18f * f);
+                item.bar.rectTransform.localScale = new Vector3(1f, f, 1f);
+            }
+        }
+
+        private static void SetAlpha(Graphic graphic, float alpha)
+        {
+            Color color = graphic.color;
+            if (Mathf.Approximately(color.a, alpha))
+                return;
+            color.a = alpha;
+            graphic.color = color;
+        }
+
+        /// <summary>
+        /// 위아래(또는 W/S)로 고르고 Enter로 실행한다. 숫자 1~3은 저장 칸이다. Space와 Esc는 쓰지 않는다 -
+        /// Space는 새 게임 연출의 건너뛰기, Esc는 설정 화면이 이미 쓰고 있다.
+        /// </summary>
+        private void ReadKeys()
+        {
+            // 마우스로 누른 버튼이 '선택됨'으로 남으면 Enter가 그 버튼까지 한 번 더 누른다.
+            var events = EventSystem.current;
+            if (events != null && events.currentSelectedGameObject != null)
+                events.SetSelectedGameObject(null);
+
+            if (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S))
+                MoveFocus(1);
+            else if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
+                MoveFocus(-1);
+
+            for (int i = 0; i < SaveLoadController.SlotCount; i++)
+            {
+                if (Input.GetKeyDown(KeyCode.Alpha1 + i) || Input.GetKeyDown(KeyCode.Keypad1 + i))
+                    SelectSlot(i + 1);
+            }
+
+            if ((Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+                && focused >= 0 && items[focused].button.interactable)
+                items[focused].action?.Invoke();
+        }
+
+        /// <summary>잠긴 줄은 건너뛰고, 끝에서는 반대쪽으로 돈다.</summary>
+        private void MoveFocus(int step)
+        {
+            for (int n = 1; n <= items.Count; n++)
+            {
+                int next = ((focused + step * n) % items.Count + items.Count) % items.Count;
+                if (!items[next].button.interactable)
+                    continue;
+                focused = next;
+                return;
+            }
         }
 
         /// <summary>
@@ -273,7 +381,7 @@ namespace MakeGame.UI
         /// </summary>
         private void RefreshSlotButtons()
         {
-            if (slotButtons == null)
+            if (slotButtons == null || continueItem == null)
                 return;
 
             // 타이틀이 이미 닫힌 뒤(플레이 중 설정 화면에서 슬롯을 바꾼 경우)에는 다시 그릴 화면이 없다.
@@ -301,72 +409,89 @@ namespace MakeGame.UI
                     ? (string.IsNullOrEmpty(summary) ? "저장됨" : summary)
                     : "비어 있음";
 
-                if (slotButtonLabels[i] != null)
-                    slotButtonLabels[i].text = slot == currentSlot
-                        ? $"슬롯 {slot} · 사용 중\n{body}"
-                        : $"슬롯 {slot}\n{body}";
+                bool selected = slot == currentSlot;
+                // 저장 시각은 좁은 카드에서 둘째 줄로 내린다.
+                int split = body.LastIndexOf(" · ", System.StringComparison.Ordinal);
+                slotButtonLabels[i].text = split > 0 ? body.Substring(0, split) + "\n" + body.Substring(split + 3) : body;
+                slotButtonLabels[i].color = hasSave ? DetailColor : LabelLockedColor;
+                slotButtonTitles[i].color = selected ? AccentColor : DetailColor;
+                slotButtons[i].GetComponent<Image>().color = selected ? SlotSelectedColor : SlotIdleColor;
+                slotMarks[i].enabled = selected;
 
-                var background = slotButtons[i] != null ? slotButtons[i].GetComponent<Image>() : null;
-                if (background != null)
-                    background.color = slot == currentSlot ? SlotSelectedColor : SlotIdleColor;
+                if (selected)
+                    continueItem.detail.text = hasSave ? body : "저장 없음";
             }
 
             RefreshContinueButton();
         }
 
         /// <summary>
-        /// [슬롯 3개] 고른 슬롯이 비어 있거나 이어할 수 없는 저장이면 "이어하기"를 잠근다(그림과 같은 어두운 바탕 + 자물쇠).
-        /// 예전에는 화면을 만들 때 한 번만 판정했지만, 이제 슬롯을 바꿀 때마다 다시 판정해야 한다.
+        /// [슬롯 3개] 고른 슬롯이 비어 있거나 이어할 수 없는 저장이면 "이어하기"를 잠근다.
+        /// 슬롯을 바꿀 때마다 다시 판정한다. 고르고 있던 줄이 잠기면 쓸 수 있는 첫 줄로 옮긴다.
         /// </summary>
         private void RefreshContinueButton()
         {
-            if (continueButton == null)
-                return;
-
             bool hasSave = HasSaveFile();
-            continueButton.interactable = hasSave;
+            bool changed = continueItem.button.interactable != hasSave;
+            continueItem.button.interactable = hasSave;
 
-            if (continueBorder != null)
-                continueBorder.color = hasSave ? AccentIdleColor : AccentLockedColor;
-
-            if (continueKoreanLabel != null)
-                continueKoreanLabel.color = hasSave ? LabelKoreanColor : LabelKoreanLockedColor;
-
-            if (continueEnglishLabel != null)
-                continueEnglishLabel.color = hasSave ? LabelEnglishColor : LabelEnglishLockedColor;
-
-            if (continueLockIcon != null)
-                continueLockIcon.SetActive(!hasSave);
+            if (focused < 0 || changed)
+                focused = hasSave ? items.IndexOf(continueItem) : items.IndexOf(continueItem) + 1;
         }
 
-        /// <summary>[슬롯 3개] 버튼 아래에 저장 칸 3개를 세로로 놓는다.</summary>
+        /// <summary>[슬롯 3개] 메뉴 아래에 저장 칸 카드 세 장을 나란히 놓는다.</summary>
         private void BuildSlotSelector(RectTransform column)
         {
-            var title = UIBuilder.CreateText(column, "SlotTitle", "저장 칸  (F5 저장 · F9 불러오기)", 15,
-                LabelKoreanColor, TextAnchor.LowerLeft);
+            RectTransform row = CreateRow(column, "Slots", SlotsTop, SlotHeight + 32f);
+
+            var title = UIBuilder.CreateText(row, "SlotTitle", "저장 칸", 15, HintColor, TextAnchor.UpperLeft);
             title.raycastTarget = false;
             UIBuilder.AddHudShadow(title);
-            PlaceRow(title.rectTransform, SlotsTop - 30f, 24f);
+            PlaceRow(title.rectTransform, 0f, 24f);
 
             int slotCount = SaveLoadController.SlotCount;
             slotButtons = new Button[slotCount];
             slotButtonLabels = new Text[slotCount];
+            slotButtonTitles = new Text[slotCount];
+            slotMarks = new Image[slotCount];
+            float width = (ColumnWidth - SlotGap * (slotCount - 1)) / slotCount;
 
             for (int i = 0; i < slotCount; i++)
             {
                 // 클로저가 캡처할 지역 변수는 반복문 안에서 새로 만든다(밖의 i를 캡처하면 전부 마지막 값이 된다).
                 int slot = i + 1;
-                var button = UIBuilder.CreateButton(column, "SlotButton" + slot, "", () => SelectSlot(slot));
-                PlaceRow(button.GetComponent<RectTransform>(), SlotsTop + i * (SlotHeight + 8f), SlotHeight);
+                var button = UIBuilder.CreateButton(row, "SlotButton" + slot, "", () => SelectSlot(slot));
+                UIBuilder.ApplyRounded(button.GetComponent<Image>());
+                button.navigation = new Navigation { mode = Navigation.Mode.None };
+                var rt = button.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.sizeDelta = new Vector2(width, SlotHeight);
+                rt.anchoredPosition = new Vector2(i * (width + SlotGap), -32f);
 
-                var label = button.GetComponentInChildren<Text>();
+                var number = UIBuilder.CreateText(rt, "Number", slot.ToString(), 18, DetailColor, TextAnchor.UpperLeft);
+                number.fontStyle = FontStyle.Bold;
+                number.raycastTarget = false;
+                number.rectTransform.anchorMin = Vector2.zero;
+                number.rectTransform.anchorMax = Vector2.one;
+                number.rectTransform.offsetMin = new Vector2(14f, 0f);
+                number.rectTransform.offsetMax = new Vector2(-8f, -9f);
+
+                var label = rt.Find("Label").GetComponent<Text>();
                 label.fontSize = 14;
-                label.alignment = TextAnchor.MiddleLeft;
+                label.alignment = TextAnchor.LowerLeft;
                 label.raycastTarget = false;
-                label.rectTransform.offsetMin = new Vector2(20f, 0f);
+                label.rectTransform.offsetMin = new Vector2(14f, 11f);
+                label.rectTransform.offsetMax = new Vector2(-8f, 0f);
+
+                slotMarks[i] = UIBuilder.CreatePanel(rt, "Mark", new Vector2(0f, 1f), Vector2.one,
+                    new Vector2(12f, -3f), new Vector2(-12f, 0f), AccentColor).GetComponent<Image>();
+                slotMarks[i].raycastTarget = false;
 
                 slotButtons[i] = button;
                 slotButtonLabels[i] = label;
+                slotButtonTitles[i] = number;
             }
 
             RefreshSlotButtons();
@@ -388,7 +513,7 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 캔버스와 타이틀 화면을 만든다: [정지 배경] → [오른쪽 그늘] → [메뉴 단] → [버전].
+        /// 캔버스와 타이틀 화면을 만든다: [정지 배경] → [오른쪽 그늘] → [메뉴 단: 제목, 메뉴, 저장 칸, 조작 안내].
         /// </summary>
         private void BuildUI()
         {
@@ -414,9 +539,14 @@ namespace MakeGame.UI
             menuGroup = menuGo.GetComponent<CanvasGroup>();
             menuGroup.alpha = 0f;
 
-            // 배경이 밝은 하늘이든 노을이든 글자가 읽히게 오른쪽만 어둡게 깐다.
-            UIBuilder.CreateGradient(menu, "Shade", UIBuilder.FadeRight, new Color(0.02f, 0.025f, 0.03f, 0.92f),
-                new Vector2(0.42f, 0f), Vector2.one, Vector2.zero, Vector2.zero);
+            // 글자 뒤만 어둡게 깐다. 상자가 없으므로 글자가 시작하는 자리에서 이미 충분히 어두워야 한다.
+            // 메뉴 단과 같은 쪽에 붙여, 화면이 넓어져도 그늘이 글자와 어긋나지 않는다.
+            var shade = new Color(0.012f, 0.018f, 0.025f, 0.82f);
+            const float solid = ColumnWidth + ColumnRight - 60f;
+            UIBuilder.CreateGradient(menu, "ShadeEdge", UIBuilder.FadeRight, shade,
+                new Vector2(1f, 0f), Vector2.one, new Vector2(-solid - 620f, 0f), new Vector2(-solid, 0f));
+            UIBuilder.CreateGradient(menu, "Shade", null, shade,
+                new Vector2(1f, 0f), Vector2.one, new Vector2(-solid, 0f), Vector2.zero);
 
             var columnGo = new GameObject("Column", typeof(RectTransform));
             columnGo.transform.SetParent(menu, false);
@@ -430,7 +560,20 @@ namespace MakeGame.UI
             BuildTitle(column);
             BuildButtons(column);
             BuildSlotSelector(column);
-            CreateVersionLabel(menu);
+            CreateFooter(column);
+            TickEnter(0f);
+            TickFocus(1f);
+        }
+
+        /// <summary>단 안에 차례로 나타날 한 묶음을 만든다. 만든 순서가 나타나는 순서다.</summary>
+        private RectTransform CreateRow(RectTransform column, string name, float top, float height)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasGroup));
+            go.transform.SetParent(column, false);
+            var rt = go.GetComponent<RectTransform>();
+            PlaceRow(rt, top, height);
+            entering.Add((go.GetComponent<CanvasGroup>(), rt, rt.anchoredPosition));
+            return rt;
         }
 
         /// <summary>
@@ -458,66 +601,50 @@ namespace MakeGame.UI
             fitter.aspectRatio = backgroundSprite.rect.width / Mathf.Max(1f, backgroundSprite.rect.height);
         }
 
-        /// <summary>
-        /// 제목. 나무와 금속 글자 로고(원래 타이틀 그림에서 따낸 것)를 쓰고, 없으면 글자로 적는다.
-        /// 로고는 단보다 넓어 오른쪽 끝을 버튼에 맞추고 왼쪽으로 뻗는다.
-        /// </summary>
+        /// <summary>제목 로고. 그림이 없으면 글자로 적는다.</summary>
         private void BuildTitle(RectTransform column)
         {
+            RectTransform row = CreateRow(column, "Title", TitleTop, 200f);
+
             var logo = Resources.Load<Sprite>("UI/title_logo");
             if (logo != null)
             {
-                var logoImage = UIBuilder.CreatePanel(column, "Logo", Vector2.one, Vector2.one, Vector2.zero, Vector2.zero, Color.white).GetComponent<Image>();
+                var logoImage = UIBuilder.CreatePanel(row, "Logo", new Vector2(0f, 1f), new Vector2(0f, 1f), Vector2.zero, Vector2.zero, Color.white).GetComponent<Image>();
                 logoImage.sprite = logo;
                 logoImage.preserveAspect = true;
                 logoImage.raycastTarget = false;
-                // 밝은 하늘이 뒤에 오면 금속 글자가 묻힌다. 그림자로 윤곽을 세운다.
-                var logoShadow = logoImage.gameObject.AddComponent<Shadow>();
-                logoShadow.effectColor = new Color(0f, 0f, 0f, 0.7f);
-                logoShadow.effectDistance = new Vector2(3f, -4f);
                 var logoRt = logoImage.rectTransform;
-                logoRt.pivot = Vector2.one;
+                logoRt.pivot = new Vector2(0f, 1f);
                 logoRt.sizeDelta = new Vector2(LogoWidth, LogoWidth * logo.rect.height / Mathf.Max(1f, logo.rect.width));
-                logoRt.anchoredPosition = new Vector2(10f, -LogoTop);
+                logoRt.anchoredPosition = new Vector2(-LogoPad, 0f);
                 return;
             }
 
-            var title = UIBuilder.CreateText(column, "Title", TitleText, 54, LabelKoreanColor, TextAnchor.LowerLeft);
+            var english = UIBuilder.CreateText(row, "TitleEn", TitleText, 24, AccentColor, TextAnchor.UpperLeft);
+            english.raycastTarget = false;
+            UIBuilder.AddHudShadow(english);
+            PlaceRow(english.rectTransform, 0f, 32f);
+
+            var title = UIBuilder.CreateText(row, "TitleKo", SubtitleText, 84, Color.white, TextAnchor.UpperLeft);
             title.fontStyle = FontStyle.Bold;
             title.raycastTarget = false;
-            title.horizontalOverflow = HorizontalWrapMode.Overflow;
             UIBuilder.AddHudShadow(title);
-            PlaceRow(title.rectTransform, TitleTop, 72f);
-
-            var subtitle = UIBuilder.CreateText(column, "Subtitle", SubtitleText, 26, AccentHoverColor, TextAnchor.UpperLeft);
-            subtitle.raycastTarget = false;
-            UIBuilder.AddHudShadow(subtitle);
-            PlaceRow(subtitle.rectTransform, TitleTop + 80f, 40f);
+            PlaceRow(title.rectTransform, 40f, 110f);
         }
 
-        /// <summary>메뉴 버튼 네 개.</summary>
+        /// <summary>메뉴 네 줄. 이어하기가 맨 위이고, 저장이 없으면 새 게임부터 고른 채로 시작한다.</summary>
         private void BuildButtons(RectTransform column)
         {
-            bool hasSave = HasSaveFile();
-
-            CreateMenuButton(column, 0, "NewGameButton", "새 게임", "NEW GAME", true, BeginNewGame);
-            continueButton = CreateMenuButton(column, 1, "ContinueButton", "이어하기", "CONTINUE", hasSave, ContinueGame);
-
-            // 슬롯을 바꾸면 이 버튼의 잠금 상태가 달라지므로 갱신할 부품의 참조를 들고 있는다.
-            var buttonRt = continueButton.GetComponent<RectTransform>();
-            continueBorder = buttonRt.Find("Accent").GetComponent<Image>();
-            continueKoreanLabel = buttonRt.Find("Label").GetComponent<Text>();
-            continueEnglishLabel = buttonRt.Find("LabelEn").GetComponent<Text>();
-            continueLockIcon = CreateLockIcon(buttonRt);
-            continueLockIcon.SetActive(!hasSave);
+            continueItem = CreateMenuItem(column, "ContinueButton", "이어하기", "", true, HasSaveFile(), ContinueGame);
+            CreateMenuItem(column, "NewGameButton", "새 게임", "추락 장면부터 시작", false, true, BeginNewGame);
 
             bool hasSettings = settingsMenu != null;
             UnityEngine.Events.UnityAction openSettings = null;
             if (hasSettings)
                 openSettings = settingsMenu.Open;
 
-            CreateMenuButton(column, 2, "SettingsButton", "설정", "SETTINGS", hasSettings, openSettings);
-            CreateMenuButton(column, 3, "QuitButton", "나가기", "QUIT", true, QuitGame);
+            CreateMenuItem(column, "SettingsButton", "설정", "소리 · 그래픽 · 조작", false, hasSettings, openSettings);
+            CreateMenuItem(column, "QuitButton", "나가기", "", false, true, QuitGame);
         }
 
         /// <summary>메뉴 단 안에서 위에서부터의 거리로 한 줄을 놓는다(폭은 단 전체).</summary>
@@ -531,122 +658,102 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 메뉴 버튼 하나: 반투명 바탕 + 왼쪽 강조 막대(Accent) + 한글(Label) + 영문(LabelEn).
-        /// 바탕의 상태색은 Button의 ColorTint가, 강조 막대는 AttachAccentGlow가 맡는다.
+        /// 메뉴 한 줄을 만든다: 투명한 누름 영역 위에 번짐(Glow), 막대(Bar), 이름(Label), 설명(Detail).
+        /// 상태 표시는 전부 TickFocus가 하므로 Button의 색 전환은 끈다.
         /// </summary>
-        private Button CreateMenuButton(RectTransform column, int index, string name, string korean, string english,
-            bool interactable, UnityEngine.Events.UnityAction onClick)
+        private MenuItem CreateMenuItem(RectTransform column, string name, string label, string detail, bool detailAlways,
+            bool interactable, UnityEngine.Events.UnityAction action)
         {
-            var button = UIBuilder.CreateButton(column, name, korean, onClick);
-            var rt = button.GetComponent<RectTransform>();
-            PlaceRow(rt, ButtonsTop + index * (ButtonHeight + ButtonGap), ButtonHeight);
+            int index = items.Count;
+            RectTransform row = CreateRow(column, name + "Row", ItemsTop + index * ItemHeight, ItemHeight);
 
-            // ColorTint가 흰색에 곱해지므로 실제 색은 전부 ColorBlock에 있다.
-            button.GetComponent<Image>().color = Color.white;
-            var colors = button.colors;
-            colors.normalColor = ButtonNormalColor;
-            colors.highlightedColor = ButtonHoverColor;
-            colors.pressedColor = ButtonPressedColor;
-            colors.selectedColor = ButtonNormalColor; // 클릭 후 계속 밝게 남아 있는 것 방지
-            colors.disabledColor = ButtonLockedColor;
-            colors.fadeDuration = 0.08f;
-            button.colors = colors;
+            var button = UIBuilder.CreateButton(row, name, label, action);
+            button.transition = Selectable.Transition.None;
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.interactable = interactable;
+            var rt = button.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            button.GetComponent<Image>().color = Color.clear; // 보이지 않지만 클릭은 받는다.
 
-            var accent = UIBuilder.CreatePanel(rt, "Accent",
-                anchorMin: Vector2.zero, anchorMax: new Vector2(0f, 1f),
-                offsetMin: new Vector2(0f, 12f), offsetMax: new Vector2(4f, -12f),
-                color: interactable ? AccentIdleColor : AccentLockedColor).GetComponent<Image>();
-            accent.raycastTarget = false;
+            var glow = UIBuilder.CreateGradient(rt, "Glow", UIBuilder.FadeTail, AccentColor,
+                Vector2.zero, Vector2.one, new Vector2(0f, 6f), new Vector2(0f, -6f));
+            glow.transform.SetAsFirstSibling();
 
-            var koreanLabel = rt.Find("Label").GetComponent<Text>();
-            koreanLabel.fontSize = 28;
-            koreanLabel.fontStyle = FontStyle.Bold;
-            koreanLabel.alignment = TextAnchor.MiddleLeft;
-            koreanLabel.color = interactable ? LabelKoreanColor : LabelKoreanLockedColor;
-            koreanLabel.raycastTarget = false;
-            koreanLabel.rectTransform.offsetMin = new Vector2(24f, 0f);
+            var bar = UIBuilder.CreatePanel(rt, "Bar", Vector2.zero, new Vector2(0f, 1f),
+                new Vector2(0f, 6f), new Vector2(4f, -6f), AccentColor).GetComponent<Image>();
+            bar.raycastTarget = false;
 
-            var englishLabel = UIBuilder.CreateText(rt, "LabelEn", english, 15,
-                interactable ? LabelEnglishColor : LabelEnglishLockedColor, TextAnchor.MiddleRight);
-            englishLabel.raycastTarget = false;
-            englishLabel.rectTransform.anchorMin = Vector2.zero;
-            englishLabel.rectTransform.anchorMax = Vector2.one;
-            englishLabel.rectTransform.offsetMin = Vector2.zero;
-            englishLabel.rectTransform.offsetMax = new Vector2(-56f, 0f);
+            var contentGo = new GameObject("Content", typeof(RectTransform));
+            contentGo.transform.SetParent(rt, false);
+            var content = contentGo.GetComponent<RectTransform>();
+            content.anchorMin = Vector2.zero;
+            content.anchorMax = Vector2.one;
+            content.offsetMin = Vector2.zero;
+            content.offsetMax = Vector2.zero;
 
-            AttachAccentGlow(button, accent);
-            return button;
-        }
+            var labelText = rt.Find("Label").GetComponent<Text>();
+            labelText.transform.SetParent(content, false);
+            labelText.fontSize = 34;
+            labelText.fontStyle = FontStyle.Bold;
+            labelText.alignment = TextAnchor.MiddleLeft;
+            labelText.raycastTarget = false;
+            UIBuilder.AddHudShadow(labelText);
 
-        /// <summary>
-        /// 마우스를 올리면 왼쪽 막대가 노을빛으로 켜진다. 잠긴 버튼은 반응하지 않는다.
-        /// 잠금 여부는 그 순간에 다시 읽는다(슬롯을 바꾸면 이어하기의 잠금이 달라진다).
-        /// </summary>
-        private void AttachAccentGlow(Button button, Image accent)
-        {
+            // 설명은 단의 오른쪽 끝에 고정한다(이름과 함께 밀리지 않는다).
+            var detailText = UIBuilder.CreateText(rt, "Detail", detail, 16, DetailColor, TextAnchor.MiddleRight);
+            detailText.raycastTarget = false;
+            detailText.rectTransform.anchorMin = Vector2.zero;
+            detailText.rectTransform.anchorMax = Vector2.one;
+            detailText.rectTransform.offsetMin = new Vector2(190f, 0f);
+            detailText.rectTransform.offsetMax = Vector2.zero;
+            UIBuilder.AddHudShadow(detailText);
+
+            var item = new MenuItem
+            {
+                button = button, content = content, label = labelText, detail = detailText, glow = glow, bar = bar,
+                action = action, detailAlways = detailAlways,
+            };
+            items.Add(item);
+
+            // 마우스를 올리면 그 줄을 고른다. 벗어나도 마지막에 고른 줄은 남는다(키보드와 같은 한 가지 상태).
             var trigger = button.gameObject.AddComponent<EventTrigger>();
-
             var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
             enter.callback.AddListener(_ =>
             {
                 if (button.interactable)
-                    accent.color = AccentHoverColor;
+                    focused = index;
             });
             trigger.triggers.Add(enter);
-
-            var exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
-            exit.callback.AddListener(_ => accent.color = button.interactable ? AccentIdleColor : AccentLockedColor);
-            trigger.triggers.Add(exit);
+            return item;
         }
 
-        /// <summary>
-        /// 잠긴 "이어하기" 버튼 오른쪽에 그림과 같은 자물쇠 표시를 그린다. 아이콘 에셋이 없으므로
-        /// 몸통 1개 + 고리 3개(좌/상/우)의 작은 사각형 조합으로 만든다. 전부 raycastTarget=false다.
-        /// [슬롯 3개] 만든 오브젝트를 돌려준다 - 호출부가 슬롯 상태에 따라 보였다 숨겼다 한다.
-        /// </summary>
-        private GameObject CreateLockIcon(RectTransform buttonRt)
+        /// <summary>맨 아래 한 줄: 왼쪽에 조작 안내, 오른쪽에 실제 버전.</summary>
+        private void CreateFooter(RectTransform column)
         {
-            var lockRoot = new GameObject("LockIcon", typeof(RectTransform));
-            lockRoot.transform.SetParent(buttonRt, false);
+            var footer = new GameObject("Footer", typeof(RectTransform)).GetComponent<RectTransform>();
+            footer.SetParent(column, false);
+            footer.anchorMin = Vector2.zero;
+            footer.anchorMax = new Vector2(1f, 0f);
+            footer.pivot = new Vector2(0.5f, 0f);
+            footer.sizeDelta = new Vector2(0f, 24f);
+            footer.anchoredPosition = new Vector2(0f, 44f);
 
-            var lockRt = lockRoot.GetComponent<RectTransform>();
-            lockRt.anchorMin = new Vector2(1f, 0.5f);
-            lockRt.anchorMax = new Vector2(1f, 0.5f);
-            lockRt.pivot = new Vector2(0.5f, 0.5f);
-            lockRt.sizeDelta = new Vector2(18f, 23f);
-            lockRt.anchoredPosition = new Vector2(-28f, 0f);
-
-            Color lockColor = new Color(0.72f, 0.68f, 0.60f, 0.9f);
-
-            CreateLockPart(lockRt, "Body", new Vector2(0f, 0f), new Vector2(1f, 0.55f), lockColor);
-            CreateLockPart(lockRt, "ShackleLeft", new Vector2(0.22f, 0.55f), new Vector2(0.36f, 0.9f), lockColor);
-            CreateLockPart(lockRt, "ShackleRight", new Vector2(0.64f, 0.55f), new Vector2(0.78f, 0.9f), lockColor);
-            CreateLockPart(lockRt, "ShackleTop", new Vector2(0.22f, 0.86f), new Vector2(0.78f, 1f), lockColor);
-
-            return lockRoot;
+            CreateFooterText(footer, "Hints", "↑ ↓  이동     Enter  선택     1 2 3  저장 칸", TextAnchor.MiddleLeft);
+            CreateFooterText(footer, "VersionText", DisplayVersion, TextAnchor.MiddleRight);
         }
 
-        /// <summary>자물쇠를 이루는 작은 사각형 하나.</summary>
-        private void CreateLockPart(RectTransform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Color color)
+        private static void CreateFooterText(RectTransform footer, string name, string content, TextAnchor alignment)
         {
-            var part = UIBuilder.CreatePanel(parent, name, anchorMin, anchorMax, Vector2.zero, Vector2.zero, color);
-            var image = part.GetComponent<Image>();
-            image.raycastTarget = false;
-        }
-
-        /// <summary>오른쪽 아래에 실제 버전을 적는다.</summary>
-        private void CreateVersionLabel(RectTransform menu)
-        {
-            var text = UIBuilder.CreateText(menu, "VersionText", "Version " + DisplayVersion, 14, LabelEnglishColor, TextAnchor.LowerRight);
+            var text = UIBuilder.CreateText(footer, name, content, 14, HintColor, alignment);
             text.raycastTarget = false;
-
-            var rt = text.rectTransform;
-            rt.anchorMin = new Vector2(1f, 0f);
-            rt.anchorMax = new Vector2(1f, 0f);
-            rt.pivot = new Vector2(1f, 0f);
-            rt.sizeDelta = new Vector2(ColumnWidth, 24f);
-            rt.anchoredPosition = new Vector2(-ColumnRight, 24f);
+            text.rectTransform.anchorMin = Vector2.zero;
+            text.rectTransform.anchorMax = Vector2.one;
+            text.rectTransform.offsetMin = Vector2.zero;
+            text.rectTransform.offsetMax = Vector2.zero;
+            UIBuilder.AddHudShadow(text);
         }
     }
 }

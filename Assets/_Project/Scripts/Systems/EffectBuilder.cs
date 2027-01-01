@@ -344,6 +344,14 @@ namespace MakeGame.Systems
             PlayOneShotBurst("HarvestPop", position, tint, 14, 0.45f, 1.2f, 2.2f, 0.05f, 0.11f, 1.4f);
         }
 
+        /// <summary>돌이나 나무가 부서진 자리에 피어오르는 옅은 먼지. amount는 0~1이다.</summary>
+        public static void PlayBreakDust(Vector3 position, Color tint, float amount)
+        {
+            tint.a = Mathf.Lerp(0.16f, 0.34f, amount);
+            PlayOneShotBurst("BreakDust", position, tint, Mathf.RoundToInt(Mathf.Lerp(5f, 14f, amount)),
+                Mathf.Lerp(0.6f, 1.2f, amount), 0.3f, Mathf.Lerp(0.7f, 1.4f, amount), 0.18f, Mathf.Lerp(0.3f, 0.6f, amount), 0.04f);
+        }
+
         /// <summary>
         /// 피격/출혈 팝(우선순위 3번). 위험 요소와 접촉한 그 순간, 맞은 지점 주변에 Danger Red 입자를
         /// 짧게 튀긴다. 기존 CombatFeedbackUI의 화면 테두리 플래시(2D)는 "맞았다"만 알려줄 뿐 방향이나

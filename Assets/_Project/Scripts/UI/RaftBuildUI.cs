@@ -91,13 +91,6 @@ namespace MakeGame.UI
         /// <summary>플레이어가 이만큼 멀어지면 창이 저절로 닫힌다(상호작용 거리에 더하는 여유, m).</summary>
         private const float AutoCloseSlack = 3f;
 
-        /// <summary>
-        /// 창 위치를 세션 동안 기억한다. static인 이유는 다른 창들과 같다 - 이 컴포넌트는 씬 로드마다
-        /// 통째로 새로 생성되므로 인스턴스 필드에 두면 씬을 다시 불러올 때마다 처음 자리로 돌아간다.
-        /// </summary>
-        private static bool hasSavedWindowPosition;
-        private static Vector2 savedWindowPosition;
-
         /// <summary>목록 한 줄이 들고 있는 화면 부품 + 마지막으로 그린 내용(다시 만들지 판단하는 캐시).</summary>
         private class BuildRow
         {
@@ -284,10 +277,9 @@ namespace MakeGame.UI
             if (!open)
                 return;
 
-            // 옮겨둔 자리를 복원하고, 해상도가 바뀌었을 경우를 대비해 화면 안으로 다시 맞춘다.
-            windowRt.anchoredPosition = hasSavedWindowPosition ? savedWindowPosition : DefaultWindowPosition();
+            // 끌어 둔 자리(없으면 처음 자리)에 연다. 화면 크기가 바뀌었으면 손잡이가 안으로 다시 맞춘다.
             if (dragHandle != null)
-                dragHandle.ClampNow();
+                dragHandle.Place();
 
             refreshTimer = RefreshInterval;
             RefreshAll();
@@ -498,11 +490,7 @@ namespace MakeGame.UI
             dragHandle = frame.drag;
             if (dragHandle != null)
             {
-                dragHandle.onMoved = position =>
-                {
-                    savedWindowPosition = position;
-                    hasSavedWindowPosition = true;
-                };
+                dragHandle.Remember(DefaultWindowPosition);
             }
 
             // 단계 요약은 제목 **옆**이다. 본문 첫 줄에 두면 창마다 요약이 다른 자리에 놓인다.

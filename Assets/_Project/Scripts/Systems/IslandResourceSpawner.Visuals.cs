@@ -613,27 +613,34 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
-        /// 둘째 열매를 첫 열매 옆의 땅에 3cm 묻히게 놓을 로컬 자리. 두 자리의 땅 높이 차이만 쓰므로 비탈에서도 뜨지 않는다.
+        /// 둘째 열매를 첫 열매와 같은 깊이로 땅에 닿게 놓을 로컬 자리. 두 자리의 보이는 땅(지형과 모래 덮개) 높이 차이만 쓰므로 비탈에서도 뜨지 않는다.
         /// 양옆 가운데 땅이 덜 기운 쪽을 고른다. 난수를 쓰지 않는다. size는 열매의 지름(m)이다.
         /// </summary>
         private static Vector3 RestBeside(Transform first, Vector3 parentScale, Vector3 side, float size)
         {
             Vector3 foot = first.position + Vector3.down * (parentScale.y * 0.5f);
-            float ground = TerrainSampler.SnapToGround(foot).y;
+            float ground = VisibleGround(foot);
             Vector3 best = side;
             float bestRise = float.MaxValue;
             foreach (Vector3 candidate in new[] { side, new Vector3(side.x, 0f, -side.z) })
             {
                 Vector3 spot = first.TransformPoint(candidate);
                 spot.y = foot.y;
-                float rise = TerrainSampler.SnapToGround(spot).y - ground;
+                float rise = VisibleGround(spot) - ground;
                 if (Mathf.Abs(rise) >= Mathf.Abs(bestRise))
                     continue;
                 bestRise = rise;
                 best = candidate;
             }
-            best.y = -0.5f + (size * 0.5f - 0.03f + bestRise) / Mathf.Max(0.0001f, parentScale.y);
+            best.y = -0.5f + (size * 0.5f + bestRise) / Mathf.Max(0.0001f, parentScale.y);
             return best;
+        }
+
+        /// <summary>그 자리에서 눈에 보이는 땅의 높이(지형과 그 위의 모래 덮개). 지형을 못 맞히면 받은 높이에서 잰다.</summary>
+        private static float VisibleGround(Vector3 spot)
+        {
+            Vector3 ground = TerrainSampler.SnapToGround(spot);
+            return ground.y + ForestDecor.CoverLift(ground);
         }
 
         /// <summary>대나무 한 포기(줄기와 잎)를 붙이고 렌더러를 돌려준다. 임포터가 `o` 두 개를 한 메시의
@@ -768,6 +775,22 @@ namespace MakeGame.Systems
 
         /// <summary>코코넛 껍질의 갈색. 분류색(음료 파랑)을 그대로 쓰면 파란 공으로 보인다. 그림(coconut)이 이 색으로 나눠져 있으니 pickups.py의 TINT와 같이 고칠 것.</summary>
         private static readonly Color CoconutHuskColor = new Color(0.80f, 0.69f, 0.56f);
+
+        // 보이는 땅에 눌려 들어간 깊이(m). 대나무는 곁줄기가 0.34m까지 퍼져 있어 비탈에서 밑동이 뜨지 않게 더 묻는다.
+        private const float NodeSink = 0.018f;
+        private const float BambooSink = 0.045f;
+
+        /// <summary>
+        /// 채집물을 지형에서 눈에 보이는 모래 덮개 위로 올릴 높이(m). 덮개가 없는 풀밭과 섬 밖에서는 0이라 예전 자리 그대로다.
+        /// 코코넛만은 둥글어서 어디서나 조금 눌려 들어간다. 난수를 쓰지 않는다.
+        /// </summary>
+        private static float CoverRise(string itemName, Vector3 ground)
+        {
+            float lift = ForestDecor.CoverLift(ground);
+            if (itemName == "코코넛")
+                return lift - NodeSink;
+            return Mathf.Max(0f, lift - (itemName == "대나무" ? BambooSink : NodeSink));
+        }
 
         /// <summary>비상식량이 든 바랜 나무 상자. 분류색(음식 주황)은 물건의 색이 아니다.</summary>
         private static readonly Color RationCrateColor = new Color(0.77f, 0.61f, 0.42f);

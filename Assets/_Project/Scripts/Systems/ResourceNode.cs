@@ -9,7 +9,7 @@ namespace MakeGame.Systems
     /// 상호작용 시 지정된 재료 아이템을 인벤토리에 지급하고 채집 스킬 경험치를 준다.
     /// 채집 가능 횟수가 모두 소진되면 일정 시간 후 다시 채집 가능한 상태로 재생된다.
     /// </summary>
-    public class ResourceNode : MonoBehaviour
+    public partial class ResourceNode : MonoBehaviour
     {
         [Tooltip("이 노드를 채집했을 때 얻는 재료 아이템")]
         public ItemData yieldItem;
@@ -195,6 +195,7 @@ namespace MakeGame.Systems
         private void Start()
         {
             BuildSilhouetteAccents();
+            SetUpLook();
         }
 
         /// <summary>
@@ -204,6 +205,7 @@ namespace MakeGame.Systems
         {
             Tick(Time.deltaTime);
             UpdateRipeVisuals();
+            UpdateLook(Time.deltaTime);
         }
 
         /// <summary>남은 횟수에 맞춰 열매를 켜고 끈다. 저장을 불러와 횟수가 바뀐 때에도 따라간다.</summary>
@@ -214,8 +216,10 @@ namespace MakeGame.Systems
 
             for (int i = 0; i < ripeVisuals.Length; i++)
             {
-                if (ripeVisuals[i] != null && ripeVisuals[i].activeSelf != CanHarvest)
-                    ripeVisuals[i].SetActive(CanHarvest);
+                // 여러 번 따는 버섯은 딴 만큼 갓이 줄어든다.
+                bool show = CanHarvest && i * maxHarvestCount < ripeVisuals.Length * remainingHarvestCount;
+                if (ripeVisuals[i] != null && ripeVisuals[i].activeSelf != show)
+                    ripeVisuals[i].SetActive(show);
             }
 
             if (unripeVisual != null && unripeVisual.activeSelf == CanHarvest)
@@ -628,7 +632,9 @@ namespace MakeGame.Systems
             // B4-11: 채집이 성공한 그 순간, 노드 위치에 짧은 파티클 팝을 터뜨린다. 지금까지 채집 성공의
             // 유일한 신호가 효과음뿐이라 소리를 껐거나 여러 노드를 연달아 칠 때 "방금 게 먹혔는지"가
             // 보이지 않았다. 입자 색은 EffectBuilder가 노드 표면 색을 그대로 읽어 쓴다.
-            EffectBuilder.PlayHarvestPop(gameObject);
+            // 나무와 돌은 입자 대신 조각이 튀고, 다 캐면 쓰러지거나 부서진다(ResourceNode.Look.cs).
+            if (!PlayBreak(inventory.transform.position))
+                EffectBuilder.PlayHarvestPop(gameObject);
 
             Harvested?.Invoke(this);
             return true;
@@ -754,7 +760,7 @@ namespace MakeGame.Systems
                 any = true;
             }
 
-            if (any)
+            if (any && !PlayBreak(inventory.transform.position))
                 EffectBuilder.PlayHarvestPop(gameObject);
             return any;
         }

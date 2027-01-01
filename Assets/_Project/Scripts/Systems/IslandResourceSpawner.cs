@@ -746,6 +746,7 @@ namespace MakeGame.Systems
             go.transform.localScale = scale;
             go.transform.rotation = rotation;
             go.transform.position = position + Vector3.up * GetHalfHeight(primitive, scale, rotation); // 프리미티브 종류별 반높이만큼 띄워 지형 위에 놓이게 한다
+            go.transform.position += Vector3.up * CoverRise(itemName, position); // 모래 덮개에 묻혀 밑이 잘려 보이지 않게 한다
             go.name = $"Resource_{itemName}";
             nodeSpots.Add(position);
 
