@@ -211,6 +211,7 @@ namespace MakeGame.Systems
                 case "나뭇가지": mesh = ResourceVisualLibrary.BranchStickUnit(variant); break;
                 case "돌조각": mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
                 case "부싯돌": mesh = ResourceVisualLibrary.StoneFlakeUnit(variant); break;
+                case "코코넛": mesh = ResourceVisualLibrary.CoconutUnit(variant); break;
                 // [4티어] 원석 2종은 돌조각과 같은 각진 파편 메시를 루트로 재사용한다(신규 모델 없음 규격).
                 // 실물 바위 모델이 로드되면 AddResourceDetailParts가 루트 렌더러를 끄고 모델로 갈아 끼운다.
                 case StoneOreItemName: mesh = ResourceVisualLibrary.RockChunkUnit(variant); break;
@@ -436,9 +437,17 @@ namespace MakeGame.Systems
                     // 자원이라(다른 자원과 실루엣이 겹치지 않는다) 여기서 아낀 예산을 대나무 포기에 넘긴다.
                     {
                         int extraCount = rng.NextInt(0, 2);
-                        Vector3[] offsets = { new Vector3(0.4f, -0.05f, 0.1f), new Vector3(-0.35f, -0.08f, 0.25f) };
-                        for (int i = 0; i < extraCount && i < offsets.Length; i++)
-                            AddPart(go, $"Coconut{i + 2}", PrimitiveType.Sphere, offsets[i], new Vector3(0.38f, 0.38f, 0.38f), parentScale, Quaternion.identity, color, textureName);
+                        // 모델은 긴 축이 x라 옆(z)에 나란히 놓아야 두 개로 읽힌다. 모델이 없으면 예전처럼 구를 붙인다.
+                        Mesh nut = ResourceVisualLibrary.CoconutUnit(0);
+                        var rootFilter = go.GetComponent<MeshFilter>();
+                        if (nut != null && rootFilter != null && rootFilter.sharedMesh == nut)
+                            nut = ResourceVisualLibrary.CoconutUnit(1);
+                        Vector3 offset = nut != null && extraCount > 0
+                            ? RestBeside(go.transform, parentScale, new Vector3(0.10f, 0f, 0.71f), 0.38f)
+                            : new Vector3(0.4f, -0.05f, 0.1f);
+                        Quaternion turn = nut != null ? Quaternion.Euler(0f, 162f, 0f) : Quaternion.identity;
+                        if (extraCount > 0)
+                            AddPart(go, "Coconut2", PrimitiveType.Sphere, offset, new Vector3(0.38f, 0.38f, 0.38f), parentScale, turn, color, textureName, nut);
                         break;
                     }
 
@@ -603,6 +612,30 @@ namespace MakeGame.Systems
                 renderer.sharedMaterial = ResourceVisualLibrary.GetMaterial(color, textureName);
         }
 
+        /// <summary>
+        /// 둘째 열매를 첫 열매 옆의 땅에 3cm 묻히게 놓을 로컬 자리. 두 자리의 땅 높이 차이만 쓰므로 비탈에서도 뜨지 않는다.
+        /// 양옆 가운데 땅이 덜 기운 쪽을 고른다. 난수를 쓰지 않는다. size는 열매의 지름(m)이다.
+        /// </summary>
+        private static Vector3 RestBeside(Transform first, Vector3 parentScale, Vector3 side, float size)
+        {
+            Vector3 foot = first.position + Vector3.down * (parentScale.y * 0.5f);
+            float ground = TerrainSampler.SnapToGround(foot).y;
+            Vector3 best = side;
+            float bestRise = float.MaxValue;
+            foreach (Vector3 candidate in new[] { side, new Vector3(side.x, 0f, -side.z) })
+            {
+                Vector3 spot = first.TransformPoint(candidate);
+                spot.y = foot.y;
+                float rise = TerrainSampler.SnapToGround(spot).y - ground;
+                if (Mathf.Abs(rise) >= Mathf.Abs(bestRise))
+                    continue;
+                bestRise = rise;
+                best = candidate;
+            }
+            best.y = -0.5f + (size * 0.5f - 0.03f + bestRise) / Mathf.Max(0.0001f, parentScale.y);
+            return best;
+        }
+
         /// <summary>대나무 한 포기(줄기와 잎)를 붙이고 렌더러를 돌려준다. 임포터가 `o` 두 개를 한 메시의
         /// 서브메시로 합쳐 오면 렌더러 하나에 머티리얼 두 장을 준다.</summary>
         private Renderer[] AddBambooModel(GameObject parent, string name, Vector3 offset, Vector3 parentScale,
@@ -733,8 +766,8 @@ namespace MakeGame.Systems
 
         // 아래 네 색은 표면 텍스처(thatch, driftwood)가 곱해져 어두워지는 것을 감안해 보이는 색보다 밝게 적는다.
 
-        /// <summary>코코넛 껍질의 갈색. 분류색(음료 파랑)을 그대로 쓰면 파란 공으로 보인다.</summary>
-        private static readonly Color CoconutHuskColor = new Color(0.66f, 0.47f, 0.30f);
+        /// <summary>코코넛 껍질의 갈색. 분류색(음료 파랑)을 그대로 쓰면 파란 공으로 보인다. 그림(coconut)이 이 색으로 나눠져 있으니 pickups.py의 TINT와 같이 고칠 것.</summary>
+        private static readonly Color CoconutHuskColor = new Color(0.80f, 0.69f, 0.56f);
 
         /// <summary>비상식량이 든 바랜 나무 상자. 분류색(음식 주황)은 물건의 색이 아니다.</summary>
         private static readonly Color RationCrateColor = new Color(0.77f, 0.61f, 0.42f);
@@ -799,7 +832,7 @@ namespace MakeGame.Systems
                 case HerbItemName: return "leaf";
                 case MarbleOreItemName: return "noise"; // [4티어] 대리석 원석 = 매끈한 표면(거친 rock 결을 쓰지 않는다)
                 case "천조각": return "thatch";   // 엮인 섬유
-                case "코코넛": return "thatch";   // 코코넛 겉껍질의 섬유질
+                case "코코넛": return "coconut";  // 마른 겉껍질의 세로 섬유(전용 그림)
                 case "비상식량": return "driftwood"; // 표류한 나무 배급 상자
                 default: return null;
             }

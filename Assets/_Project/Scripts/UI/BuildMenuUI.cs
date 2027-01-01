@@ -14,7 +14,7 @@ namespace MakeGame.UI
     ///
     /// 창 껍데기(제목줄·닫기 버튼·드래그 손잡이·여백)는 <see cref="UIBuilder.CreateSkinnedWindow"/>
     /// 하나에서 받는다 - 이 파일은 **본문 안쪽만** 배치하므로 제목줄 높이나 창 여백을 스스로 알지 못한다.
-    /// 칸만은 88px로 인벤토리(62)보다 크게 두는데, 부품은 형태로 구별해야 해서 아이콘이 작으면 못 고른다.
+    /// 칸만은 인벤토리보다 크게 두는데, 부품은 형태로 구별해야 해서 아이콘이 작으면 못 고른다.
     ///
     /// 씬에 인스턴스가 없다(씬 파일을 편집할 수 없다). QuestUI와 같은 RuntimeInitializeOnLoadMethod +
     /// sceneLoaded 패턴으로 씬 로드마다 스스로 생성되므로 **코드 기본값이 유일한 진실**이다.
@@ -81,17 +81,18 @@ namespace MakeGame.UI
         };
 
         // ── 치수 ────────────────────────────────────────────────────────────────
-        private const float SlotSize = 88f;
+        private const float SlotSize = 112f;
+        private const float SlotHeight = 152f;  // 이름, 그림, 재료 세 줄
         private const float SlotSpacing = 8f;
         private const float HintHeight = 16f;
-        private const float StyleHeight = 30f;
+        private const float StyleHeight = 38f;
 
         // 세로 배치의 기준점은 창 위가 아니라 **본문 왼쪽 위(0,0)**다 - 제목줄·구분선·여백은
         // 골격(UITheme.ChromeTop/ChromeBottom)이 이미 빼 두었다.
         private const float GridTop = 0f;
-        private const float StyleTop = GridTop + SlotSize + 8f;
+        private const float StyleTop = GridTop + SlotHeight + 8f;
         private const float HintTop = StyleTop + StyleHeight + 8f;
-        private const float BodyHeight = HintTop + HintHeight;                                       // 150
+        private const float BodyHeight = HintTop + HintHeight;                                       // 222
 
         /// <summary>
         /// 본문 폭은 **칸 수에서 계산한다**(예전에는 5칸을 상수로 박아 뒀다). 부품이 늘 때 배열만 고치면
@@ -99,7 +100,7 @@ namespace MakeGame.UI
         /// 정적 초기화 순서(선언 순서)상 안전하다.
         /// </summary>
         private static readonly float BodyWidth =
-            SlotTypes.Length * SlotSize + (SlotTypes.Length - 1) * SlotSpacing;                      // 8칸 = 760
+            SlotTypes.Length * SlotSize + (SlotTypes.Length - 1) * SlotSpacing;                      // 8칸 = 952
 
         /// <summary>기본 자리 계산에만 쓰는 창 전체 높이(본문 + 골격이 더하는 위아래 여백).</summary>
         private const float WindowHeight = BodyHeight + UITheme.ChromeTop + UITheme.ChromeBottom;
@@ -373,6 +374,8 @@ namespace MakeGame.UI
             };
 
             RectTransform grid = UIBuilder.CreateSlotGrid(body, "PieceGrid", SlotTypes.Length, SlotSize, SlotSpacing, GridTop);
+            grid.GetComponent<GridLayoutGroup>().cellSize = new Vector2(SlotSize, SlotHeight);
+            grid.sizeDelta = new Vector2(grid.sizeDelta.x, SlotHeight);
 
             for (int i = 0; i < SlotTypes.Length; i++)
                 slots.Add(CreateSlot(grid, i, SlotTypes[i]));
@@ -395,13 +398,13 @@ namespace MakeGame.UI
                 RectTransform iconRt = chip.icon.rectTransform;
                 iconRt.anchorMin = Vector2.zero;
                 iconRt.anchorMax = new Vector2(0f, 1f);
-                iconRt.offsetMin = new Vector2(6f, 4f);
-                iconRt.offsetMax = new Vector2(28f, -4f);
+                iconRt.offsetMin = new Vector2(5f, 3f);
+                iconRt.offsetMax = new Vector2(37f, -3f);
 
                 chip.letterLabel.gameObject.SetActive(true);
                 chip.letterLabel.fontSize = UITheme.FontBody;
                 chip.letterLabel.alignment = TextAnchor.MiddleLeft;
-                chip.letterLabel.rectTransform.offsetMin = new Vector2(32f, 0f);
+                chip.letterLabel.rectTransform.offsetMin = new Vector2(41f, 0f);
                 chip.letterLabel.rectTransform.offsetMax = new Vector2(-2f, 0f);
 
                 chip.input.index = i;
@@ -492,19 +495,27 @@ namespace MakeGame.UI
             visual.letterLabel.alignment = TextAnchor.UpperCenter;
             visual.letterLabel.color = slot.locked ? DimGray : Color.white;
             RectTransform nameRt = visual.letterLabel.rectTransform;
-            nameRt.offsetMin = new Vector2(2f, 66f);
+            nameRt.offsetMin = new Vector2(2f, SlotHeight - 22f);
             nameRt.offsetMax = new Vector2(-2f, -6f);
 
             // 아이콘: 가운데 좁은 띠. 카탈로그가 지정한 ItemData에 스프라이트가 있을 때만 켠다.
             RectTransform iconRt = visual.icon.rectTransform;
-            iconRt.offsetMin = new Vector2(28f, 40f);
-            iconRt.offsetMax = new Vector2(-28f, -24f);
+            iconRt.offsetMin = new Vector2(14f, 66f);
+            iconRt.offsetMax = new Vector2(-14f, -22f);
             if (!entry.isRaft)
+            {
                 ApplyPieceIcon(slot, entry.type);
+            }
+            else
+            {
+                visual.icon.sprite = Resources.Load<Sprite>("Sprites/piece_Raft");
+                visual.icon.enabled = visual.icon.sprite != null;
+            }
 
             // 숫자키: 우상단(기본 자리인 우하단은 재료 글자와 겹친다).
             visual.countLabel.gameObject.SetActive(true);
             visual.countLabel.text = slot.locked ? "-" : (index + 1).ToString();
+            visual.countLabel.fontSize = UITheme.FontBody;
             visual.countLabel.alignment = TextAnchor.UpperRight;
             visual.countLabel.color = slot.locked ? DimGray : HintGray;
             RectTransform countRt = visual.countLabel.rectTransform;
@@ -513,15 +524,16 @@ namespace MakeGame.UI
             countRt.pivot = new Vector2(1f, 1f);
             countRt.anchoredPosition = new Vector2(-5f, -4f);
 
-            // 재료: 칸 아래쪽. "이름 보유/필요" 한 줄씩. 여기만 4단계 밖의 10pt인 이유는 계단이
-            // 재료 두 줄 + "참 바닥" 줄까지 세 줄이라, 12pt로 키우면 마지막 줄이 칸 밖으로 잘려 나가서다.
-            slot.costLabel = UIBuilder.CreateText(visual.go.transform, "Cost", "", 10, NeutralGray, TextAnchor.LowerCenter);
+            // 재료: 그림 아래부터 한 줄씩. 가장 긴 것이 세 줄이다.
+            slot.costLabel = UIBuilder.CreateText(visual.go.transform, "Cost", "", UITheme.FontBody, NeutralGray, TextAnchor.UpperCenter);
             slot.costLabel.raycastTarget = false;
+            slot.costLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+            slot.costLabel.verticalOverflow = VerticalWrapMode.Overflow;
             RectTransform costRt = slot.costLabel.rectTransform;
             costRt.anchorMin = Vector2.zero;
             costRt.anchorMax = Vector2.one;
-            costRt.offsetMin = new Vector2(4f, 4f);
-            costRt.offsetMax = new Vector2(-4f, -50f);
+            costRt.offsetMin = new Vector2(4f, 8f);
+            costRt.offsetMax = new Vector2(-4f, 62f - SlotHeight);
 
             visual.input.index = index;
             if (!slot.locked)

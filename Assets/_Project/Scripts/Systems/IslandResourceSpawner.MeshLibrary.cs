@@ -540,6 +540,25 @@ namespace MakeGame.Systems
         }
 
         /// <summary>
+        /// 껍질째 마른 코코넛(구 규격 |v|&lt;=0.5, 모양 두 가지). 모델은 Tools/blender/units/pickups.py가 만든다.
+        /// 못 찾으면 null이고 다음에 다시 찾는다. 그때는 기본 구가 그대로 보인다.
+        /// </summary>
+        public static Mesh CoconutUnit(int variant)
+        {
+            string name = Mathf.Abs(variant) % 2 == 0 ? "pickup_coconut_a" : "pickup_coconut_b";
+            Mesh cached;
+            if (meshCache.TryGetValue(name, out cached) && cached != null)
+                return cached;
+
+            var prefab = Resources.Load<GameObject>("Models/" + name);
+            var filter = prefab != null ? prefab.GetComponentInChildren<MeshFilter>(true) : null;
+            if (filter == null || filter.sharedMesh == null)
+                return null;
+            meshCache[name] = filter.sharedMesh;
+            return filter.sharedMesh;
+        }
+
+        /// <summary>
         /// 곁줄기용 대나무(미터 규격, 밑동이 원점). 변주마다 높이 2.25~3.85m · 지름 6.4~9.6cm ·
         /// 기울기 0.14~0.38m · 마디 5~9개가 다르게 조합돼 있어, 한 포기 안에서 줄기가 서로 다르게 읽힌다.
         /// 기울기를 메시에 구워 넣는 이유는 AddMeshPart 주석 참고(전단 방지).

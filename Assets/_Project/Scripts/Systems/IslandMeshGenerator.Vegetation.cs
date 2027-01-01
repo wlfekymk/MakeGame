@@ -272,8 +272,9 @@ namespace MakeGame.Systems
             // 이 파일의 private이고, 그것을 GrassFieldSystem에 복사하면 "같은 판정을 두 곳이 따로
             // 계산하는" 단일 소스 위반이 생긴다(B55가 세 소비자를 한 함수로 묶은 이유와 같다).
             // 델리게이트 1개는 섬 생성 1회당 1회 할당이고 프레임당 비용은 0이다.
+            float sandSpan;
             using (WorldClock.Measure("모래와 풀 덮개"))
-                BuildGroundCaps(root.transform, islandObject, radius, boundaryPhaseA, boundaryPhaseB,
+                sandSpan = BuildGroundCaps(root.transform, islandObject, radius, boundaryPhaseA, boundaryPhaseB,
                     MakeRockGrassKeep(rockField));
 
             // (2) 초목 개수: 반지름에 선형 비례시키되 규모별 상한을 두고, 마지막에 섬 전체 상한을 강제한다.
@@ -405,7 +406,7 @@ namespace MakeGame.Systems
             // 숲 바닥 식물. 여기서는 자리만 등록하고, 실제 심기는 카메라가 다가갔을 때 한다.
             ForestDecor.Register(islandObject, radius, forest, GrassLineHeight(islandObject),
                 MakeRockGrassKeep(rockField), archetype, isStartIsland);
-            ForestDecor.SetSandLine(islandObject.transform, GrassLineHeight(islandObject), boundaryPhaseA, boundaryPhaseB,
+            ForestDecor.SetSandLine(islandObject.transform, GrassLineHeight(islandObject), boundaryPhaseA, boundaryPhaseB, sandSpan,
                 archetype.archetype != IslandArchetype.Tropical);
 
             using (WorldClock.Measure("덤불과 풀포기"))

@@ -322,6 +322,36 @@ namespace MakeGame.UI
             return plate;
         }
 
+        private static readonly System.Collections.Generic.List<RectTransform> windows = new System.Collections.Generic.List<RectTransform>();
+        private static readonly Vector3[] corners = new Vector3[4];
+
+        /// <summary>창틀이 창 밖으로 나오는 폭까지 넣은 여유.</summary>
+        private const float WindowClearance = 16f;
+
+        /// <summary>canvas의 좌표(가운데가 0)로 준 네모가 지금 열려 있는 창(공용 골격으로 만든 것)과 겹치는가. 화면 픽셀로 재지 않아 캔버스를 카메라로 그릴 때도 맞다.</summary>
+        public static bool OverlapsOpenWindow(Transform canvas, Rect rect)
+        {
+            for (int i = windows.Count - 1; i >= 0; i--)
+            {
+                RectTransform window = windows[i];
+                if (window == null)
+                {
+                    windows.RemoveAt(i); // 씬이 바뀌며 사라진 창
+                    continue;
+                }
+                if (!window.gameObject.activeInHierarchy)
+                    continue;
+
+                window.GetWorldCorners(corners);
+                Vector3 min = canvas.InverseTransformPoint(corners[0]);
+                Vector3 max = canvas.InverseTransformPoint(corners[2]);
+                if (rect.xMax > min.x - WindowClearance && rect.xMin < max.x + WindowClearance
+                    && rect.yMax > min.y - WindowClearance && rect.yMin < max.y + WindowClearance)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>상자 없이 월드 위에 놓이는 글자에 그림자를 붙인다.</summary>
         public static void AddHudShadow(Text text)
         {
@@ -860,6 +890,7 @@ namespace MakeGame.UI
             frame.window = CreateWindow(parent, name,
                 bodyWidth + UITheme.ChromeWidth,
                 bodyHeight + UITheme.ChromeTop + UITheme.ChromeBottom);
+            windows.Add(frame.window);
 
             frame.header = CreatePanel(frame.window, "Header",
                 anchorMin: new Vector2(0f, 1f), anchorMax: new Vector2(1f, 1f),
@@ -1109,8 +1140,8 @@ namespace MakeGame.UI
             var iconRt = iconGo.GetComponent<RectTransform>();
             iconRt.anchorMin = Vector2.zero;
             iconRt.anchorMax = Vector2.one;
-            iconRt.offsetMin = new Vector2(8f, 10f); // 왼쪽은 색 띠, 아래쪽은 막대·개수 자리
-            iconRt.offsetMax = new Vector2(-6f, -6f);
+            iconRt.offsetMin = new Vector2(7f, 7f); // 왼쪽은 색 띠, 아래쪽은 막대 자리
+            iconRt.offsetMax = new Vector2(-4f, -4f);
             slot.icon = iconGo.GetComponent<Image>();
             slot.icon.raycastTarget = false;
             slot.icon.preserveAspect = true;
@@ -1140,23 +1171,72 @@ namespace MakeGame.UI
             }
 
             // 개수: 우하단. 밝은 아이콘 위에서도 읽히도록 그림자를 깐다(색을 하나 더 만들지 않는 방법).
-            slot.countLabel = CreateText(go.transform, "Count", "", 12, Color.white, TextAnchor.LowerRight);
+            slot.countLabel = CreateText(go.transform, "Count", "", UITheme.FontHeading, Color.white, TextAnchor.LowerRight);
             slot.countLabel.raycastTarget = false;
             slot.countLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
             var countRt = slot.countLabel.rectTransform;
             countRt.anchorMin = new Vector2(1f, 0f);
             countRt.anchorMax = new Vector2(1f, 0f);
             countRt.pivot = new Vector2(1f, 0f);
-            countRt.sizeDelta = new Vector2(50f, 18f);
-            countRt.anchoredPosition = new Vector2(-5f, 8f);
-            var countShadow = slot.countLabel.gameObject.AddComponent<Shadow>();
-            countShadow.effectColor = new Color(0f, 0f, 0f, 0.9f);
-            countShadow.effectDistance = new Vector2(1f, -1f);
+            countRt.sizeDelta = new Vector2(60f, 22f);
+            countRt.anchoredPosition = new Vector2(-6f, 7f);
+            // 사진 같은 그림 위에 글자가 얹히므로 그림자 한 겹으로는 묻힌다. 사방을 두른다.
+            var countOutline = slot.countLabel.gameObject.AddComponent<Outline>();
+            countOutline.effectColor = new Color(0f, 0f, 0f, 0.95f);
+            countOutline.effectDistance = new Vector2(1.5f, -1.5f);
             slot.countLabel.gameObject.SetActive(false);
 
             slot.input = go.GetComponent<InventorySlotView>();
 
             return slot;
+        }
+
+        /// <summary>
+        /// 세로 스크롤 영역. 내용이 다 보이면 막대가 저절로 숨는다. 돌려주는 ScrollRect의 content에 내용을 붙인다.
+        /// 막대는 영역 오른쪽 바깥 2px 자리에 서므로 부르는 쪽이 그만큼 비워 둔다.
+        /// </summary>
+        public static ScrollRect CreateVerticalScroll(RectTransform parent, string name, RectTransform content, float wheelStep)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(ScrollRect));
+            go.transform.SetParent(parent, false);
+            var root = go.GetComponent<RectTransform>();
+            root.anchorMin = new Vector2(0f, 1f);
+            root.anchorMax = new Vector2(0f, 1f);
+            root.pivot = new Vector2(0f, 1f);
+
+            // 투명하지만 클릭은 받는다. 그래야 빈 곳에서도 휠과 끌기가 먹는다.
+            var viewport = CreatePanel(root, "Viewport", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Color.clear);
+            var mask = viewport.gameObject.AddComponent<RectMask2D>();
+            mask.padding = new Vector4(-4f, -4f, -4f, -4f); // 커서를 올린 칸은 조금 커지므로 가장자리에서 잘리지 않게 한다
+
+            if (content == null)
+                content = new GameObject("Content", typeof(RectTransform)).GetComponent<RectTransform>();
+            content.SetParent(viewport, false);
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(0f, 1f);
+            content.pivot = new Vector2(0f, 1f);
+            content.anchoredPosition = Vector2.zero;
+
+            var track = CreatePanel(root, "ScrollBar", new Vector2(1f, 0f), Vector2.one,
+                new Vector2(3f, 0f), new Vector2(8f, 0f), new Color(0.33f, 0.28f, 0.22f, 1f));
+            var handle = CreatePanel(track, "Handle", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero,
+                new Color(1f, 0.9f, 0.4f, 1f));
+            var bar = track.gameObject.AddComponent<Scrollbar>();
+            bar.handleRect = handle;
+            bar.targetGraphic = handle.GetComponent<Image>();
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            bar.navigation = new Navigation { mode = Navigation.Mode.None };
+
+            var scroll = go.GetComponent<ScrollRect>();
+            scroll.viewport = viewport;
+            scroll.content = content;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = wheelStep;
+            scroll.verticalScrollbar = bar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            return scroll;
         }
 
         /// <summary>

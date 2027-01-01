@@ -296,6 +296,8 @@ namespace MakeGame.Systems
         private static readonly int GoldenId = Shader.PropertyToID("_Golden");
         private static readonly int NightId = Shader.PropertyToID("_Night");
         private static readonly int MoonGlintId = Shader.PropertyToID("_MG_MoonGlint");
+        private static readonly int MoonlitId = Shader.PropertyToID("_MG_Moonlit");
+        private static readonly int LightSwapId = Shader.PropertyToID("_MG_LightSwap");
         private static readonly int OvercastId = Shader.PropertyToID("_Overcast");
         private static readonly int StarRotationId = Shader.PropertyToID("_StarRotation");
 
@@ -491,6 +493,11 @@ namespace MakeGame.Systems
             float morning = MorningWeight(t) * (1f - rainIntensity);
             sunLight.intensity *= Mathf.Lerp(1f, morningSunBoost, morning);
             Shader.SetGlobalFloat(MoonGlintId, moonUp ? moonGlint * (1f - dayFactor) * (1f - rainIntensity) : 0f);
+
+            // 구름이 밤의 색으로 넘어간 정도. 빛이 달로 바뀌는 순간 0에서 시작해 밤이 깊어지며 1이 된다.
+            // 광원의 색만 보고 밤을 가르면 그 한 프레임에 구름의 환경광과 가장자리가 툭 바뀐다.
+            Shader.SetGlobalFloat(MoonlitId, Mathf.SmoothStep(0f, 1f, moonBlend * 2f - 1f));
+            Shader.SetGlobalFloat(LightSwapId, 1f - handover);
 
             Color goldenLight = isMorning ? dawnColor : duskDawnColor;
             Color goldenSky = isMorning ? dawnSkyTint : duskDawnSkyTint;

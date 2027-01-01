@@ -44,7 +44,7 @@ namespace MakeGame.UI
 
         // ── 치수 (인벤토리 창과 같은 칸 크기·간격을 쓴다) ──────────────────────────
         private const int Columns = 6;
-        private const float SlotSize = 62f;
+        private const float SlotSize = UITheme.ItemSlotSize;
         private const float SlotSpacing = 6f;
 
         /// <summary>한 줄이 차지하는 세로 길이(칸 + 간격). 가상화 계산의 기준 단위다.</summary>
@@ -335,7 +335,7 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 처음 열 때의 기본 자리: 화면 한가운데(창이 844px로 넓어 좌우 어느 쪽에도 붙일 수 없다).
+        /// 처음 열 때의 기본 자리: 화면 한가운데(창이 1108px로 넓어 좌우 어느 쪽에도 붙일 수 없다).
         /// 피벗이 (0.5, 1)이라 y는 창의 위쪽 모서리다 - 높이의 절반만큼 올리면 세로 중앙에 온다.
         /// </summary>
         private static Vector2 DefaultWindowPosition()

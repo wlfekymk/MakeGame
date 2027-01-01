@@ -45,6 +45,9 @@
 //    놓이는 쇄파 리본(MGShoreBreak)이 수면에 잘리지 않게 하는 여유다.
 //  * [물 v6] 잔물결은 water_n 텍스처 4겹이다(사인 2겹은 줄무늬로 보였다). 텍스처가 없으면
 //    _WaterNormalOn = 0이라 예전 사인 잔물결로 돌아간다.
+//  * [난바다 물결] 수면은 세 층이다. 너울(정점이 움직이는 큰 파도 네 개), 중간 물결(water_swell 두 겹, 마루가 옆으로
+//    긴 파장 4~20m), 잔물결(water_n 두 겹). 중간 물결의 높이가 골을 어둡게, 등성이를 밝게 하고 잔물결의 세기도 정한다.
+//    water_swell이 없으면 _WaterSwellOn = 0이라 water_n을 크게 늘인 두 겹이 대신한다. 읽는 횟수는 어느 쪽이든 네 번이다.
 //  * 파도 시간은 셰이더 내장 _Time이 아니라 C#(Update)이 매 프레임 넣는 _MG_WaveTime을 쓴다.
 //    Time.time은 Time.timeScale = 0에서 멈추므로 타이틀 화면에서 바다가 정지하는 기존 동작이
 //    그대로 유지된다(UV 스크롤도 같은 이유로 C#에서 멈춘다).
@@ -80,6 +83,8 @@ Shader "MG/Ocean"
         _DepthFadeShallow("흡수 시작 깊이(m, 이보다 얕으면 청록)", Float) = 2.0
         _WaterNormalMap("잔물결(RG 기울기 / B 높이 / A 마루)", 2D) = "bump" {}
         _WaterNormalOn("잔물결 텍스처가 있는가(C#이 1을 넣는다)", Range(0.0, 1.0)) = 0.0
+        _WaterSwellMap("난바다 중간 물결(water_swell: RG 기울기 / B 높이 / A 마루)", 2D) = "gray" {}
+        _WaterSwellOn("중간 물결 텍스처가 있는가(C#이 1을 넣는다)", Range(0.0, 1.0)) = 0.0
         _FoamMap("거품(shore_foam: R 마스크 / G 디졸브 / B 디테일 / A 덩어리)", 2D) = "black" {}
         _ShoreFoamMap("물가 거품(shore_lace: R 두께 순위). MGShoreline과 같은 그림", 2D) = "black" {}
         _Absorption("빛 흡수율(1/m, RGB). 붉은빛이 먼저 사라져 청록이 된다", Vector) = (0.42, 0.10, 0.075, 0)
@@ -170,10 +175,12 @@ Shader "MG/Ocean"
                 float4 _Absorption;
                 float _Turbidity;
                 half _WaterNormalOn;
+                half _WaterSwellOn;
             CBUFFER_END
 
             TEXTURE2D(_WaterNormalMap);
             SAMPLER(sampler_WaterNormalMap);
+            TEXTURE2D(_WaterSwellMap); // 샘플러는 위의 것을 함께 쓴다(반복, 밉, 이방성이 같다)
             TEXTURE2D(_ShoreFoamMap); SAMPLER(sampler_ShoreFoamMap);
             TEXTURE2D(_FoamMap);
             SAMPLER(sampler_FoamMap);
@@ -296,6 +303,41 @@ Shader "MG/Ocean"
                 return float3(cs.x * n.x - cs.y * n.y, cs.y * n.x + cs.x * n.y, c.a);
             }
 
+            // 중간 물결 한 겹. xy = 기울기(표준편차 단위), z = 높이(표준편차 단위, 평균 0), w = 부서질 만큼 뾰족한 마루.
+            // cs는 나아가는 방향이다. 바람을 따라 돌리지 않는다. 원점을 축으로 돌면 먼 섬에서는 무늬가 미끄러진다.
+            float4 MGSwellLayer(float2 p, float tileMeters, float2 cs, float metersPerSecond, float t)
+            {
+                float2 q = float2(cs.x * p.x + cs.y * p.y, -cs.y * p.x + cs.x * p.y);
+                q.x -= metersPerSecond * t;
+                float4 c = SAMPLE_TEXTURE2D(_WaterSwellMap, sampler_WaterNormalMap, q / tileMeters);
+                float2 n = (c.rg * 2.0 - 1.0) * 3.5;
+                return float4(cs.x * n.x - cs.y * n.y, cs.y * n.x + cs.x * n.y, c.b * 6.0 - 3.0, c.a);
+            }
+
+            // 한낮의 윤슬. 높은 해는 수면의 작은 거울 조각마다 따로 비쳐 점으로 흩어진다. 화소 크기를 따라가는 월드 격자
+            // 두 단계를 섞어 칸마다 점을 하나 찍고 저마다의 박자로 켜고 끈다. chance는 점이 켜져 있을 몫이다.
+            float MGSunSparkle(float2 p, float pixelMeters, float chance, float t)
+            {
+                float2 q = float2(0.914 * p.x + 0.407 * p.y, (0.914 * p.y - 0.407 * p.x) * 0.5); // 물결 마루를 따라 길쭉하다
+                float level = log2(max(pixelMeters * 2.6, 0.015));
+                float blend = frac(level);
+                float total = 0.0;
+                [unroll]
+                for (int i = 0; i < 2; i++)
+                {
+                    float2 g = q / exp2(floor(level) + i);
+                    float2 id = floor(g);
+                    float3 h = frac(fmod(id, 1024.0).xyx * float3(0.1031, 0.1030, 0.0973) + 0.37 * (floor(level) + i)); // 씨앗은 격자 크기에 매인다
+                    h += dot(h, h.yzx + 33.33);
+                    float2 r = frac((h.xx + h.yz) * h.zy);
+                    float spot = smoothstep(0.34, 0.08, length(g - id - (0.25 + 0.5 * r)));
+                    float beat = abs(frac(r.x * 7.3 + r.y * 3.1 + t * (0.5 + 0.5 * r.y)) * 2.0 - 1.0);
+                    total += (i == 0 ? 1.0 - blend : blend) * spot * (0.35 + 0.65 * r.y * r.y)
+                        * smoothstep(0.92 - chance, 1.02 - chance, beat);
+                }
+                return total * smoothstep(0.0, 0.03, chance);
+            }
+
             // [v3] 해안 거품 가장자리를 흔드는 잔물결 노이즈(-1~1 근방). 파장 서로 다른 사인 2겹의
             // 곱/합 - 등깊이선(등고선)이 그대로 드러나는 "자로 잰 라인"을 부수는 용도라 저렴해도 충분하다.
             float MGFoamNoise(float2 p, float t)
@@ -410,24 +452,52 @@ Shader "MG/Ocean"
                 // 바다 거칠기(0 맑음 ~ 1 폭풍). OceanWaves가 날씨에서 보간해 밀어준다.
                 float seaRough = saturate(_MG_SeaState.x);
 
-                // ---- 노멀: 큰 파도 기울기 + 잔물결 4겹 ----
+                // ---- 노멀: 너울 기울기 + 중간 물결 2겹 + 잔물결 2겹 ----
                 // 섬 근처에서도 큰 파도의 음영은 40% 남긴다(완전히 0이면 석호가 유리판이 된다).
                 float4 wavePhase = MGWavePhase(posXZ);
                 float2 waveSlope = MGWaveSlope(wavePhase) * (_WaveAmplitude * lerp(0.4, 1.0, IN.waveMask));
                 float2 slope = waveSlope;
                 float crestSeed = 0.0;
+                // 마루의 높이(-1~1). 위상을 조금 늦춰 거품이 마루 뒤로 끌리게 한다.
+                float crestH = dot(_MG_WaveAmp, sin(wavePhase - 0.30)) / max(dot(_MG_WaveAmp, float4(1, 1, 1, 1)), 0.001);
+                // 중간 물결: 기울기, 골 0 ~ 등성이 1, 드문 물머리. swell은 물가에서 약하고 난바다에서 1이다.
+                float2 midSlope = 0.0;
+                float ridge = 0.5;
+                float breaker = 0.0;
+                float swell = _WaterSwellOn * _WaterNormalOn * lerp(0.4, 1.0, IN.waveMask);
 
                 if (_WaterNormalOn > 0.5)
                 {
-                    // 타일 3.7 / 11.3 / 37 / 143m, 가중치는 기울기 표준편차. 서로 나누어떨어지지 않는
+                    // 타일 3.7 / 11.3m(잔물결), 43 / 127m(중간 물결), 가중치는 기울기 표준편차. 서로 나누어떨어지지 않는
                     // 크기와 각도라 합성 무늬가 되풀이되지 않는다.
                     float3 w1 = MGWaterLayer(posXZ,   3.7, float2(0.955,  0.296), 0.35, t);
                     float3 w2 = MGWaterLayer(posXZ,  11.3, float2(0.853, -0.523), 0.70, t);
-                    float3 w3 = MGWaterLayer(posXZ,  37.0, float2(0.622,  0.783), 1.40, t);
-                    float3 w4 = MGWaterLayer(posXZ, 143.0, float2(0.362, -0.932), 2.60, t);
-                    float2 fine = w1.xy * 0.050 + w2.xy * 0.060 + w3.xy * 0.050 + w4.xy * 0.036;
-                    slope += fine * (_RippleStrength * (0.75 + 0.9 * seaRough));
-                    crestSeed = saturate(w2.z * 0.5 + w3.z * 0.7);
+                    float2 fine;
+                    UNITY_BRANCH
+                    if (_WaterSwellOn > 0.5)
+                    {
+                        // 빠르기는 파장에서 나온다(깊은 물, 제곱근(g × 파장 / 2π)). 파장은 약 6.6m와 20m다.
+                        float4 s1 = MGSwellLayer(posXZ,  43.0, float2(0.914,  0.407), 3.2, t);
+                        float4 s2 = MGSwellLayer(posXZ, 127.0, float2(0.985, -0.174), 5.5, t);
+                        // 짧은 쪽은 긴 쪽의 등성이에서 세고 골에서 약하다. 물결이 무리를 지어 43m 반복이 읽히지 않는다.
+                        float group = lerp(0.65, 1.35, saturate(0.5 + 0.25 * s2.z));
+                        midSlope = (s1.xy * (0.060 * group) + s2.xy * 0.056) * (swell * (1.0 + seaRough));
+                        ridge = saturate(0.5 + 0.22 * group * s1.z + 0.16 * s2.z);
+                        // 잔물결은 바람을 받는 등성이에 몰린다.
+                        fine = (w1.xy * 0.045 + w2.xy * 0.052) * lerp(1.0, 0.45 + ridge, swell);
+                        crestSeed = saturate(w2.z * 0.5 + s1.w * 0.7 + 0.04);
+                        // 맑은 날에도 세 층의 마루가 겹친 자리는 드물게 부서진다. 뾰족한 마루 값(s1.w) 대신 높이로 골라야
+                        // 몇 초에 걸쳐 피었다 진다. 뾰족한 값은 폭이 몇 cm라 칼같은 조각이 한순간만 번쩍인다.
+                        breaker = smoothstep(1.85, 2.75, s1.z * 0.55 + s2.z * 0.40 + crestH * 0.90);
+                    }
+                    else
+                    {
+                        float3 w3 = MGWaterLayer(posXZ,  37.0, float2(0.622,  0.783), 1.40, t);
+                        float3 w4 = MGWaterLayer(posXZ, 143.0, float2(0.362, -0.932), 2.60, t);
+                        fine = w1.xy * 0.050 + w2.xy * 0.060 + w3.xy * 0.050 + w4.xy * 0.036;
+                        crestSeed = saturate(w2.z * 0.5 + w3.z * 0.7);
+                    }
+                    slope += fine * (_RippleStrength * (0.75 + 0.9 * seaRough)) + midSlope;
                 }
                 else
                 {
@@ -488,7 +558,10 @@ Shader "MG/Ocean"
                 // 멀수록 기울기를 눕히고, 눕힌 만큼은 아래 거칠기(sigma)로 옮겨 평균 밝기로 되돌린다.
                 // 햇빛 길은 부서지는 반짝임이 필요하므로 원래 노멀(normalWS)을 계속 쓴다.
                 float calm = smoothstep(8.0, 178.0, viewDist);
-                float2 softSlope = waveSlope * (1.0 - 0.6 * calm) + (slope - waveSlope) * lerp(0.75, 0.16, calm);
+                // 중간 물결은 멀리서도 반 넘게 남긴다. 함께 눕히면 먼바다가 마루 없는 얼룩무늬 천이 된다.
+                // 난바다의 너울은 음영을 조금 키운다. 실제 기울기(2~5도)만으로는 수면이 평평하게 읽힌다.
+                float2 softSlope = waveSlope * (1.0 + 0.5 * swell * IN.waveMask - 0.65 * calm)
+                    + midSlope * (1.0 - 0.45 * calm) + (slope - waveSlope - midSlope) * lerp(0.75, 0.16, calm);
                 float3 softNormalWS = normalize(float3(-softSlope.x, 1.0, -softSlope.y));
                 softNormalWS = isFrontFace ? softNormalWS : -softNormalWS;
 
@@ -515,19 +588,20 @@ Shader "MG/Ocean"
                 shoreAmt = max(shoreAmt, touch * 0.55 * openSea * frontGate);
 
                 // (2) 화이트캡: 거친 바다에서 큰 파도의 마루에만. 기울기로 고르면 파도의 앞면과 뒷면이 한 번씩 하얘져
-                // 마루는 비고 옆면이 깜빡인다. 높이로 고르고, 위상을 조금 늦춰 거품이 마루 뒤로 끌리게 한다.
+                // 마루는 비고 옆면이 깜빡인다. 그래서 높이(crestH)로 고른다.
                 // 잔물결 마루(crestSeed)로 덩어리를 쪼갠다.
                 float waveSteep = length(waveSlope);
-                float crestH = dot(_MG_WaveAmp, sin(wavePhase - 0.30)) / max(dot(_MG_WaveAmp, float4(1, 1, 1, 1)), 0.001);
                 float capAmt = smoothstep(0.38, 0.85, crestH) * smoothstep(0.35, 1.0, seaRough) * IN.waveMask * frontGate
                     * lerp(1.0, 0.45 + 0.9 * crestSeed, _WaterNormalOn);
+                capAmt = max(capAmt, breaker * 0.75 * openSea * frontGate);
+                float gentle = 1.0 - smoothstep(0.30, 0.60, seaRough); // 잔잔한 바다의 물머리는 가장자리부터 레이스로 풀린다
 
                 // 알파 페이드가 아니라 디졸브로 지워 거품이 레이스처럼 풀어진다(MGShoreline과 같은 방식).
                 // 텍스처가 없으면 fx = 0이라 뒤의 단색 항만 남는다.
                 float foamAmt = saturate(capAmt);
                 float threshold = 1.0 - foamAmt;
                 float lace = saturate(fx.r * lerp(0.55, 1.0, fx.a) * (1.5 + 0.8 * crestSeed))
-                    * smoothstep(threshold, threshold + 0.22, fx.g);
+                    * smoothstep(threshold, threshold + lerp(0.22, 0.50, gentle), fx.g) * lerp(1.0, smoothstep(0.0, 0.45, foamAmt), gentle);
                 float foam = saturate(max(lace, foamAmt * foamAmt * foamAmt * 0.55));
 
                 // 물가는 부서지는 거품과 같은 실 무늬로 푼다. 흰 파도용 그림(꽉 찬 덩어리)을 쓰면 얕은 물 위에
@@ -575,6 +649,9 @@ Shader "MG/Ocean"
                 half rainGray = 0.72 * saturate(_MG_RainIntensity);
                 waterColor = lerp(waterColor, dot(waterColor, half3(0.2126, 0.7152, 0.0722)) * half3(0.90, 1.03, 1.05), rainGray);
                 half3 body = waterColor * (ambient + mainLight.color * ndotl);
+                // 골은 둘레의 물에 하늘이 가려 어둡고, 등성이는 얇아 빛이 비치며 하늘을 더 비춘다. 평균은 거의 1이다.
+                float relief = swell * openSea * frontGate;
+                body *= lerp(1.0, 0.68 + 0.62 * ridge + 0.16 * crestH, relief);
 
                 // 해구 위의 물은 검푸르다. 물 위에서 해구를 찾는 단서다.
                 float pit = 0.0;
@@ -608,7 +685,21 @@ Shader "MG/Ocean"
                 float sunFresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(viewDir, halfDir)), 5.0);
                 float spec = 0.15 * _SpecularStrength * lobe * sunFresnel / (4.0 * max(nDotV, 0.25));
                 spec *= lerp(1.0, 0.45 + 1.5 * crestSeed, farT * _WaterNormalOn); // 먼 길도 잘게 부서진다
-                half3 glint = mainLight.color * ((1.0 + _MG_MoonGlint) * spec / (1.0 + spec / 5.0)) * step(0.001, ndotl);
+                float glow = spec / (1.0 + spec / 5.0);
+                half3 glint = mainLight.color * ((1.0 + _MG_MoonGlint) * glow);
+                // 해가 높으면 수면이 해를 2%만 비춰 반짝임이 흰빛에 못 미친다. 그 약한 햇빛 색을 남색 물에 넓게 더하면 분홍
+                // 갈색 천처럼 보이므로, 같은 빛을 흰 점으로 모으고 바탕은 옅은 흰빛만 남긴다. 낮은 해와 달의 빛길은 그대로다.
+                float highSun = smoothstep(0.30, 0.65, mainLight.direction.y) * saturate(1.0 - _MG_MoonGlint) * frontGate;
+                float2 stepX = ddx(posXZ), stepY = ddy(posXZ);
+                float pixelMeters = sqrt(length(stepX) * length(stepY));
+                UNITY_BRANCH
+                if (highSun > 0.001)
+                {
+                    float sparkle = MGSunSparkle(posXZ, pixelMeters, min(glow * 3.2, 0.5), t);
+                    half3 white = dot(mainLight.color, half3(0.2126, 0.7152, 0.0722)) * half3(0.94, 1.0, 1.04);
+                    glint = lerp(glint, white * ((glow * 0.16 + sparkle * 4.5) * (1.0 - 0.85 * saturate(_MG_RainIntensity))), highSun);
+                }
+                glint *= step(0.001, ndotl);
 
                 half3 foamColor = _FoamColor.rgb * (0.80 + 0.30 * fx.b) * (ambient + mainLight.color * (0.25 + 0.75 * ndotl));
 
@@ -674,7 +765,7 @@ Shader "MG/Ocean"
                         half4 enc = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap,
                             sampler_GlossyEnvironmentCubeMap, r, mip);
                         half3 sky = DecodeHDREnvironment(enc, _GlossyEnvironmentCubeMap_HDR);
-                        color = lerp(color, MixFog(sky, IN.fogFactor), saturate(fresnel * _SkyReflection) * edgeFade);
+                        color = lerp(color, MixFog(sky, IN.fogFactor), saturate(fresnel * _SkyReflection * lerp(1.0, 0.72 + 0.52 * ridge, relief)) * edgeFade);
                     }
 
                     // 분홍 하늘이 남색 물에 섞이면 바다 전체가 자줏빛이 된다. 초록이 붉은빛과 푸른빛보다 모자란 만큼만

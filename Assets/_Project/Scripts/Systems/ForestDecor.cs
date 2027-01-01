@@ -44,6 +44,7 @@ namespace MakeGame.Systems
             public float maxScale;
             public float align;        // 땅 기울기를 따르는 정도
             public bool bigLeaf;       // 큰 잎 그림(bigleaf_atlas)을 쓴다
+            public bool stone;         // 깨진 돌 그림(stone_bits)을 쓴다
             public Mesh near;
             public Mesh far;
             public readonly Bucket[] buckets = { new Bucket(), new Bucket(), new Bucket() };
@@ -81,9 +82,9 @@ namespace MakeGame.Systems
             new Species { model = "vine_a",    layer = Layer.Vine, minScale = 0.90f, maxScale = 1.35f },
             new Species { model = "vine_b",    layer = Layer.Vine, minScale = 1.00f, maxScale = 1.55f },
             // 14번부터는 소품(조개, 자갈, 해초, 가지)이다. 순서는 ForestDecor.Props.cs의 Prop과 같다.
-            new Species { model = "prop_pebble_a",  layer = Layer.Prop, minScale = 0.70f, maxScale = 1.40f, align = 1f },
-            new Species { model = "prop_pebble_b",  layer = Layer.Prop, minScale = 0.70f, maxScale = 1.50f, align = 1f },
-            new Species { model = "prop_gravel_a",  layer = Layer.Prop, minScale = 0.60f, maxScale = 1.40f, align = 1f },
+            new Species { model = "prop_pebble_a",  layer = Layer.Prop, stone = true, minScale = 0.70f, maxScale = 1.40f, align = 1f },
+            new Species { model = "prop_pebble_b",  layer = Layer.Prop, stone = true, minScale = 0.70f, maxScale = 1.50f, align = 1f },
+            new Species { model = "prop_gravel_a",  layer = Layer.Prop, stone = true, minScale = 0.60f, maxScale = 1.40f, align = 1f },
             new Species { model = "prop_shells_a",  layer = Layer.Prop, minScale = 0.80f, maxScale = 1.30f, align = 1f },
             new Species { model = "prop_shells_b",  layer = Layer.Prop, minScale = 0.80f, maxScale = 1.30f, align = 1f },
             new Species { model = "prop_scallop_a", layer = Layer.Prop, minScale = 0.70f, maxScale = 1.20f, align = 1f },
@@ -154,7 +155,7 @@ namespace MakeGame.Systems
             public float density;
             public bool isStart;
             public uint salt;
-            public float sandLine = 1.3f, sandPhaseA, sandPhaseB; // 모래와 풀의 경계(SetSandLine)
+            public float sandLine = 1.3f, sandPhaseA, sandPhaseB, sandSpan; // 모래와 풀의 경계(SetSandLine)
             public bool grassCovered;                             // 풀 땅에도 덮개가 있는가
             public readonly List<ClearBox> clearBoxes = new List<ClearBox>();
             public readonly Dictionary<long, Patch> patches = new Dictionary<long, Patch>();
@@ -709,6 +710,7 @@ namespace MakeGame.Systems
                     ready &= species.near != null;
                 for (int i = 0; i < materials.Length; i++)
                     ready &= materials[i] != null;
+                ready &= stoneMaterial != null;
                 if (ready)
                     return true;
                 if (assetProbeFrame >= 0 && Time.frameCount - assetProbeFrame < 60)
@@ -730,7 +732,7 @@ namespace MakeGame.Systems
                         materials[tall].SetFloat("_NearFade", 3f);
                 }
 
-                ready = true;
+                ready = GetStoneMaterial() != null;
                 foreach (Material material in materials)
                     ready &= material != null;
                 foreach (Species species in AllSpecies)
@@ -886,7 +888,7 @@ namespace MakeGame.Systems
                         Bucket bucket = species.buckets[b];
                         if (bucket.count == 0)
                             continue;
-                        var rparams = new RenderParams(materials[(species.bigLeaf ? BigLeafMaterial : 0) + (int)species.layer])
+                        var rparams = new RenderParams(species.stone ? GetStoneMaterial() : materials[(species.bigLeaf ? BigLeafMaterial : 0) + (int)species.layer])
                         {
                             worldBounds = bounds,
                             shadowCastingMode = b == 0 ? ShadowCastingMode.On : ShadowCastingMode.Off,

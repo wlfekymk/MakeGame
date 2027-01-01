@@ -21,6 +21,11 @@ Shader "MG/Rock"
         _TopAmount("윗면 덮임", Range(0.0, 1.0)) = 0.6
         _RockTile("바위 무늬 한 칸(m)", Float) = 3.2
         _BumpScale("바위 요철 세기", Range(0.0, 2.0)) = 1.3
+        // 깊은 바다 바닥(DeepTrench)만 쓴다. 평평한 곳에는 모래가 앉고, 조류가 끼어 검게 젖는 처리를 하지 않는다.
+        _SeaSandMap("해저 모래 무늬", 2D) = "white" {}
+        [Normal] _SeaSandBumpMap("해저 모래 노멀맵", 2D) = "bump" {}
+        _SeaSandColor("해저 모래색", Color) = (0.5, 0.48, 0.42, 1)
+        _SeaBed("모래 무늬의 기준점 xz, 1m당 칸 수, 켜기(0 또는 1)", Vector) = (0, 0, 1, 0)
     }
 
     SubShader
@@ -38,6 +43,8 @@ Shader "MG/Rock"
             half _TopAmount;
             float _RockTile;
             half _BumpScale;
+            half4 _SeaSandColor;
+            float4 _SeaBed;
         CBUFFER_END
         ENDHLSL
 
@@ -73,6 +80,8 @@ Shader "MG/Rock"
             TEXTURE2D(_StrataMap);    SAMPLER(sampler_StrataMap);
             TEXTURE2D(_StrataBumpMap); SAMPLER(sampler_StrataBumpMap);
             TEXTURE2D(_GroundMap);    SAMPLER(sampler_GroundMap);
+            TEXTURE2D(_SeaSandMap);   SAMPLER(sampler_SeaSandMap);
+            TEXTURE2D(_SeaSandBumpMap);
 
             float _MG_Wetness; // RainWetness.cs가 미는 전역(0 마름 ~ 1 흠뻑)
 
@@ -156,7 +165,8 @@ Shader "MG/Rock"
                 albedo *= lerp((half)1.0, (half)0.74, steep * smoothstep(0.54, 0.72, streak));
 
                 // ---- 윗면에 앉은 흙과 풀. 파인 곳부터 쌓이고 모서리는 드러난다 ----
-                half wetness = saturate((half)_MG_Wetness);
+                half sea = (half)_SeaBed.w;
+                half wetness = saturate((half)_MG_Wetness) * (1.0 - sea);
                 half cover = smoothstep(0.62, 0.90, (half)N.y + (blotch - 0.5) * 0.7 - edge * 0.18) * _TopAmount
                     * smoothstep(0.8, 2.4, IN.positionWS.y);
                 half3 topTex = SAMPLE_TEXTURE2D(_GroundMap, sampler_GroundMap, IN.positionWS.xz / 1.9).rgb;
@@ -165,12 +175,26 @@ Shader "MG/Rock"
 
                 // ---- 물이 닿는 높이: 해수면 위 0.7m까지 짙고 매끈하다. 그 아래는 조류가 낀다 ----
                 half tide = 1.0 - smoothstep(0.25, 0.95, IN.positionWS.y + (blotch - 0.5) * 0.9);
+                tide *= 1.0 - sea;
                 albedo = lerp(albedo, albedo * half3(0.42, 0.46, 0.38), tide);
 
                 half wet = saturate(max(tide, wetness * lerp(0.55, 1.0, saturate((half)N.y))));
                 albedo *= lerp((half)1.0, (half)0.72, wetness * (1.0 - tide));
                 half smoothness = lerp((half)0.10, (half)0.48, wet) * (1.0 - cover * 0.7);
                 half specular = lerp((half)0.014, (half)0.028, wet);
+
+                // ---- 깊은 바다 바닥: 경사가 풀리는 곳부터 모래가 얼룩지게 앉는다. N.y 0.95부터는 옆의 모래 메시와 같은 모래다 ----
+                UNITY_BRANCH
+                if (_SeaBed.w > 0.5)
+                {
+                    float2 sandUV = (IN.positionWS.xz - _SeaBed.xy) * _SeaBed.z;
+                    half lie = smoothstep(0.68, 0.86, (half)N.y + (blotch - 0.5) * 0.40 * saturate((0.95 - (half)N.y) * 8.0));
+                    half3 sand = SAMPLE_TEXTURE2D(_SeaSandMap, sampler_SeaSandMap, sandUV).rgb * _SeaSandColor.rgb;
+                    half3 grain = UnpackNormalScale(SAMPLE_TEXTURE2D(_SeaSandBumpMap, sampler_SeaSandMap, sandUV), 1.0);
+                    albedo = lerp(albedo, sand, lie);
+                    bump = lerp(bump, float3(grain.x, 0.0, grain.y) / max(grain.z, 0.3), lie);
+                    specular = lerp(specular, (half)0.04, lie);
+                }
                 float3 normalWS = normalize(N + bump);
 
                 // ---- URP 조명 ----

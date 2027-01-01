@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
+using MakeGame.Data;
 using MakeGame.Systems;
 
 namespace MakeGame.UI
@@ -32,10 +33,13 @@ namespace MakeGame.UI
         public static QuestUI Instance { get; private set; }
 
         // ── 치수 (제목줄·좌우 여백은 공용 골격이 정한다. 여기 값은 전부 **본문 안쪽** 좌표다) ──
-        private const float BodyWidth = 412f;
+        private const float BodyWidth = 460f;
         private const float HintHeight = 16f;
         private const float HeaderHeight = 24f;
-        private const float RowHeight = 43f;
+        private const float HeaderGap = 7f; // 묶음 제목과 첫 줄 사이
+        private const float RowHeight = 52f;
+        private const float IconSize = 46f;
+        private const float TextLeft = 62f;
         private const float RowSpacing = 4f;
         private const float GroupSpacing = 10f;
 
@@ -89,6 +93,8 @@ namespace MakeGame.UI
             public GameObject go;
             public Image background;
             public Image checkBox;
+            public Image icon;
+            public string shownId;
             public Text title;
             public Text progress;
             public Text status;
@@ -348,17 +354,28 @@ namespace MakeGame.UI
             row.go = bg.gameObject;
             row.background = bg.GetComponent<Image>();
 
-            // 체크 상자: 완료면 꽉 찬 초록 사각형, 진행 중이면 금색, 대기면 흐린 회색.
-            // 형태(채움 여부)가 아니라 색만으로 구분하지 않도록 완료일 때만 안쪽에 밝은 점이 생긴다.
+            // 왼쪽 상태 띠: 완료면 초록, 진행 중이면 금색, 대기면 흐린 회색. 같은 말을 오른쪽 글자("완료" 등)로도 적는다.
             var boxRt = UIBuilder.CreatePanel(
                 bg, "Check",
                 anchorMin: new Vector2(0f, 1f), anchorMax: new Vector2(0f, 1f),
                 offsetMin: Vector2.zero, offsetMax: Vector2.zero,
                 color: LockedGray);
             boxRt.pivot = new Vector2(0f, 1f);
-            boxRt.sizeDelta = new Vector2(14f, 14f);
-            boxRt.anchoredPosition = new Vector2(2f, -8f);
+            boxRt.sizeDelta = new Vector2(4f, RowHeight);
+            boxRt.anchoredPosition = Vector2.zero;
             row.checkBox = boxRt.GetComponent<Image>();
+
+            var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            iconGo.transform.SetParent(bg, false);
+            var iconRt = iconGo.GetComponent<RectTransform>();
+            iconRt.anchorMin = new Vector2(0f, 0.5f);
+            iconRt.anchorMax = new Vector2(0f, 0.5f);
+            iconRt.pivot = new Vector2(0f, 0.5f);
+            iconRt.sizeDelta = new Vector2(IconSize, IconSize);
+            iconRt.anchoredPosition = new Vector2(10f, 0f);
+            row.icon = iconGo.GetComponent<Image>();
+            row.icon.raycastTarget = false;
+            row.icon.preserveAspect = true;
 
             row.title = UIBuilder.CreateText(bg, "Title", "", UITheme.FontHeading, Color.white, TextAnchor.UpperLeft);
             row.title.raycastTarget = false;
@@ -367,8 +384,8 @@ namespace MakeGame.UI
             titleRt.anchorMin = new Vector2(0f, 1f);
             titleRt.anchorMax = new Vector2(0f, 1f);
             titleRt.pivot = new Vector2(0f, 1f);
-            titleRt.sizeDelta = new Vector2(contentWidth - 24f - 74f, 20f);
-            titleRt.anchoredPosition = new Vector2(24f, -2f);
+            titleRt.sizeDelta = new Vector2(contentWidth - TextLeft - 74f, 20f);
+            titleRt.anchoredPosition = new Vector2(TextLeft, -4f);
 
             row.status = UIBuilder.CreateText(bg, "Status", "", UITheme.FontBody, UITheme.TextDim, TextAnchor.UpperRight);
             row.status.raycastTarget = false;
@@ -387,16 +404,16 @@ namespace MakeGame.UI
             progressRt.anchorMin = new Vector2(0f, 1f);
             progressRt.anchorMax = new Vector2(0f, 1f);
             progressRt.pivot = new Vector2(0f, 1f);
-            progressRt.sizeDelta = new Vector2(contentWidth - 24f - 6f, 16f);
-            progressRt.anchoredPosition = new Vector2(24f, -21f);
+            progressRt.sizeDelta = new Vector2(contentWidth - TextLeft - 8f, 16f);
+            progressRt.anchoredPosition = new Vector2(TextLeft, -24f);
 
             row.barFill = UIBuilder.CreateProgressBar(bg, "Bar", BarTrack, MedicGreen);
             var barBgRt = row.barFill.transform.parent.GetComponent<RectTransform>();
             barBgRt.anchorMin = new Vector2(0f, 1f);
             barBgRt.anchorMax = new Vector2(0f, 1f);
             barBgRt.pivot = new Vector2(0f, 1f);
-            barBgRt.sizeDelta = new Vector2(contentWidth - 24f - 6f, 4f);
-            barBgRt.anchoredPosition = new Vector2(24f, -37f);
+            barBgRt.sizeDelta = new Vector2(contentWidth - TextLeft - 8f, 4f);
+            barBgRt.anchoredPosition = new Vector2(TextLeft, -43f);
 
             return row;
         }
@@ -492,7 +509,7 @@ namespace MakeGame.UI
                         ? CategoryNames[category]
                         : quest.category.ToString();
                     header.rectTransform.anchoredPosition = new Vector2(0f, y);
-                    y -= HeaderHeight;
+                    y -= HeaderHeight + HeaderGap;
 
                     headerIndex++;
                     previousCategory = category;
@@ -545,6 +562,47 @@ namespace MakeGame.UI
                     : $"[{toggleKey}] 퀘스트 · 제목 표시줄을 끌어 창 이동 · [X] 닫기";
         }
 
+        /// <summary>할 일마다 보여 줄 물건. 표에 없는 할 일은 그림 없이 글만 나온다.</summary>
+        private static readonly Dictionary<string, string> QuestIconItems = new Dictionary<string, string>
+        {
+            { "quest.water", "생수" },
+            { "quest.food", "구운고기" },
+            { "quest.heat", "라이터" },
+            { "quest.wreck", "금속조각" },
+            { "quest.hatchet", "손도끼" },
+            { "quest.campfire", "모닥불키트" },
+            { "quest.shelter1", "쉼터키트" },
+            { "quest.explore", "고무보트" },
+            { "quest.house", "piece_Wall" },
+            { "quest.waterstill", "물증류기키트" },
+            { "quest.bigisland", "야자씨앗" },
+            { "quest.shelterup", "석재" },
+            { "quest.aircraft", "엔진부품" },
+            { "quest.bosses", "상어 이빨" },
+            { "quest.raft.tiles", "부력통" },
+            { "quest.raft.rig", "천조각" },
+            { "quest.raft.supply", "비상식량" },
+        };
+
+        private static Sprite FindQuestIcon(string questId)
+        {
+            if (!QuestIconItems.TryGetValue(questId, out string itemName))
+                return null;
+
+            if (itemName.StartsWith("piece_", System.StringComparison.Ordinal))
+                return Resources.Load<Sprite>($"Sprites/{itemName}");
+
+            var registry = ItemDataRegistry.LoadFromResources();
+            var items = registry != null ? registry.allItems : null;
+            for (int i = 0; items != null && i < items.Count; i++)
+            {
+                if (items[i] != null && items[i].itemName == itemName)
+                    return items[i].icon;
+            }
+
+            return null;
+        }
+
         /// <summary>
         /// 줄 하나의 내용을 반영한다. 표시되는 값이 실제로 바뀐 것만 대입한다(문자열 재생성 절약).
         /// 상태 3단: 0 완료(체크 + 흐리게) · 1 진행 중(강조) · 2 대기(앞 단계 미완료).
@@ -552,6 +610,13 @@ namespace MakeGame.UI
         private void ApplyRow(QuestRow row, QuestEntry quest)
         {
             int state = quest.completed ? 0 : (quest.locked ? 2 : 1);
+
+            if (row.shownId != quest.id)
+            {
+                row.shownId = quest.id;
+                row.icon.sprite = FindQuestIcon(quest.id);
+                row.icon.enabled = row.icon.sprite != null;
+            }
 
             if (row.shownTitle != quest.title)
             {
@@ -589,6 +654,7 @@ namespace MakeGame.UI
                 case 0: // 완료 - 체크(꽉 찬 초록) + 전체를 흐리게
                     row.background.color = RowDoneBackground;
                     row.checkBox.color = MedicGreen;
+                    row.icon.color = new Color(1f, 1f, 1f, 0.55f);
                     row.title.color = UITheme.TextDim;
                     row.progress.color = UITheme.TextDim;
                     row.status.color = MedicGreen;
@@ -598,6 +664,7 @@ namespace MakeGame.UI
                 case 2: // 대기 - 앞 단계가 안 끝났다. 강조하지 않는다.
                     row.background.color = RowDoneBackground;
                     row.checkBox.color = new Color(1f, 1f, 1f, 0.12f);
+                    row.icon.color = new Color(0.66f, 0.66f, 0.66f, 0.8f);
                     row.title.color = LockedGray;
                     row.progress.color = LockedGray;
                     row.status.color = LockedGray;
@@ -607,6 +674,7 @@ namespace MakeGame.UI
                 default: // 진행 중 - 지금 할 일. 제목은 흰색, 진행도는 금색으로 눈에 먼저 들어오게 한다.
                     row.background.color = RowActiveBackground;
                     row.checkBox.color = ObjectiveGold;
+                    row.icon.color = Color.white;
                     row.title.color = Color.white;
                     row.progress.color = ObjectiveGold;
                     row.status.color = ObjectiveGold;

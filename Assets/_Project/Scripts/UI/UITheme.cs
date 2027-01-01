@@ -31,7 +31,7 @@ namespace MakeGame.UI
         public const float BodyPadding = 12f;
 
         /// <summary>오른쪽 상세 패널 폭. 아이템 이름(16pt)이 두 줄 안에 들어가는 값.</summary>
-        public const float DetailPaneWidth = 232f;
+        public const float DetailPaneWidth = 248f;
 
         /// <summary>격자와 상세 패널 사이 간격.</summary>
         public const float PaneGap = 12f;
@@ -52,6 +52,11 @@ namespace MakeGame.UI
         public const float ChromeWidth = WindowPadding * 2f;
 
         // ── 슬롯 ───────────────────────────────────────────────
+        /// <summary>
+        /// 아이템 칸 한 변. 인벤토리, 제작, 보관 상자가 함께 쓴다. 나란히 띄웠을 때 같은 물건이 같은 크기로 보여야 한다.
+        /// </summary>
+        public const float ItemSlotSize = 84f;
+
         /// <summary>
         /// 칸 테두리 두께. 안쪽 면(Body)을 이만큼 밀어 테두리를 드러낸다.
         /// 링 스프라이트(ui_slot_frame)의 실제 두께가 2px이라 그보다 얇게 밀면 링이 반쯤 가려진다.
@@ -151,7 +156,7 @@ namespace MakeGame.UI
         public static readonly Color TooltipBorder = new Color(1f, 1f, 1f, 0.15f);
 
         /// <summary>툴팁 머리줄 아이콘 한 변(.tooltip-icon width/height: 48px).</summary>
-        public const float TooltipIconSize = 48f;
+        public const float TooltipIconSize = 72f;
 
         /// <summary>툴팁 머리줄에서 아이콘과 글자 사이 간격(.tooltip-header-text margin-left: 8px).</summary>
         public const float TooltipHeaderGap = 8f;

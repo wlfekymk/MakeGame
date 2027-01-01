@@ -295,7 +295,9 @@ namespace MakeGame.Systems
                     break;
 
                 case "코코넛":
-                    // 완전한 구는 돌조각(눌린 구)과 실루엣이 겹친다. 꼭지 하나로 "열매"임을 표시한다.
+                    // 모델에는 꼭지 받침이 들어 있다. 모델을 못 찾아 구로 보일 때만 꼭지 하나로 "열매"임을 표시한다.
+                    if (ResourceVisualLibrary.CoconutUnit(0) != null)
+                        break;
                     AddAccent(ref used, "Husk", PrimitiveType.Cube, scale,
                         new Vector3(0.04f, -bottom + 0.03f, 0.03f), new Vector3(0.07f, 0.09f, 0.07f),
                         ResourceVisualLibrary.Shade(StructureVisualBuilder.Driftwood, 0.8f), "thatch");

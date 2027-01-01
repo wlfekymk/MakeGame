@@ -452,6 +452,13 @@ namespace MakeGame.Systems
                     oceanMat.SetTexture("_WaterNormalMap", waterNormal);
                     oceanMat.SetFloat("_WaterNormalOn", 1f);
                 }
+                // 난바다의 중간 물결. 없으면 셰이더가 잔물결 그림을 크게 늘여 쓰던 예전 방식으로 돌아간다.
+                var waterSwell = Resources.Load<Texture2D>("Textures/water_swell");
+                if (waterSwell != null)
+                {
+                    oceanMat.SetTexture("_WaterSwellMap", waterSwell);
+                    oceanMat.SetFloat("_WaterSwellOn", 1f);
+                }
                 var foamTexture = Resources.Load<Texture2D>("Textures/shore_foam");
                 if (foamTexture != null)
                     oceanMat.SetTexture("_FoamMap", foamTexture);

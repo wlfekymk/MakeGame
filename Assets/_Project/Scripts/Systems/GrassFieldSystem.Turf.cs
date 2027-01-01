@@ -48,6 +48,7 @@ namespace MakeGame.Systems
         private sealed class TurfCell
         {
             public Matrix4x4[] matrices; // 풀이 없는 구역이면 null
+            public Matrix4x4[][] tufts;  // 포기 종류별(Tufts.cs)
             public Bounds bounds;
         }
 
@@ -68,6 +69,7 @@ namespace MakeGame.Systems
                 turfMaterial = CreateTurfMaterial("MGTurfMaterial", TurfDistance);
             if (turfDetailMaterial == null)
                 turfDetailMaterial = CreateTurfMaterial("MGTurfDetailMaterial", TurfDetailDistance);
+            EnsureTuftAssets();
         }
 
         /// <summary>풀 카드와 같은 셰이더를 쓴다. 카드 그림을 꽂지 않으면 흰색이라 색은 셰이더가 만든 지면색이 된다.</summary>
@@ -167,8 +169,11 @@ namespace MakeGame.Systems
                     continue;
                 foreach (TurfCell cell in registry[i].turf.cells.Values)
                 {
-                    if (cell.matrices == null || Mathf.Abs(cell.bounds.center.x - center.x) > cell.bounds.extents.x + reach
+                    if ((cell.matrices == null && cell.tufts == null) || Mathf.Abs(cell.bounds.center.x - center.x) > cell.bounds.extents.x + reach
                         || Mathf.Abs(cell.bounds.center.z - center.z) > cell.bounds.extents.z + reach)
+                        continue;
+                    ClearTufts(islandRoot, cell);
+                    if (cell.matrices == null)
                         continue;
                     turfBuffer.Clear();
                     foreach (Matrix4x4 matrix in cell.matrices)
@@ -232,10 +237,13 @@ namespace MakeGame.Systems
                     continue;
                 }
                 TurfCell cell = pair.Value;
-                if (cell.matrices == null)
+                if (cell.matrices == null && cell.tufts == null)
                     continue;
                 float sqr = cell.bounds.SqrDistance(camPos);
                 if (sqr > TurfDistance * TurfDistance)
+                    continue;
+                RenderTufts(turf, cell, sqr);
+                if (cell.matrices == null)
                     continue;
 
                 rparams.worldBounds = cell.bounds;
@@ -306,14 +314,15 @@ namespace MakeGame.Systems
                 }
             }
 
-            var cell = new TurfCell();
-            if (turfBuffer.Count == 0)
+            var cell = new TurfCell { tufts = PlantTufts(record, turf, key, ref minY, ref maxY) };
+            if (turfBuffer.Count > 0)
+                cell.matrices = turfBuffer.ToArray();
+            if (cell.matrices == null && cell.tufts == null)
                 return cell;
-            cell.matrices = turfBuffer.ToArray();
             // 비탈에서는 묶음의 가장자리가 가운데보다 위아래로 벗어난다.
             cell.bounds = new Bounds(
                 new Vector3(record.center.x + (key.x + 0.5f) * TurfCellSize, (minY + maxY) * 0.5f, record.center.z + (key.y + 0.5f) * TurfCellSize),
-                new Vector3(TurfCellSize + 2f, maxY - minY + 1.5f, TurfCellSize + 2f));
+                new Vector3(TurfCellSize + 2f, maxY - minY + 2.4f, TurfCellSize + 2f));
             return cell;
         }
 
@@ -341,7 +350,8 @@ namespace MakeGame.Systems
             float edge = Mathf.Clamp01(0.35f + 0.65f * above / Mathf.Max(0.05f, turf.ecoAbove))
                 * Mathf.InverseLerp(MaxSlopeTan, MaxSlopeTan * 0.75f, steep);
             float keep = turf.density * edge;
-            float height = turf.height * Mathf.Lerp(0.55f, 1f, edge);
+            // 무성한 얼룩에서는 길고 그 사이에서는 짧다. 키가 고르면 깎은 잔디처럼 보인다.
+            float height = turf.height * Mathf.Lerp(0.55f, 1f, edge) * Mathf.Lerp(0.65f, 1.6f, SmoothRange(0.25f, 0.75f, TuftPatch(x, z, turf.salt)));
 
             var world = new Vector3(record.center.x + x, record.center.y + y, record.center.z + z);
             if (turf.rockKeep != null)
@@ -352,7 +362,7 @@ namespace MakeGame.Systems
                     || turf.forest.IsUnderBoulder(x, z + Probe) || turf.forest.IsUnderBoulder(x, z - Probe))
                     return false;
                 float shade = turf.forest.Forest(x, z, y);
-                float open = Mathf.InverseLerp(-1.5f, 1.5f, turf.forest.OpenDistance(x, z));
+                float open = OpenGround(turf.forest.OpenDistance(x, z), -1f, 0.8f);
                 keep *= Mathf.Lerp(1f, 0.6f, shade) * Mathf.Lerp(0.45f, 1f, open);
                 height *= Mathf.Lerp(1f, 0.85f, shade) * Mathf.Lerp(0.5f, 1f, open);
             }

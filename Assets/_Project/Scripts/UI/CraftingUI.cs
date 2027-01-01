@@ -57,18 +57,24 @@ namespace MakeGame.UI
         // 격자 치수는 인벤토리와 같은 값을 쓴다. 두 창의 칸 크기가 다르면 나란히 띄웠을 때
         // 같은 아이콘이 다른 크기로 보여 "다른 물건"처럼 읽힌다.
         private const int Columns = 6;
-        private const float SlotSize = 62f;
+        private const float SlotSize = UITheme.ItemSlotSize;
         private const float SlotSpacing = 6f;
         private const float InfoRowHeight = 26f;
         private const float FooterButtonHeight = 28f;
         private const float HintHeight = 16f;
         private const float SkillChipWidth = 150f;
 
-        /// <summary>왼쪽 격자 단의 폭(402). 인벤토리와 같은 6열 62px이라 두 창의 칸이 같은 크기로 보인다.</summary>
+        /// <summary>왼쪽 격자 단의 폭. 인벤토리와 같은 6열에 같은 칸이라 두 창의 칸이 같은 크기로 보인다.</summary>
         private const float GridWidth = Columns * SlotSize + (Columns - 1) * SlotSpacing;
 
-        /// <summary>본문 폭(402 + 12 + 232 = 646). 창 전체 폭은 골격이 좌우 여백을 더해 674 - 인벤토리와 같다.</summary>
-        private const float BodyWidth = GridWidth + UITheme.PaneGap + UITheme.DetailPaneWidth;
+        /// <summary>상세 단의 폭. 하위 재료를 들여 써야 해서 인벤토리의 상세 단보다 넓다.</summary>
+        private const float DetailWidth = 300f;
+
+        /// <summary>본문 폭. 창 전체 폭은 골격이 좌우 여백을 더해 874다(인벤토리와 나란히 1920 안에 든다).</summary>
+        private const float BodyWidth = GridWidth + UITheme.PaneGap + DetailWidth;
+
+        /// <summary>한 번에 보이는 제작법 줄 수. 제작법이 더 많으면 목록만 스크롤된다.</summary>
+        private const int VisibleRows = 7;
 
         /// <summary>
         /// 격자 위쪽(정보 줄)이 차지하는 높이. **본문 좌표계**라 제목줄 높이도 창 여백도 들어가지 않는다 -
@@ -79,24 +85,33 @@ namespace MakeGame.UI
         /// <summary>상세 단 안쪽 여백. 인벤토리 상세 패널과 같은 값이어야 두 창이 같은 창으로 읽힌다.</summary>
         private const float DetailPadding = 12f;
 
-        /// <summary>상세 단 맨 위 선택 문구가 쓰는 높이(232px 폭에서 세 줄까지 접힌다).</summary>
-        private const float SelectionHeight = 54f;
+        /// <summary>상세 단 맨 위, 만들 물건의 큰 그림 한 변.</summary>
+        private const float DetailIconSize = 104f;
 
-        /// <summary>재료 한 줄의 높이와, 그 줄 오른쪽 "보유 / 필요" 칸의 폭.</summary>
-        private const float IngredientRowHeight = 18f;
+        /// <summary>그림 아래 선택 문구가 쓰는 높이(두 줄까지 접힌다).</summary>
+        private const float SelectionHeight = 36f;
+        private const float SelectionTop = DetailPadding + DetailIconSize + 6f;
+
+        /// <summary>재료 줄. 맨 윗단은 크게, 하위 재료는 작게 들여 쓴다.</summary>
+        private const float IngredientRowHeight = 36f;
+        private const float SubRowHeight = 28f;
+        private const float HeadingRowHeight = 30f;
+        private const float IngredientIndent = 18f;
         private const float IngredientCountWidth = 72f;
+        private const float IngredientWidth = DetailWidth - DetailPadding * 2f;
 
         /// <summary>필요 재료 제목줄의 위치(선택 문구 아래 구분선 바로 밑).</summary>
-        private const float IngredientHeadingTop = DetailPadding + SelectionHeight + 6f + UITheme.SeparatorThickness + 8f;
+        private const float IngredientHeadingTop = SelectionTop + SelectionHeight + 6f + UITheme.SeparatorThickness + 8f;
+        private const float IngredientListTop = IngredientHeadingTop + HintHeight + 4f;
 
         /// <summary>제작 버튼은 상세 단 폭을 꽉 채운다 - 이 창에서 유일하게 무언가를 소비하는 조작이라 숨기지 않는다.</summary>
-        private const float CraftButtonWidth = UITheme.DetailPaneWidth - DetailPadding * 2f;
+        private const float CraftButtonWidth = DetailWidth - DetailPadding * 2f;
 
         /// <summary>
         /// 본문 최소 높이. 창 높이는 제작법 수(격자 줄 수)가 정하는데, 목록이 짧으면 오른쪽 상세 단의
         /// 재료 줄과 제작 버튼이 잘린다. 상세 단이 항상 다 보이는 높이를 바닥으로 깐다.
         /// </summary>
-        private const float MinBodyHeight = 300f;
+        private const float MinBodyHeight = 420f;
 
         // 색: ArtDirection.md 팔레트 안에서만 쓴다(새 색을 만들지 않는다).
         // 본문 글자색(#CCCCCC)·보조 글자색·Danger Red는 UITheme/UIBuilder에 같은 값이 이미 있다.
@@ -108,7 +123,10 @@ namespace MakeGame.UI
         private static readonly Color IconReadyColor = Color.white;
 
         /// <summary>재료/기술이 모자란 칸의 아이콘 색. 회색으로 눌러 밝기만으로 구분되게 한다.</summary>
-        private static readonly Color IconLockedColor = new Color(0.4f, 0.42f, 0.44f, 0.7f);
+        private static readonly Color IconLockedColor = new Color(0.76f, 0.76f, 0.76f, 0.95f);
+
+        /// <summary>하위 재료의 꺾은선.</summary>
+        private static readonly Color BranchColor = new Color(0.62f, 0.52f, 0.38f, 1f);
 
         private static readonly Color SlotSelectedOutline = new Color(0.31f, 0.659f, 0.478f, 1f);
 
@@ -172,18 +190,27 @@ namespace MakeGame.UI
         private Text questHintLabel;
         private Button craftButton;
         private RectTransform detailPane;
+        private ScrollRect gridScroll;
+        private ScrollRect ingredientScroll;
         private RectTransform ingredientList;
+        private Image detailIcon;
         private Text ingredientHeading;
         private ItemTooltipUI tooltip;
 
-        /// <summary>재료 한 줄(이름 왼쪽 · 보유/필요 오른쪽). 제작법마다 줄 수가 달라 만들어 두고 재사용한다.</summary>
+        /// <summary>재료 한 줄(그림, 이름, 오른쪽 끝의 개수). 제작법마다 줄 수가 달라 만들어 두고 재사용한다.</summary>
         private class IngredientRow
         {
             public GameObject go;
+            public LayoutElement layout;
+            public RectTransform branch;
+            public Image icon;
             public Text label;
             public Text count;
         }
 
+        private readonly MaterialBreakdown breakdown = new MaterialBreakdown();
+        private Func<ItemData, int> countHeld;
+        private Func<ItemData, CraftingRecipe> findRecipe;
         private readonly List<IngredientRow> ingredientRows = new List<IngredientRow>();
 
         private readonly List<RecipeEntry> entries = new List<RecipeEntry>();
@@ -401,14 +428,9 @@ namespace MakeGame.UI
 
             BuildInfoRow(frame.body);
 
-            gridContainer = UIBuilder.CreateSlotGrid(frame.body, "RecipeGrid", Columns, SlotSize, SlotSpacing, GridTopOffset);
-
-            // CreateSlotGrid는 부모 한가운데를 기준으로 붙는다. 본문이 좌우 2단이 되었으므로 격자는
-            // **왼쪽 단 기준**으로 다시 앵커한다(가운데에 두면 상세 단 밑으로 절반이 들어간다).
-            gridContainer.anchorMin = new Vector2(0f, 1f);
-            gridContainer.anchorMax = new Vector2(0f, 1f);
-            gridContainer.pivot = new Vector2(0f, 1f);
-            gridContainer.anchoredPosition = new Vector2(0f, -GridTopOffset);
+            gridContainer = UIBuilder.CreateSlotGrid(frame.body, "RecipeGrid", Columns, SlotSize, SlotSpacing, 0f);
+            gridScroll = UIBuilder.CreateVerticalScroll(frame.body, "RecipeScroll", gridContainer, SlotSize + SlotSpacing);
+            ((RectTransform)gridScroll.transform).anchoredPosition = new Vector2(0f, -GridTopOffset);
 
             for (int i = 0; i < entries.Count; i++)
                 slots.Add(CreateSlot(i));
@@ -452,9 +474,17 @@ namespace MakeGame.UI
         private void BuildDetailPane(RectTransform body)
         {
             // 오른쪽 단도 골격이 만든다 - 폭·재질·시작선을 창마다 따로 정하면 인벤토리와 어긋난다.
-            detailPane = UIBuilder.CreateSidePane(body, "DetailPane", UITheme.DetailPaneWidth);
+            detailPane = UIBuilder.CreateSidePane(body, "DetailPane", DetailWidth);
 
-            selectionLabel = UIBuilder.CreateText(detailPane, "Selection", "", UITheme.FontBody, UITheme.TextPrimary, TextAnchor.UpperLeft);
+            detailIcon = CreateIcon(detailPane, "ResultIcon");
+            var iconRt = detailIcon.rectTransform;
+            iconRt.anchorMin = new Vector2(0.5f, 1f);
+            iconRt.anchorMax = new Vector2(0.5f, 1f);
+            iconRt.pivot = new Vector2(0.5f, 1f);
+            iconRt.sizeDelta = new Vector2(DetailIconSize, DetailIconSize);
+            iconRt.anchoredPosition = new Vector2(0f, -DetailPadding);
+
+            selectionLabel = UIBuilder.CreateText(detailPane, "Selection", "", UITheme.FontBody, UITheme.TextPrimary, TextAnchor.UpperCenter);
             selectionLabel.raycastTarget = false;
             selectionLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
             selectionLabel.verticalOverflow = VerticalWrapMode.Overflow;
@@ -462,11 +492,11 @@ namespace MakeGame.UI
             selectionRt.anchorMin = new Vector2(0f, 1f);
             selectionRt.anchorMax = new Vector2(1f, 1f);
             selectionRt.pivot = new Vector2(0.5f, 1f);
-            selectionRt.offsetMin = new Vector2(DetailPadding, -DetailPadding - SelectionHeight);
-            selectionRt.offsetMax = new Vector2(-DetailPadding, -DetailPadding);
+            selectionRt.offsetMin = new Vector2(DetailPadding, -SelectionTop - SelectionHeight);
+            selectionRt.offsetMax = new Vector2(-DetailPadding, -SelectionTop);
 
             // 제작법의 "정체"와 "필요 재료"를 선으로 가른다 - 창 헤더가 하는 일을 단 안에서 반복한다.
-            UIBuilder.CreateSeparator(detailPane, "DetailSeparator", DetailPadding + SelectionHeight + 6f, DetailPadding);
+            UIBuilder.CreateSeparator(detailPane, "DetailSeparator", SelectionTop + SelectionHeight + 6f, DetailPadding);
 
             ingredientHeading = UIBuilder.CreateText(detailPane, "IngredientHeading", "필요 재료", UITheme.FontBody, UITheme.TextDim, TextAnchor.UpperLeft);
             ingredientHeading.raycastTarget = false;
@@ -477,19 +507,14 @@ namespace MakeGame.UI
             headingRt.offsetMin = new Vector2(DetailPadding, -IngredientHeadingTop - HintHeight);
             headingRt.offsetMax = new Vector2(-DetailPadding, -IngredientHeadingTop);
 
-            // 재료 줄은 개수가 제작법마다 달라 위에서부터 쌓는다(고정 자리를 주면 줄이 적은 제작법에서
-            // 목록 아래에 구멍이 생긴다). 버튼만은 계속 단 바닥 고정이다.
+            // 재료 줄은 개수가 제작법마다 달라 위에서부터 쌓고, 길어지면 이 목록만 스크롤된다. 버튼은 늘 단 바닥에 있다.
             var listGo = new GameObject("Ingredients", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
-            listGo.transform.SetParent(detailPane, false);
             ingredientList = listGo.GetComponent<RectTransform>();
-            ingredientList.anchorMin = new Vector2(0f, 1f);
-            ingredientList.anchorMax = new Vector2(1f, 1f);
-            ingredientList.pivot = new Vector2(0.5f, 1f);
-            ingredientList.sizeDelta = new Vector2(-DetailPadding * 2f, 0f);
-            ingredientList.anchoredPosition = new Vector2(0f, -(IngredientHeadingTop + HintHeight + 4f));
+            ingredientScroll = UIBuilder.CreateVerticalScroll(detailPane, "IngredientScroll", ingredientList, IngredientRowHeight);
+            ((RectTransform)ingredientScroll.transform).anchoredPosition = new Vector2(DetailPadding, -IngredientListTop);
+            ingredientList.sizeDelta = new Vector2(IngredientWidth, 0f);
 
             var listLayout = listGo.GetComponent<VerticalLayoutGroup>();
-            listLayout.spacing = 4f;
             listLayout.childControlHeight = true;
             listLayout.childControlWidth = true;
             listLayout.childForceExpandHeight = false;
@@ -516,16 +541,20 @@ namespace MakeGame.UI
             {
                 var rowGo = new GameObject($"Ingredient{ingredientRows.Count}", typeof(RectTransform), typeof(LayoutElement));
                 rowGo.transform.SetParent(ingredientList, false);
-                rowGo.GetComponent<LayoutElement>().preferredHeight = IngredientRowHeight;
 
+                // 어느 재료에서 갈라져 나온 줄인지 보여 주는 꺾은선(ㄴ 모양).
+                var branch = UIBuilder.CreatePanel((RectTransform)rowGo.transform, "Branch", new Vector2(0f, 0.5f), new Vector2(0f, 1f),
+                    Vector2.zero, Vector2.zero, BranchColor);
+                var arm = UIBuilder.CreatePanel(branch, "Arm", Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(9f, 1.5f), BranchColor);
+                branch.GetComponent<Image>().raycastTarget = false;
+                arm.GetComponent<Image>().raycastTarget = false;
+
+                var icon = CreateIcon(rowGo.transform, "Icon");
                 var label = UIBuilder.CreateText(rowGo.transform, "Name", "", UITheme.FontBody, UITheme.TextPrimary, TextAnchor.MiddleLeft);
                 label.raycastTarget = false;
                 label.horizontalOverflow = HorizontalWrapMode.Overflow;
-                var labelRt = label.rectTransform;
-                labelRt.anchorMin = Vector2.zero;
-                labelRt.anchorMax = Vector2.one;
-                labelRt.offsetMin = Vector2.zero;
-                labelRt.offsetMax = new Vector2(-IngredientCountWidth, 0f);
+                label.rectTransform.anchorMin = Vector2.zero;
+                label.rectTransform.anchorMax = Vector2.one;
 
                 // 보유/필요는 오른쪽 끝에 맞춘다 - 줄마다 같은 x에 있어야 "몇 개 모자란가"를 세로로 훑는다.
                 var count = UIBuilder.CreateText(rowGo.transform, "Count", "", UITheme.FontBody, UITheme.TextPrimary, TextAnchor.MiddleRight);
@@ -538,10 +567,76 @@ namespace MakeGame.UI
                 countRt.sizeDelta = new Vector2(IngredientCountWidth, 0f);
                 countRt.anchoredPosition = Vector2.zero;
 
-                ingredientRows.Add(new IngredientRow { go = rowGo, label = label, count = count });
+                ingredientRows.Add(new IngredientRow
+                {
+                    go = rowGo,
+                    layout = rowGo.GetComponent<LayoutElement>(),
+                    branch = branch,
+                    icon = icon,
+                    label = label,
+                    count = count,
+                });
             }
 
             return ingredientRows[index];
+        }
+
+        private static Image CreateIcon(Transform parent, string name)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var image = go.GetComponent<Image>();
+            image.raycastTarget = false;
+            image.preserveAspect = true;
+            image.enabled = false;
+            return image;
+        }
+
+        /// <summary>재료 줄 하나를 그린다. 깊이 0은 크게, 하위 재료는 꺾은선을 달고 작게 들여 쓴다.</summary>
+        private void ShowIngredient(int index, ItemData item, int depth, string label, string count, Color color)
+        {
+            var row = GetIngredientRow(index);
+            row.go.SetActive(true);
+
+            bool sub = depth > 0;
+            float height = sub ? SubRowHeight : IngredientRowHeight;
+            float indent = depth * IngredientIndent;
+            float iconSize = height - 2f;
+            row.layout.preferredHeight = height;
+
+            row.branch.gameObject.SetActive(sub);
+            row.branch.offsetMin = new Vector2(indent - 10f, 0f);
+            row.branch.offsetMax = new Vector2(indent - 8.5f, 3f);
+
+            row.icon.enabled = item != null && item.icon != null;
+            row.icon.sprite = item != null ? item.icon : null;
+            var iconRt = row.icon.rectTransform;
+            iconRt.anchorMin = new Vector2(0f, 0.5f);
+            iconRt.anchorMax = new Vector2(0f, 0.5f);
+            iconRt.pivot = new Vector2(0f, 0.5f);
+            iconRt.sizeDelta = new Vector2(iconSize, iconSize);
+            iconRt.anchoredPosition = new Vector2(indent, 0f);
+
+            row.label.rectTransform.offsetMin = new Vector2(indent + iconSize + 6f, 0f);
+            row.label.rectTransform.offsetMax = new Vector2(-IngredientCountWidth, 0f);
+            row.label.fontSize = sub ? UITheme.FontBody : UITheme.FontHeading;
+            row.count.fontSize = row.label.fontSize;
+            row.label.text = label;
+            row.count.text = count;
+
+            // 이름과 숫자를 같은 색으로 칠한다 - 한 줄이 통째로 "모자란 줄"로 읽혀야 훑기 쉽다.
+            row.label.color = color;
+            row.count.color = color;
+        }
+
+        /// <summary>재료 목록 사이의 작은 제목 줄.</summary>
+        private void ShowIngredientHeading(int index, string text)
+        {
+            ShowIngredient(index, null, 0, text, "", UITheme.TextDim);
+            var row = ingredientRows[index];
+            row.layout.preferredHeight = HeadingRowHeight;
+            row.label.fontSize = UITheme.FontBody;
+            row.label.rectTransform.offsetMin = Vector2.zero;
         }
 
         /// <summary>격자 아래 안내 두 줄. 실제 y 위치는 ApplyWindowLayout이 정한다.</summary>
@@ -599,9 +694,14 @@ namespace MakeGame.UI
                 return;
 
             float gridHeight = ComputeGridHeight();
+            float bodyHeight = ComputeBodyHeight();
 
-            if (gridContainer != null)
-                gridContainer.sizeDelta = new Vector2(gridContainer.sizeDelta.x, gridHeight);
+            if (gridScroll != null)
+                ((RectTransform)gridScroll.transform).sizeDelta = new Vector2(GridWidth, gridHeight);
+
+            if (ingredientScroll != null)
+                ((RectTransform)ingredientScroll.transform).sizeDelta = new Vector2(IngredientWidth,
+                    bodyHeight - IngredientListTop - DetailPadding - FooterButtonHeight - 10f);
 
             // 안내 두 줄은 왼쪽 격자 단 아래다(선택 줄과 제작 버튼은 오른쪽 상세 단으로 갔다).
             float hintTop = GridTopOffset + gridHeight + 10f;
@@ -616,16 +716,20 @@ namespace MakeGame.UI
             // 창 높이는 **본문 높이 + 골격이 쓰는 위아래 여백**이다. 본문은 창에 스트레치로 붙어 있어
             // 여기서 창만 키우면 격자·상세 단이 함께 따라온다.
             windowRt.sizeDelta = new Vector2(windowRt.sizeDelta.x,
-                ComputeBodyHeight() + UITheme.ChromeTop + UITheme.ChromeBottom);
+                bodyHeight + UITheme.ChromeTop + UITheme.ChromeBottom);
 
             if (dragHandle != null)
                 dragHandle.ClampNow();
         }
 
-        /// <summary>제작법 수가 정하는 격자 높이.</summary>
+        /// <summary>화면에 보이는 격자 높이. 제작법이 많아도 VisibleRows 줄까지만 보이고 나머지는 스크롤한다.</summary>
         private float ComputeGridHeight()
         {
-            int rows = Mathf.CeilToInt(entries.Count / (float)Columns);
+            return RowsToHeight(Mathf.Min(VisibleRows, Mathf.CeilToInt(entries.Count / (float)Columns)));
+        }
+
+        private static float RowsToHeight(int rows)
+        {
             return rows > 0 ? rows * SlotSize + (rows - 1) * SlotSpacing : 0f;
         }
 
@@ -773,6 +877,8 @@ namespace MakeGame.UI
             // 선택한 제작법이 목록에서 사라질 수는 없지만(제작법은 늘 같은 11개), 방어적으로 정리한다.
             if (selectedIndex < 0)
                 selectedRecipe = null;
+
+            gridContainer.sizeDelta = new Vector2(GridWidth, RowsToHeight(Mathf.CeilToInt(visibleCount / (float)Columns)));
 
             RefreshSlotStates();
             UpdateInfoRow(readyCount);
@@ -958,6 +1064,9 @@ namespace MakeGame.UI
             // 커서만 얹은 상태를 "선택"이라고 부르면 거짓말이 된다.
             string lead = showingSelection ? "선택" : "미리보기";
 
+            detailIcon.sprite = entry?.result != null ? entry.result.icon : null;
+            detailIcon.enabled = detailIcon.sprite != null;
+
             if (selectionLabel == null)
                 return;
 
@@ -994,52 +1103,85 @@ namespace MakeGame.UI
         }
 
         /// <summary>
-        /// 선택한 제작법의 재료 줄(이름 · 보유 / 필요)을 채운다. 부족한 줄만 붉게 칠해 "무엇이 몇 개
-        /// 모자란가"를 툴팁을 열지 않고도 읽게 한다. 보유량이 그대로면 문자열을 다시 만들지 않는다.
+        /// 선택한 제작법의 재료를 하위 재료까지 펼쳐 그린다. 줄마다 "쓸 수 있는 개수 / 필요한 개수"이고, 모자라면 붉은색,
+        /// 모자라지만 들고 있는 재료로 만들 수 있으면 금색이다. 맨 아래에는 직접 모아야 할 것만 합쳐 적는다.
         /// </summary>
         private void UpdateIngredients(RecipeEntry entry)
         {
             if (ingredientList == null)
                 return;
 
-            var inventory = craftingSystem != null ? craftingSystem.inventory : null;
+            var recipe = entry != null ? entry.recipe : null;
+            bool changed = recipe != lastIngredientRecipe;
 
-            // 툴팁과 같은 서명을 쓴다 - 재료 보유량·스킬·제작대가 그대로면 다시 그릴 것이 없다.
-            int signature = entry != null ? ComputeRecipeTooltipSignature(entry, inventory) : 0;
-            if ((entry != null ? entry.recipe : null) == lastIngredientRecipe && signature == lastIngredientSignature)
+            // 보유량이 그대로면 다시 그릴 것이 없다.
+            if (!changed && (entry == null || ComputeIngredientSignature(entry) == lastIngredientSignature))
                 return;
 
-            lastIngredientRecipe = entry != null ? entry.recipe : null;
-            lastIngredientSignature = signature;
+            lastIngredientRecipe = recipe;
+            countHeld ??= CountHeld;
+            findRecipe ??= FindMaterialRecipe;
+            breakdown.Build(recipe, countHeld, findRecipe);
+            lastIngredientSignature = entry != null ? ComputeIngredientSignature(entry) : 0;
 
             if (ingredientHeading != null)
                 ingredientHeading.gameObject.SetActive(entry != null);
 
-            var materials = entry != null && entry.recipe != null ? entry.recipe.requiredMaterials : null;
-
             int used = 0;
-            for (int i = 0; materials != null && i < materials.Count; i++)
+            foreach (var row in breakdown.rows)
             {
-                var requirement = materials[i];
-                if (requirement == null || requirement.item == null)
-                    continue;
+                bool missing = row.Missing > 0;
+                ShowIngredient(used++, row.item, row.depth,
+                    missing && row.coveredByCrafting ? $"{row.item.itemName} <size={UITheme.FontBody}>재료 있음</size>" : row.item.itemName,
+                    $"{row.have} / {row.need}",
+                    !missing ? UITheme.TextPrimary : (row.coveredByCrafting ? SunstrokeGold : UITheme.DangerText));
+            }
 
-                int have = inventory != null ? inventory.GetItemCount(requirement.item) : 0;
-                bool enough = have >= requirement.quantity;
-
-                var row = GetIngredientRow(used++);
-                row.go.SetActive(true);
-                row.label.text = requirement.item.itemName;
-                row.count.text = $"{have} / {requirement.quantity}";
-
-                // 이름과 숫자를 같은 색으로 칠한다 - 한 줄이 통째로 "모자란 줄"로 읽혀야 훑기 쉽다.
-                Color rowColor = enough ? UITheme.TextPrimary : UITheme.DangerText;
-                row.label.color = rowColor;
-                row.count.color = rowColor;
+            // 하위 재료가 없으면 위의 줄과 똑같은 말이 되므로 적지 않는다.
+            if (breakdown.HasSubMaterials && breakdown.toGather.Count > 0)
+            {
+                ShowIngredientHeading(used++, "모두 만들려면 더 모을 것");
+                foreach (var row in breakdown.toGather)
+                    ShowIngredient(used++, row.item, 0, row.item.itemName, $"{row.need}개", UITheme.TextPrimary);
             }
 
             for (int i = used; i < ingredientRows.Count; i++)
                 ingredientRows[i].go.SetActive(false);
+
+            if (changed)
+                ingredientList.anchoredPosition = Vector2.zero;
+        }
+
+        private int CountHeld(ItemData item)
+        {
+            var inventory = craftingSystem != null ? craftingSystem.inventory : null;
+            return inventory != null ? inventory.GetItemCount(item) : 0;
+        }
+
+        /// <summary>
+        /// 이 재료를 만드는 제작법. 여러 개면 시설이 필요 없는 것, 그다음 낮은 기술 레벨을 고른다.
+        /// 아직 감춰 둔 제작법은 여기서도 알려 주지 않는다.
+        /// </summary>
+        private CraftingRecipe FindMaterialRecipe(ItemData item)
+        {
+            CraftingRecipe best = null;
+            int bestRank = int.MaxValue;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry.hidden || entry.result != item)
+                    continue;
+
+                int rank = entry.recipe.requiredSkillLevel
+                    + (CraftingSystem.TryGetRequiredStation(entry.recipe, out _) ? 1000 : 0);
+                if (rank < bestRank)
+                {
+                    bestRank = rank;
+                    best = entry.recipe;
+                }
+            }
+
+            return best;
         }
 
         // ────────────────────────────────────────────────────────────────────────
@@ -1138,25 +1280,14 @@ namespace MakeGame.UI
                 UpdateFooter();
         }
 
-        /// <summary>툴팁에 그려질 값(재료 보유량·스킬 레벨)을 정수 하나로 접는다.</summary>
-        private static int ComputeRecipeTooltipSignature(RecipeEntry entry, MakeGame.Player.PlayerInventory inventory)
+        /// <summary>재료 목록에 그려진 값(펼친 재료 전부의 보유량, 스킬 레벨)을 정수 하나로 접는다.</summary>
+        private int ComputeIngredientSignature(RecipeEntry entry)
         {
             unchecked
             {
-                // 제작대 유무는 재료가 하나도 안 변해도 플레이어가 걸어가면 바뀌는 값이라, 서명에
-                // 넣지 않으면 시설 앞에 서도 툴팁 마지막 줄이 "제작대 필요"인 채로 굳는다.
-                int signature = entry.skillLevel * 31 + (entry.canCraft ? 1 : 0) + (entry.stationMissing ? 2 : 0);
-
-                var materials = entry.recipe.requiredMaterials;
-                for (int i = 0; materials != null && i < materials.Count; i++)
-                {
-                    var requirement = materials[i];
-                    if (requirement == null || requirement.item == null)
-                        continue;
-
-                    signature = signature * 31 + (inventory != null ? inventory.GetItemCount(requirement.item) : 0);
-                }
-
+                int signature = entry.skillLevel;
+                foreach (var row in breakdown.rows)
+                    signature = signature * 31 + CountHeld(row.item);
                 return signature;
             }
         }

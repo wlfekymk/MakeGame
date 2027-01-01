@@ -33,6 +33,6 @@
 
 ## 고칠 곳
 - 회복량과 수명: ScriptableObjects/Item_*.asset. 나는 양과 재생: IslandResourceSpawner.Fruits.cs(GetFruitCounts, FruitYield, FruitRespawnSeconds).
-- 모델: Tools/blender/units/fruit_plants.py, 그림: Tools/textures/fruits.py, 아이콘: Tools/icons/make_icons.py.
+- 모델: Tools/blender/units/fruit_plants.py, 그림: Tools/textures/fruits.py, 아이콘: Tools/icons/render_icons.py.
 - 딸기류 종류는 섬 번호부터 차례로 돌려 심는다. 시작 섬은 딸기와 산딸기다.
 - 모닥불의 R은 생고기와 생선을 먼저 굽고, 없을 때 열매를 굽는다. 훈연기는 고기와 생선만 받는다.

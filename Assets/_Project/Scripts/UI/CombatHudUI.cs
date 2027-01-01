@@ -14,6 +14,8 @@ namespace MakeGame.UI
         private const int SortOrder = 11;
         private const float TargetSeconds = 4f;
         private const float NoticeSeconds = 1.3f;
+        private const float NoticeHeight = 190f;   // 화면 가운데에서 위로
+        private const float NoticeEdge = 46f;      // 아래로 비켰을 때 화면 끝에서 띄우는 거리
         private const float HurtSeconds = 0.9f;
         private const float HurtRadius = 210f;
 
@@ -63,6 +65,7 @@ namespace MakeGame.UI
             hud.notice.text = message;
             hud.noticePlate.sizeDelta = new Vector2(hud.notice.preferredWidth + 48f, 44f);
             hud.noticeTimer = NoticeSeconds;
+            hud.PlaceNotice();
         }
 
         /// <summary>이 적의 이름과 체력을 화면 위에 띄우고 있는가. 그동안은 가운데의 공격 안내를 감춰 무기와 겹치지 않게 한다.</summary>
@@ -138,7 +141,7 @@ namespace MakeGame.UI
             Stretch(targetFill.transform.parent, 30f);
 
             noticePlate = UIBuilder.CreateHudPlate(canvas, "Notice");
-            Place(noticePlate, middle, new Vector2(0f, 190f), new Vector2(300f, 44f));
+            Place(noticePlate, middle, new Vector2(0f, NoticeHeight), new Vector2(300f, 44f));
             noticeGroup = noticePlate.gameObject.AddComponent<CanvasGroup>();
             noticeGroup.alpha = 0f;
             noticeGroup.blocksRaycasts = false;
@@ -216,6 +219,8 @@ namespace MakeGame.UI
 
             noticeTimer -= dt;
             noticeGroup.alpha = Mathf.Clamp01(noticeTimer / 0.4f);
+            if (noticeTimer > 0f)
+                PlaceNotice();
 
             hurtTimer -= dt;
             hurtAgo += dt;
@@ -223,6 +228,31 @@ namespace MakeGame.UI
             hurtMark.color = new Color(0.86f, 0.16f, 0.12f, strength);
             if (strength > 0f)
                 PlaceHurtMark();
+        }
+
+        /// <summary>안내 줄의 자리. 평소에는 가운데 위쪽이고, 창이 그 자리를 덮고 있으면 창이 없는 곳으로 비킨다.</summary>
+        private void PlaceNotice()
+        {
+            Rect canvas = ((RectTransform)transform).rect;
+            float bottom = NoticeEdge - canvas.height * 0.5f;
+            float side = canvas.width * 0.5f - 24f - noticePlate.sizeDelta.x * 0.5f;
+
+            if (!TryPlaceNotice(new Vector2(0f, NoticeHeight))
+                && !TryPlaceNotice(new Vector2(0f, bottom))
+                && !TryPlaceNotice(new Vector2(side, bottom))
+                && !TryPlaceNotice(new Vector2(0f, canvas.height * 0.5f - 64f)))
+                noticePlate.anchoredPosition = new Vector2(0f, NoticeHeight);
+        }
+
+        private bool TryPlaceNotice(Vector2 position)
+        {
+            Vector2 size = noticePlate.sizeDelta;
+            if (UIBuilder.OverlapsOpenWindow(transform, new Rect(position - size * 0.5f, size)))
+                return false;
+
+            if (noticePlate.anchoredPosition != position)
+                noticePlate.anchoredPosition = position;
+            return true;
         }
 
         /// <summary>돌아보면 표시도 함께 돈다. 위쪽이 정면이다.</summary>

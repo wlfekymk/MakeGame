@@ -121,6 +121,21 @@ namespace MakeGame.Systems
             canopyModels = null;
         }
 
+        /// <summary>
+        /// 활엽수 한 종의 잎 재질. 종마다 수관의 크기가 달라, 안쪽과 아래쪽을 어둡게 하는 타원체를 모델의 크기에서 정한다.
+        /// 나무는 종류별로 묶어 그리므로 재질이 네 장이어도 그리는 횟수는 같다.
+        /// </summary>
+        private static Material GetCrownMaterial(int kind, Mesh crown)
+        {
+            Material leaves = FoliageAtlas.Get("tree" + kind, new Color(1.12f, 1.12f, 0.98f), 5f, 0.07f, 0.80f);
+            if (leaves == null || crown == null)
+                return leaves;
+            Bounds box = crown.bounds;
+            leaves.SetVector("_CrownCenter", box.center);
+            leaves.SetVector("_CrownSize", new Vector4(box.extents.x, box.extents.y, box.extents.z, 1f));
+            return leaves;
+        }
+
         /// <summary>숲 지붕 모델 여덟 종. 하나라도 못 찾으면 null을 돌려주고 다음 섬에서 다시 찾는다.</summary>
         private static ForestCanopy.Model[] GetCanopyModels(Material trunkMaterial, Material frondMaterial)
         {
@@ -128,10 +143,6 @@ namespace MakeGame.Systems
                 return canopyModels;
 
             ProbeTreeModels();
-            Material leaves = FoliageAtlas.Get("tree", new Color(1.12f, 1.12f, 0.98f), 5f, 0.07f, 0.80f);
-            if (leaves == null)
-                return null;
-
             // 활엽수 껍질. 색은 텍스처가 갖고 있어 흰색을 곱한다. 가로 0.9m, 세로 1.8m마다 되풀이된다.
             Material treeBark = ResourceVisualLibrary.GetMaterial(Color.white, "tree_bark");
             treeBark.mainTextureScale = new Vector2(1f, 0.5f);
@@ -146,7 +157,9 @@ namespace MakeGame.Systems
                     model.foliage = treeCrowns[i];
                     model.farTrunk = treeFarTrunks[i];
                     model.farFoliage = treeFarCrowns[i];
-                    model.leaves = leaves;
+                    model.leaves = GetCrownMaterial(i, model.foliage != null ? model.foliage : model.trunk);
+                    if (model.leaves == null)
+                        return null;
                     model.height = TreeModelHeights[i];
                     model.trunkRadius = TreeTrunkRadii[i];
                 }

@@ -1455,6 +1455,7 @@ namespace MakeGame.Systems
                     turfMaterial.SetFloat(windTimeId, now);
                 if (turfDetailMaterial != null)
                     turfDetailMaterial.SetFloat(windTimeId, now);
+                SetTuftTime(now);
                 if (player != null)
                 {
                     Vector3 p = player.transform.position;
@@ -1470,6 +1471,7 @@ namespace MakeGame.Systems
                         turfMaterial.SetVector(playerPosId, packed);
                     if (turfDetailMaterial != null)
                         turfDetailMaterial.SetVector(playerPosId, packed);
+                    SetTuftPlayer(packed);
                 }
 
                 Vector3 camPos = targetCamera.transform.position;

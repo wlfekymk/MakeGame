@@ -1,6 +1,6 @@
 """해변과 숲 바닥의 작은 소품(조개, 자갈, 해초, 유목, 마른 야자 잎, 버섯)의 모델과 그림을 만든다.
 
-Blender 없이 numpy만 쓴다. 모델마다 가까운 판(300 삼각형 이하)과 먼 판(_lod1, 80 이하)을 쓴다.
+Blender 없이 numpy와 scipy만 쓴다. 모델마다 가까운 판(300 삼각형 이하)과 먼 판(_lod1, 80 이하)을 쓴다.
 그림 ground_props.png는 한 변 4칸짜리 모음이고, 노멀은 ground_props_n.png다.
 실행: python3 ground_props.py <Assets/_Project/Resources 폴더>
 """
@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 from PIL import Image
+from scipy.spatial import ConvexHull, HalfspaceIntersection
 
 CELL = {name: i for i, name in enumerate((
     'shell', 'conch', 'drift', 'bark', 'weed', 'husk', 'stone', 'stone_warm',
@@ -26,6 +27,7 @@ class Model:
         self.rng = np.random.default_rng(seed)
         self.detail = detail
         self.v, self.t, self.f, self.up = [], [], [], []
+        self.fixed = {}         # 노멀을 직접 정한 묶음(각진 돌)
 
     def add(self, points, uv, faces, cell, both=False, up=False):
         """점 묶음을 더한다. uv는 0~1이고 cell 칸 안으로 줄인다. both면 뒷면도 만들고, up이면 두 면 모두 위쪽 빛을 받는다."""
@@ -62,6 +64,53 @@ class Model:
         pts = np.array(pts)
         pts[:, 1] = np.maximum(pts[:, 1], -flat) if flat else pts[:, 1]
         self.add(turn(pts, yaw) + center, uv, faces, cell)
+
+    def stone(self, center, size, kind, yaw, facets):
+        """깨진 돌 하나. 타원체를 평면 여러 개로 잘라 낸 각진 덩어리다. 큰 면 한둘은 깊게 깨져 나갔다.
+
+        그림은 stone_bits.png의 네 칸 가운데 하나(kind)다. 면마다 다른 자리를 비춰 깨진 면의 밝기가 조금씩 다르다.
+        """
+        k = np.arange(facets) + 0.5
+        polar, around = np.arccos(1 - 2 * k / facets), np.pi * (1 + 5 ** 0.5) * k + self.rng.uniform(0, 6.28)
+        n = np.c_[np.sin(polar) * np.cos(around), np.cos(polar), np.sin(polar) * np.sin(around)] + self.rng.normal(0, 0.20, (facets, 3))
+        n /= np.linalg.norm(n, axis=1)[:, None]
+        reach = self.rng.uniform(0.84, 1.0, facets)
+        reach[self.rng.permutation(facets)[:2]] = self.rng.uniform(0.58, 0.74, 2)
+        corners = HalfspaceIntersection(np.c_[n, -reach], np.zeros(3)).intersections
+        # 가까운 모서리는 하나로 합친다(바늘처럼 가는 면을 없앤다).
+        kept = []
+        for c in corners:
+            if all(np.linalg.norm(c - q) > 0.16 for q in kept):
+                kept.append(c)
+        kept = np.array(kept)
+        kept *= np.minimum(1.0, 1.22 / np.linalg.norm(kept, axis=1))[:, None]
+        hull = ConvexHull(kept)
+        soft = kept / np.linalg.norm(kept, axis=1)[:, None]
+        pts, uv, faces, normals = [], [], [], []
+        for tri, plane in zip(hull.simplices, hull.equations):
+            face = plane[:3]
+            if np.dot(np.cross(kept[tri[1]] - kept[tri[0]], kept[tri[2]] - kept[tri[0]]), face) < 0:
+                tri = tri[::-1]
+            if face[1] < -0.55:
+                continue                        # 땅에 묻히는 밑면
+            side = np.cross(face, [0.3, 1.0, 0.2])
+            side /= np.linalg.norm(side)
+            up = np.cross(side, face)
+            key = int(abs(np.dot(np.round(face, 2), [37.0, 91.0, 53.0])) * 10) % 9973
+            shift = 0.5 + 0.20 * np.array([np.sin(key), np.cos(key * 1.7)])
+            base = len(pts)
+            for v in tri:
+                pts.append(kept[v] * size)
+                flat = np.array([np.dot(kept[v] * size, side), np.dot(kept[v] * size, up)]) / 0.62 + shift
+                uv.append((np.clip(flat, 0.02, 0.98) + [kind % 2, 1 - kind // 2]) / 2)
+                normals.append((face * 0.50 + soft[v] * 0.50) / size)       # 모서리는 조금 닳았다
+            faces.append((base, base + 1, base + 2))
+        self.v.append(turn(pts, yaw) + center)
+        self.t.append(np.array(uv))
+        self.up.append(False)
+        self.fixed[len(self.v) - 1] = turn(normals, yaw)
+        first = sum(len(p) for p in self.v[:-1])
+        self.f.extend(tuple(first + k for k in f) for f in faces)
 
     def tube(self, path, radii, cell, sides=None, repeat=1.0):
         """휘어진 막대(유목, 가지). 끝은 뾰족하게 닫는다."""
@@ -164,8 +213,12 @@ class Model:
         for k in range(3):
             np.add.at(n, f[:, k], face)
         first = 0
-        for part, up in zip(self.v, self.up):
+        for k, (part, up) in enumerate(zip(self.v, self.up)):
             block = slice(first, first + len(part))
+            if k in self.fixed:
+                n[block] = self.fixed[k]
+                first += len(part)
+                continue
             keys = np.round(v[block] * 1e5).astype(int)
             _, inverse = np.unique(keys, axis=0, return_inverse=True)
             total = np.zeros((inverse.max() + 1, 3))
@@ -198,18 +251,17 @@ def turn(p, yaw):
 
 # ── 소품 ────────────────────────────────────────────────────────────────────
 
-def pebbles(m, cells, count, reach, big):
-    """자갈 무리. 가운데 큰 돌 하나가 3분의 1쯤 묻혀 있고, 둘레로 갈수록 잔돌이 된다."""
+def pebbles(m, kinds, count, reach, big):
+    """깨진 돌 무리. 가운데 큰 돌 하나가 3분의 1쯤 묻혀 있고, 둘레로 갈수록 잔돌이 된다. kinds는 stone_bits.png의 칸이다."""
     for i in range(count if m.detail else 5):
         s = big * (1.15 if i == 0 else m.rng.uniform(0.6, 0.75) if i < 3 else m.rng.uniform(0.2, 0.46))
         at = m.scatter(reach) if i else np.zeros(3)
         away = np.hypot(at[0], at[2]) + 1e-6
         at *= max(1.0, (big * 0.8 + s) / away)
-        size = np.array([s, s * m.rng.uniform(0.5, 0.68), s * m.rng.uniform(0.68, 0.95)])
-        at[1] = size[1] * 0.3
-        large = i < 3 and m.detail
-        m.blob(at, size, cells[int(m.rng.integers(len(cells)))], m.rng.uniform(0, 6.28), 0.09,
-               4 if large else 3 if m.detail else 2, 8 if large else 4)
+        size = np.array([s, s * m.rng.uniform(0.52, 0.72), s * m.rng.uniform(0.68, 0.95)])
+        at[1] = size[1] * (0.12 if i < 3 else 0.3)      # 큰 돌일수록 깊이 묻힌다
+        m.stone(at, size, kinds[int(m.rng.integers(len(kinds)))], m.rng.uniform(0, 6.28),
+                (17 if i == 0 else 13 if i < 3 else 8) if m.detail else 7)
 
 
 def shells(m):
@@ -411,9 +463,9 @@ def mushrooms(m):
 
 
 PROPS = {
-    'prop_pebble_a': lambda m: pebbles(m, ['stone', 'stone', 'stone_warm', 'stone_dark', 'stone_white'], 11, 0.42, 0.055),
-    'prop_pebble_b': lambda m: pebbles(m, ['stone', 'stone', 'stone_dark', 'stone_warm'], 11, 0.50, 0.095),
-    'prop_gravel_a': lambda m: pebbles(m, ['stone', 'stone', 'stone_warm'], 11, 0.62, 0.15),
+    'prop_pebble_a': lambda m: pebbles(m, [0, 0, 1, 2, 3], 11, 0.42, 0.055),
+    'prop_pebble_b': lambda m: pebbles(m, [0, 0, 2, 1], 11, 0.50, 0.095),
+    'prop_gravel_a': lambda m: pebbles(m, [0, 0, 1], 11, 0.62, 0.15),
     'prop_shells_a': shells,
     'prop_shells_b': shells,
     'prop_scallop_a': big_shell,
@@ -531,6 +583,35 @@ def pictures(folder):
     Image.fromarray((normal * 255).astype(np.uint8)).save(folder + '/ground_props_n.png')
 
 
+def stone_pictures(folder):
+    """깨진 돌 그림. 2x2칸(회색, 누런색, 짙은색, 흰색)이고 칸마다 알갱이, 깨진 결, 금, 이끼가 다르다."""
+    global N
+    N, keep = 512, N
+    color, normal = np.zeros((N * 2, N * 2, 3)), np.zeros((N * 2, N * 2, 3))
+    tones = (((0.515, 0.475, 0.415), (0.345, 0.315, 0.27)), ((0.56, 0.49, 0.40), (0.39, 0.325, 0.25)),
+             ((0.305, 0.285, 0.26), (0.195, 0.18, 0.162)), ((0.74, 0.71, 0.65), (0.57, 0.53, 0.47)))
+    for i, (a, b) in enumerate(tones):
+        rng = np.random.default_rng(300 + i)
+        broad, mid, fine = noise(rng, 1.7), noise(rng, 1.15, 1.0, 1.0, 5), noise(rng, 0.35, low=45)
+        chip = noise(rng, 1.3, 1.5, 1.0, 3)                            # 깨진 면의 층진 결
+        step = np.round(chip * 1.6) / 1.6 * 0.75 + chip * 0.25
+        crack = np.exp(-(noise(rng, 1.45, low=2) * 15) ** 2) * smooth(-0.2, 0.8, noise(rng, 1.5))
+        grain = smooth(1.3, 2.1, noise(rng, 0.25, low=50))
+        dark = smooth(1.2, 2.0, noise(rng, 0.25, low=40))
+        lichen = smooth(1.25, 1.7, noise(rng, 1.3, low=4) + fine * 0.18) * (0.8 if i != 3 else 0.35)
+        h = step * 1.3 + mid * 0.7 + fine * 0.30 - crack * 2.6 + lichen * 0.5 + grain * 0.4
+        c = mix(a, b, 0.5 + 0.20 * broad + 0.20 * mid)
+        c = c * (1 + 0.06 * fine + 0.09 * step + 0.22 * grain - 0.28 * dark - 0.42 * crack)[..., None]
+        c = c * (1 - lichen[..., None] * 0.55) + np.array((0.46, 0.47, 0.36)) * lichen[..., None] * 0.55
+        n = np.dstack([(np.roll(h, 1, 1) - np.roll(h, -1, 1)) * 0.34, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 0.34, np.ones((N, N))])
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        at = (slice(i // 2 * N, i // 2 * N + N), slice(i % 2 * N, i % 2 * N + N))
+        color[at], normal[at] = np.clip(c, 0.02, 1), n * 0.5 + 0.5
+    N = keep
+    Image.fromarray((color * 255).astype(np.uint8)).save(folder + '/stone_bits.png')
+    Image.fromarray((normal * 255).astype(np.uint8)).save(folder + '/stone_bits_n.png')
+
+
 def meta(source, target, changes=()):
     """이미 있는 .meta를 본떠 새 파일의 .meta를 만든다. 이미 있으면 그대로 둔다."""
     if os.path.exists(target + '.meta'):
@@ -555,9 +636,13 @@ def main(resources):
             meta(resources + '/Models/fern_a_lod1.obj', path)
         print('%-16s %4d %4d' % (name, *counts))
     pictures(resources + '/Textures')
+    stone_pictures(resources + '/Textures')
     size = [(r'maxTextureSize: \d+', 'maxTextureSize: 1024')]
     meta(resources + '/Textures/rock.png', resources + '/Textures/ground_props.png', size)
     meta(resources + '/Textures/rock_n.png', resources + '/Textures/ground_props_n.png', size)
+    meta(resources + '/Textures/rock.png', resources + '/Textures/stone_bits.png', size)
+    meta(resources + '/Textures/rock_n.png', resources + '/Textures/stone_bits_n.png', size)
 
 
-main(sys.argv[1])
+if __name__ == '__main__':
+    main(sys.argv[1])

@@ -322,8 +322,9 @@ Shader "MG/Shoreline"
 
             // 초지 바탕색. MGTerrain.shader의 groundAlbedo와 같은 식, 같은 기본값이다(한쪽만 고치면 띠가 다시 보인다).
             // 타일 3.2m / 얼룩 90m / 얼룩 세기 0.8 / 흙빛 0.65. 분기 안에서 부르므로 미분을 밖에서 받는다.
-            half3 MGGroundAlbedo(float2 xz, float2 dx, float2 dy, half turfFade)
+            half3 MGGroundAlbedo(float2 xz, float2 dx, float2 dy, half turfFade, out half blade)
             {
+                blade = MG_TURF_GRASS_MEAN;
                 const float2x2 rot = float2x2(0.7986, -0.6018, 0.6018, 0.7986);
                 const float ka = 1.0 / 3.2;
                 const float kb = 0.31 / 3.2;
@@ -355,6 +356,7 @@ Shader "MG/Shoreline"
                     float2 turfSlope;
                     half turfPick = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap, xz / 23.0, dx / 23.0, dy / 23.0).a;
                     half4 turf = MGTurfAlbedo(xz, dx, dy, turfPick, turfSlope);
+                    blade = lerp((half)MG_TURF_GRASS_MEAN, turf.a, turfFade);
                     albedo *= lerp((half3)1.0, turf.rgb, turfFade);
                     earth = saturate(earth * (1.0 + (MG_TURF_GRASS_MEAN - turf.a) * 1.1 * turfFade));
                 }
@@ -491,23 +493,47 @@ Shader "MG/Shoreline"
                 //     3~34% 밝은 초록 테가 생긴다. 결(std)은 leaf의 3%에 대해 1.5%로 조금 얕다.
                 //   · _GrassFadeHeight = 0(기본값 = 거리장을 안 구운 캡)이면 step이 0을 곱해
                 //     페이드가 통째로 꺼진다 - 분기 없는 무동작 폴백이다.
-                // 고르게 섞으면 경계가 물가와 나란한 띠로 보인다. 얼룩을 기준값으로 써서, 풀 땅이 모래로
-                // 불규칙하게 파고들고 모래는 풀 사이에 조각으로 남게 한다. 경계선에서는 늘 완전한 초지색이다.
-                // 같은 값을 풀도 읽도록 식은 MGSandEdge.hlsl에 있다.
-                half toGround = MGSandEdge(IN.bandSky.x, _GrassFadeHeight,
-                    edge0, edge1, edge2, _MG_GroundMapOn);
-                // [표면·지형 8e8948b] 초지 무늬 평균이 약 12% 짙어져(계산값) 0.82 → 0.72로 함께 내렸다.
-                half3 ground = _GroundColor.rgb * (0.48 + 0.28 * sandTex.g);
+                // 모래와 풀이 곧장 맞닿으면 인조 잔디를 잘라 깐 것처럼 보인다. 사이에 마른 흙을 깔고, 풀은 손바닥만 한
+                // 무더기로 끊어지며 드물어지게 한다. 경계선에서는 늘 완전한 초지색이다. 식은 MGSandEdge.hlsl에 있다.
+                half toGround = 0.0;
+                half grass = 0.0;
+                half edge = MGSandEdge(IN.bandSky.x, _GrassFadeHeight, edge0, edge1, _MG_GroundMapOn);
                 half groundWet = saturate((half)_MG_Wetness);
                 half groundFlat = smoothstep(0.86, 0.985, (half)normalize(IN.normalWS).y);
                 float2 wpDx = ddx(wp);
                 float2 wpDy = ddy(wp);
+                float2 tuftUV = MGSandEdgeTuftUV(wp);
+                float2 tuftDx = ddx(tuftUV);
+                float2 tuftDy = ddy(tuftUV);
                 UNITY_BRANCH
-                if (toGround > 0.01 && _MG_GroundMapOn > 0.5)
-                    ground = MGGroundAlbedo(wp, wpDx, wpDy, MGTurfFade(IN.positionWS));
-                // 비 젖음도 옆 땅과 같게 한다: SurfaceWetness의 0.70배에 MGTerrain의 경사별 배율을 곱한다.
-                ground *= lerp(1.0, 0.70 * lerp(1.18, 0.92, groundFlat), groundWet);
-                sand = lerp(sand, ground, toGround);
+                if (edge > 0.002)
+                {
+                    half nearFade = MGTurfFade(IN.positionWS);
+                    half blade = MG_TURF_GRASS_MEAN;
+                    // [표면·지형 8e8948b] 초지 무늬 평균이 약 12% 짙어져(계산값) 0.82 → 0.72로 함께 내렸다.
+                    half3 ground = _GroundColor.rgb * (0.48 + 0.28 * sandTex.g);
+                    half tuftMap = 0.45;
+                    if (_MG_GroundMapOn > 0.5)
+                    {
+                        ground = MGGroundAlbedo(wp, wpDx, wpDy, nearFade, blade);
+                        tuftMap = SAMPLE_TEXTURE2D_GRAD(_MG_GroundMap, sampler_MG_GroundMap, tuftUV, tuftDx, tuftDy).a;
+                    }
+                    grass = MGSandEdgeGrass(edge, edge2, tuftMap, blade, sandTex.a, nearFade * _MG_GroundMapOn);
+                    half soilAmount = MGSandEdgeSoil(edge, edge2, tuftMap, sandTex.a) * 0.90;
+
+                    // 흙의 밝기는 그 섬의 모래와 지면에서 가져온다. 검은 모래 섬에서도 흙만 튀지 않는다.
+                    half soilLum = lerp(dot(sand, half3(0.2126, 0.7152, 0.0722)), dot(ground, half3(0.2126, 0.7152, 0.0722)), 0.45);
+                    half3 soil = soilLum * half3(1.40, 0.93, 0.54) * (0.34 + 0.62 * sandTex.a);
+                    // 드문 풀은 말라서 누렇다. 초록에 누런색을 곱하면 형광 연두가 되므로, 밝기만 남기고 짚색으로 옮긴다.
+                    half3 straw = dot(ground, half3(0.2126, 0.7152, 0.0722)) * half3(1.12, 0.81, 0.24);
+                    ground = lerp(ground, straw, 0.78 * (1.0 - smoothstep(0.40, 1.0, edge)));
+
+                    toGround = max(grass, soilAmount);
+                    ground = lerp(soil, ground, grass / max(toGround, 0.001));
+                    // 비 젖음도 옆 땅과 같게 한다: SurfaceWetness의 0.70배에 MGTerrain의 경사별 배율을 곱한다.
+                    ground *= lerp(1.0, 0.70 * lerp(1.18, 0.92, groundFlat), groundWet);
+                    sand = lerp(sand, ground, toGround);
+                }
 
                 // 초지 쪽으로 넘어간 구간은 젖은 모래도 거품도 아니다(잔디 위로 물이 올라오면
                 // 거품 띠가 초록 위에 뜬다). 도달거리 컷이 대부분 막지만 경사가 급한 섬에서는
@@ -572,7 +598,7 @@ Shader "MG/Shoreline"
                         (mul(windRot, wp) + bend) / 3.0, mul(windRot, wpDx) / 3.0, mul(windRot, wpDy) / 3.0)).xy;
                     g += mul(r2, windRot) * ripple;
 
-                    float bump = _MG_SandNormalStrength * (1.0 - foam) * (1.0 - toGround)
+                    float bump = _MG_SandNormalStrength * (1.0 - foam) * (1.0 - grass) // 흙에는 모래의 요철을 남긴다
                         * saturate(1.0 - distance(IN.positionWS, GetCameraPositionWS()) / 90.0);
                     normalWS = normalize(normalWS + float3(g.x, 0.0, g.y) * bump);
                     hollow = lerp(1.0, hollow, saturate(bump));

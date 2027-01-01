@@ -95,6 +95,7 @@ namespace MakeGame.Systems
             HazardSource hazard = world.hazardSpawner.SpawnHazardAtPosition(PickType(island.isStartingIsland), spot,
                 world.transform, rng, island.islandId, -1);
             hazard.Prowling = true;
+            NightProwlerCues.Attach(hazard);
             prowlers.Add(hazard);
             spawnedTonight++;
             timer = NextDelaySeconds;

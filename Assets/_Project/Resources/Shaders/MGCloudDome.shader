@@ -89,6 +89,10 @@ Shader "MG/CloudDome"
 
             // 구름이 흐른 거리(m). SkySystem이 전역으로 넣는다 - 라이트 쿠키와 **같은 값**이다.
             float4 _MG_CloudScroll;
+            // 구름이 달밤의 색으로 넘어간 정도(0 낮과 노을, 1 깊은 밤). DayNightCycle이 전역으로 넣는다.
+            float _MG_Moonlit;
+            // 해와 달이 자리를 바꾸느라 빛이 줄어든 정도(0 평소, 1 바뀌는 순간). 같은 곳에서 넣는다.
+            float _MG_LightSwap;
 
             TEXTURE2D(_CoverageTex);
             SAMPLER(sampler_CoverageTex);
@@ -278,6 +282,10 @@ Shader "MG/CloudDome"
                 // 해가 낮으면 빛이 구름 아랫면을 스친다. 그늘색을 산호빛으로 바꿔 노을에 물든 배를 만든다.
                 // 낮(해가 높음)과 밤(라이트가 높이 뜬 달)에는 0이다.
                 half low = 1.0 - smoothstep(0.10, 0.32, abs(mainLight.direction.y));
+                // 달은 해가 진 자리보다 높이 뜬다. 바뀌는 순간 그늘색이 튀지 않게 낮은 빛의 색에서 서서히 벗어난다.
+                half moonlit = (half)saturate(_MG_Moonlit);
+                half moonUp = step(mainLight.color.r, mainLight.color.b);
+                low = max(low, moonUp * (1.0 - moonlit));
                 half3 under = lerp(_ShadowColor.rgb, half3(0.58, 0.36, 0.45), low * 0.8);
 
                 // 햇빛 색을 그대로 받는다 - 노을이면 구름이 주황이 되고 밤이면 어두워진다.
@@ -286,25 +294,38 @@ Shader "MG/CloudDome"
                 // 살굿빛으로 남아, 구름 아랫면이 때 탄 것처럼 보인다.
                 half sunLum = dot(mainLight.color, half3(0.2126, 0.7152, 0.0722));
                 half3 cloudLight = lerp(half3(0.97, 1.0, 1.05) * sunLum, mainLight.color, low);
-                cloudLight = lerp(cloudLight, mainLight.color, step(mainLight.color.r, mainLight.color.b)); // 달빛은 그대로
+                cloudLight = lerp(cloudLight, mainLight.color, moonUp); // 달빛은 그대로
                 // 낮은 해와 달은 구름을 뒤에서 비춘다. 밝고 어두움을 한낮만큼 벌리면 안은 평평하고 둘레만 하얀
                 // 오려 낸 그림이 되므로, 차이를 줄이고 덩어리 사이의 골로 속살을 보인다.
                 // 해가 높아도 해 쪽을 보면 같은 일이 생기므로 보는 방향도 함께 센다.
                 half sunDot = saturate(dot(dir, mainLight.direction));
-                half dusk = max(low, step(mainLight.color.r, mainLight.color.b));
+                half dusk = max(low, moonUp);
                 half behind = max(dusk, smoothstep(0.35, 0.85, sunDot) * 0.85);
                 // 해를 등진 한낮의 구름도 골을 조금 넣어 하얀 판으로 보이지 않게 한다.
                 half shape = lerp(saturate(lit01 * 0.72 + folds * 0.28), saturate(lit01 * 0.45 + folds * 0.55), behind);
                 // 바탕색도 같은 모양을 따라야 역광 구름의 둘레만 하얗게 남지 않는다.
-                half3 body = lerp(under, _CloudColor.rgb, smoothstep(0.12, 0.72, lerp(lit01, shape, behind)));
+                // 빛의 방향이 한 프레임에 바뀌므로, 그때는 밝은 쪽과 그늘 쪽을 가르지 않는다.
+                half side = lerp(smoothstep(0.12, 0.72, lerp(lit01, shape, behind)), 0.5, (half)saturate(_MG_LightSwap));
+                half3 body = lerp(under, _CloudColor.rgb, side);
                 half3 color = body * (cloudLight * lerp(lerp(0.62, 0.70, behind), lerp(1.32, 1.12, behind), shape)
                     + SampleSH(half3(0, 1, 0)) * lerp(0.95, 1.30, high01));
 
                 // 한낮의 구름은 톤매핑의 끝에 몰려 절반 넘게 같은 흰색이 됐다(후보 4의 71번). 조금 어둡게 두어야 굴곡이 남는다.
                 color *= lerp(0.78, 1.0, dusk);
 
+                // ---- 달밤 ----
+                // 낮처럼 칠하면 달빛이 온 구름에 고르게 묻고 골이 푸른 얼룩으로 남아, 하얀 테를 두른 종이를 오려 붙인 듯했다(0.8.04의 45, 90번).
+                // 밤의 구름은 달을 등진 쪽이 밤하늘보다 조금 밝은 잿빛 실루엣이고, 달 둘레의 얇은 곳만 환하게 비쳐 든다.
+                half facing = 0.5 - 0.5 * dot(dir, mainLight.direction); // 1 = 달을 등지고 본 구름. 달빛을 정면으로 받는다
+                half thinness = saturate(through * 1.3 + lit01 * 0.9 - 0.10);
+                half halo = pow(sunDot, 6.0) * 0.55 + pow(sunDot, 40.0) * 1.3;
+                half front = lerp(0.22, 0.85, facing) * smoothstep(0.10, 0.85, lit01 * 0.7 + folds * 0.3);
+                half3 moonCloud = half3(0.94, 0.98, 1.0) * cloudLight * (front + halo * thinness)
+                    + SampleSH(half3(0, 1, 0)) * lerp(0.22, 0.66, saturate(high01 * 0.3 + folds * 0.7));
+                color = lerp(color, moonCloud, moonlit);
+
                 // 실버라이닝: 태양 쪽을 볼 때 얇은 가장자리가 타오른다. 전방산란 근사다.
-                color += pow(sunDot, 12.0) * through * _Silver * cloudLight;
+                color += pow(sunDot, 12.0) * through * _Silver * cloudLight * (1.0 - moonlit);
 
                 // ---- 새털구름 ----
                 // 훨씬 높은 곳의 얇은 얼음 구름. 한 방향으로 길게 늘인 무늬 두 겹을 곱해 빗질한 결을 만든다.
@@ -318,7 +339,8 @@ Shader "MG/CloudDome"
                     * 0.36 * (1.0 - _Overcast);
                 half3 thin = cloudLight * lerp(0.95, 1.15, pow(sunDot, 4.0)) + SampleSH(half3(0, 1, 0)) * 0.5;
 
-                half alpha = cover * _Opacity;
+                // 밤에는 얇은 가장자리를 하늘에 풀어, 오려 낸 윤곽이 남지 않게 한다.
+                half alpha = lerp(cover, cover * smoothstep(0.0, 0.95, cover), moonlit) * lerp(_Opacity, 1.0, moonlit);
                 half behindIt = (1.0 - alpha) * cirrus;
                 color = lerp(thin, color, alpha / max(alpha + behindIt, 1e-4)); // 둘 다 없는 곳도 새털구름 색이라 비가 다가올 때 경계가 지지 않는다
                 alpha += behindIt;

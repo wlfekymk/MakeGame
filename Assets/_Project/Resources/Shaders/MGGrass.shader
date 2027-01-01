@@ -73,7 +73,7 @@ Shader "MG/Grass"
         _NearFadeEnd("이 거리(m)에서 키가 0이 된다(가까운 곳에만 더하는 풀). 0 = 끔", Float) = 0.0
         // [바닥 잔풀] 카드가 아니라 메시로 만든 짧은 풀. 한 묶음에 여러 가닥이 들어 있어, 가닥마다 제 밑동(UV1)을 기준으로
         // 흔들리고 눕고 색이 갈린다. 색은 그 자리의 지면색에서 온다.
-        _Turf("바닥 잔풀 방식(0 = 카드, 1 = 가닥 메시)", Float) = 0.0
+        _Turf("바닥 잔풀 방식(0 = 카드, 1 = 가닥 메시, 2 = 솟은 포기)", Float) = 0.0
         _TurfGround("잔풀이 깔리는 지면색(지형 재질의 색)", Color) = (0.5, 0.6, 0.4, 1)
         _MG_WindTime("바람 시간(C#이 매 프레임 Time.time을 넣는다)", Float) = 0.0
         _MG_PlayerPos("플레이어 월드 위치(C#이 매 프레임 넣는다)", Vector) = (0, -10000, 0, 0)
@@ -261,7 +261,15 @@ Shader "MG/Grass"
 
                 // 바닥 잔풀은 묶음이 아니라 가닥이 한 포기다. 흙이 드러난 자리에서는 키가 줄어 바닥이 보인다.
                 half4 turfGround = 0.0;
-                if (_Turf > 0.5)
+                float3 tuftWS = originWS; // 포기의 가운데. 색과 사라지는 거리는 잎이 아니라 포기마다 갈린다
+                if (_Turf > 1.5)
+                {
+                    // 솟은 포기: 흙이 드러난 자리에서는 열에 아홉이 밑동으로 줄어 없어진다.
+                    originWS = TransformObjectToWorld(float3(IN.root.x, 0.0, IN.root.y));
+                    turfGround = MGTurfGroundColor(tuftWS.xz);
+                    positionWS = lerp(positionWS, originWS, saturate(turfGround.a * 1.5) * step(MGHash(tuftWS.xz + 5.3), 0.9));
+                }
+                else if (_Turf > 0.5)
                 {
                     originWS = TransformObjectToWorld(float3(IN.root.x, 0.0, IN.root.y));
                     turfGround = MGTurfGroundColor(originWS.xz);
@@ -269,7 +277,12 @@ Shader "MG/Grass"
                 }
 
                 // 가까운 곳에만 더하는 풀은 멀어질수록 밑동으로 줄어들어, 40m 경계에서 툭 나타나지 않는다.
-                if (_NearFadeEnd > 0.0)
+                if (_Turf > 1.5)
+                {
+                    float fadeEnd = _NearFadeEnd * (0.72 + 0.28 * MGHash(tuftWS.xz + 71.9));
+                    positionWS = lerp(positionWS, originWS, smoothstep(fadeEnd * 0.8, fadeEnd, distance(tuftWS, GetCameraPositionWS())));
+                }
+                else if (_NearFadeEnd > 0.0)
                     positionWS = lerp(positionWS, originWS, smoothstep(_NearFadeEnd * 0.65, _NearFadeEnd,
                         distance(originWS, GetCameraPositionWS())));
 
@@ -369,7 +382,7 @@ Shader "MG/Grass"
 
                 // 밟힘 변위: 끝을 바깥으로 0.45m까지 밀고, 밑동 위 높이의 최대 65%를 낮춰 눕힌다.
                 // 월드 공간 변위라 인스턴스 스케일과 무관하게 "발밑에서 갈라지는 풀"이 된다.
-                positionWS.xz += pushDir * (press * tipW * (_Turf > 0.5 ? 0.06 : 0.45));
+                positionWS.xz += pushDir * (press * tipW * (_Turf > 1.5 ? 0.20 : (_Turf > 0.5 ? 0.06 : 0.45)));
                 positionWS.y -= max(positionWS.y - originWS.y, 0.0) * (press * tipW * 0.65);
 
                 OUT.positionCS = TransformWorldToHClip(positionWS);
@@ -428,15 +441,26 @@ Shader "MG/Grass"
                 OUT.rootCol *= deep;
                 OUT.tipCol *= deep * fresh;
 
+                // 솟은 포기: 지면 밝기에 종류의 색을 얹고, 포기마다 누런 정도와 밝기를 크게 가른다. 밑동은 서로 가려 어둡다.
+                if (_Turf > 1.5)
+                {
+                    half tuftLum = dot(turfGround.rgb, half3(0.2126, 0.7152, 0.0722)) * 3.333;
+                    half yellow = (half)MGHash(tuftWS.xz + 23.77);
+                    half3 leaf = lerp(turfGround.rgb, tuftLum * lerp(_TipColor.rgb, _DryTint.rgb, yellow * yellow * 0.65), 0.75);
+                    leaf *= (0.72 + 0.56 * (half)MGHash(tuftWS.xz + 41.7)) * (0.9 + 0.2 * (half)MGHash(originWS.xz + 9.1))
+                        * lerp(1.0, 0.70, saturate(_MG_Wetness));
+                    OUT.rootCol = leaf * 0.30;
+                    OUT.tipCol = leaf * 1.45;
+                }
                 // 바닥 잔풀: 그 자리의 지면색을 밑동은 어둡게, 끝은 밝게 쓴다. 옅은 짚색 가닥이 드문드문 섞인다.
-                if (_Turf > 0.5)
+                else if (_Turf > 0.5)
                 {
                     half straw = smoothstep(0.86, 0.94, MGHash(originWS.xz + 131.7)) * 0.75;
                     half groundLum = dot(turfGround.rgb, half3(0.2126, 0.7152, 0.0722));
                     half3 blade = lerp(turfGround.rgb, groundLum * half3(1.45, 1.02, 0.46), straw);
                     blade *= bright * half3(1.0 + hue, 1.0, 1.0 - hue) * lerp(1.0, 0.70, saturate(_MG_Wetness));
                     OUT.rootCol = blade * 0.62;
-                    OUT.tipCol = blade * deep * fresh * 1.55;
+                    OUT.tipCol = blade * deep * lerp(half3(1, 1, 1), fresh, 0.7) * 1.38;
                 }
 
                 OUT.fogFactor = ComputeFogFactor(OUT.positionCS.z);

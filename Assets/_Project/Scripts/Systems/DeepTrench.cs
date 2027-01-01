@@ -41,6 +41,7 @@ namespace MakeGame.Systems
             public float bearing;       // 라디안
             public float seaLevel;
             public float seed;
+            public Material rock;       // 모래가 앉는 바위. 무늬의 기준점이 해구마다 다르다
         }
 
         private static readonly List<Site> sites = new List<Site>();
@@ -60,6 +61,11 @@ namespace MakeGame.Systems
 
         private static void Forget()
         {
+            for (int i = 0; i < sites.Count; i++)
+            {
+                if (sites[i].rock != null)
+                    Object.Destroy(sites[i].rock);
+            }
             sites.Clear();
             points.Clear();
             System.Array.Clear(spots, 0, spots.Length);
@@ -220,45 +226,50 @@ namespace MakeGame.Systems
                     p.y = Height(site, d, side);
                     int i = row * stride + column;
                     vertices[i] = p - site.islandCenter;
-                    uvs[i] = new Vector2(vertices[i].x * 0.75f, vertices[i].z * 0.75f);
+                    uvs[i] = new Vector2(vertices[i].x * SandUvPerMeter, vertices[i].z * SandUvPerMeter);
                 }
             }
 
-            // 가파른 벽은 바위, 나머지는 모래. 충돌은 한 장으로, 그리기는 두 장으로 나눈다. 법선은 나누기 전에
-            // 구해 이음매에서 꺾여 보이지 않게 한다.
-            var sand = new List<int>(PatchRows * PatchColumns * 6);
-            var rock = new List<int>();
+            // 충돌은 한 장으로, 그리기는 두 장으로 나눈다. 평평한 칸은 모래 재질, 조금이라도 기운 칸은 바위 재질이다.
+            // 바위와 모래의 경계는 칸의 모서리가 아니라 셰이더가 픽셀마다 정한다(MGRock의 _SeaBed). 칸마다 재질을
+            // 갈랐더니 어두운 바위와 밝은 모래의 경계가 등 아래에서 톱니처럼 잘려 보였다.
+            var all = new List<int>(PatchRows * PatchColumns * 6);
             for (int row = 0; row < PatchRows; row++)
             {
                 for (int column = 0; column < PatchColumns; column++)
                 {
                     int a = row * stride + column, b = a + 1, c = a + stride, d = c + 1;
-                    Vector3 normal = Vector3.Cross(vertices[d] - vertices[a], vertices[b] - vertices[c]).normalized;
-                    List<int> target = Mathf.Abs(normal.y) < 0.80f ? rock : sand;
-                    target.Add(a); target.Add(b); target.Add(d);
-                    target.Add(a); target.Add(d); target.Add(c);
+                    all.Add(a); all.Add(b); all.Add(d);
+                    all.Add(a); all.Add(d); all.Add(c);
                 }
             }
 
             var whole = new Mesh { name = "TrenchCollision" };
             whole.vertices = vertices;
-            var all = new List<int>(sand);
-            all.AddRange(rock);
             whole.SetTriangles(all, 0);
             whole.RecalculateNormals();
             whole.RecalculateBounds();
             Vector3[] normals = whole.normals;
+
+            var sand = new List<int>(all.Count);
+            var rock = new List<int>();
+            for (int i = 0; i < all.Count; i += 6)
+            {
+                // 한 칸의 네 꼭짓점: a, b, d, 그리고 마지막의 c
+                float flat = Mathf.Min(Mathf.Min(normals[all[i]].y, normals[all[i + 1]].y), Mathf.Min(normals[all[i + 2]].y, normals[all[i + 5]].y));
+                (flat > SandOnly ? sand : rock).AddRange(all.GetRange(i, 6));
+            }
 
             var go = new GameObject(SeabedGenerator.SeabedNamePrefix + "Trench_" + site.islandId);
             go.transform.SetParent(parent, false);
             go.AddComponent<MeshCollider>().sharedMesh = whole;
             AddSurface(go.transform, "TrenchSand", vertices, normals, uvs, sand, SeabedGenerator.SandMaterial());
 
-            // 바위 셰이더(MGRock)의 UV는 무늬 좌표가 아니라 구워 둔 그늘(x)과 모서리(y)다.
+            // 바위 셰이더(MGRock)의 UV는 무늬 좌표가 아니라 구워 둔 그늘(x, 1이 트인 곳)과 모서리(y, 0.5가 평평한 곳)다.
             var plain = new Vector2[vertices.Length];
             for (int i = 0; i < plain.Length; i++)
-                plain[i] = new Vector2(1f, 0f);
-            AddSurface(go.transform, "TrenchWall", vertices, normals, plain, rock, RockMaterial());
+                plain[i] = new Vector2(1f, 0.5f);
+            AddSurface(go.transform, "TrenchWall", vertices, normals, plain, rock, RockMaterial(site));
         }
 
         private static void AddSurface(Transform parent, string label, Vector3[] vertices, Vector3[] normals, Vector2[] uvs,
@@ -277,7 +288,24 @@ namespace MakeGame.Systems
             Underwater(go.AddComponent<MeshRenderer>()).sharedMaterial = material;
         }
 
-        private static Material RockMaterial() => RockLook.Get(new Color(0.30f, 0.32f, 0.34f), 1, 0.15f);
+        private const float SandOnly = 0.955f;      // 법선의 y가 이보다 크면 셰이더에서도 온전한 모래라 이음매가 없다
+        private const float SandUvPerMeter = 0.75f;
+
+        private static Material RockMaterial(Site site)
+        {
+            if (site.rock != null)
+                return site.rock;
+            Material shared = RockLook.Get(new Color(0.46f, 0.47f, 0.47f), 1, 0.15f);
+            if (!shared.HasProperty("_SeaBed"))
+                return shared;      // 셰이더를 못 읽어 단색으로 나온 경우
+            Material sand = SeabedGenerator.SandMaterial();
+            site.rock = new Material(shared) { name = "MG~TrenchRock" };
+            site.rock.SetTexture("_SeaSandMap", sand.mainTexture);
+            site.rock.SetTexture("_SeaSandBumpMap", Resources.Load<Texture2D>("Textures/sand_n"));
+            site.rock.SetColor("_SeaSandColor", sand.color);
+            site.rock.SetVector("_SeaBed", new Vector4(site.islandCenter.x, site.islandCenter.z, SandUvPerMeter * sand.mainTextureScale.x, 1f));
+            return site.rock;
+        }
 
         private static void BuildRocks(Transform life, Site site)
         {
@@ -294,7 +322,7 @@ namespace MakeGame.Systems
                 float meters = Mathf.Lerp(1.2f, 3.4f, Hash01(h + 2u) * Hash01(h + 3u) + 0.1f);
                 Bounds bounds = mesh.bounds;
                 float scale = meters / Mathf.Max(0.1f, Mathf.Max(bounds.size.x, bounds.size.z));
-                GameObject rock = StationModels.AttachMesh(life, "TrenchRock", mesh, new[] { RockMaterial() },
+                GameObject rock = StationModels.AttachMesh(life, "TrenchRock", mesh, new[] { RockMaterial(site) },
                     p - life.position - Vector3.up * (0.25f * meters * 0.5f + bounds.min.y * scale), Quaternion.Euler(0f, Hash01(h + 4u) * 360f, 0f), Vector3.one * scale);
                 Underwater(rock.GetComponent<MeshRenderer>());
                 Mesh hull = RockLook.GetMesh(model + "_col", 0);
@@ -317,7 +345,7 @@ namespace MakeGame.Systems
                 {
                     Bounds bounds = chimney.bounds;
                     float scale = 1.1f / Mathf.Max(0.1f, bounds.size.y);
-                    GameObject stack = StationModels.AttachMesh(vent.transform, "VentStack", chimney, new[] { RockMaterial() },
+                    GameObject stack = StationModels.AttachMesh(vent.transform, "VentStack", chimney, new[] { RockMaterial(site) },
                         new Vector3(0f, -bounds.min.y * scale - 0.15f, 0f), Quaternion.Euler(0f, i * 97f, 0f), Vector3.one * scale);
                     Underwater(stack.GetComponent<MeshRenderer>());
                 }

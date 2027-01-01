@@ -312,6 +312,75 @@ namespace MakeGame.Systems
             PoseGround(dt, speed, rig.mode == 1 ? rig.strike * strike : 0f, yaw, strike);
         }
 
+        /// <summary>
+        /// 머리에 붙은 한 점이 지금 자세에서 놓인 자리와 머리가 향한 방향(월드). 몸은 셰이더가 휘므로 MGWildlife의
+        /// MGNeck, MGSpine, MGBiped와 같은 식으로 구한다. 셰이더의 식을 바꾸면 여기도 함께 고칠 것.
+        /// 뱀과 사람의 고개, 뱀의 몸 물결만 따르고 나머지 종류는 몸 전체의 움직임만 따른다.
+        /// </summary>
+        /// <param name="rest">선 자세의 조형 좌표(m).</param>
+        public void GetHeadPose(Vector3 rest, out Vector3 position, out Vector3 forward)
+        {
+            Vector3 p = rest;
+            Vector3 ahead = Vector3.forward;
+            if (rig.mode == 1 || rig.mode == 4)
+            {
+                float weight, pivotZ = rig.neck.y;
+                if (rig.mode == 1)
+                {
+                    float along = (p.y - rig.neck.x) * rig.neckDirection.x + (p.z - rig.neck.y) * rig.neckDirection.y;
+                    weight = Mathf.SmoothStep(0f, 1f, along / Mathf.Max(rig.neck.z, 0.01f));
+                    float pitch = neckPitch * Mathf.Deg2Rad * weight;
+                    Vector2 bent = Turn(new Vector2(p.y - rig.neck.x, p.z - rig.neck.y), pitch);
+                    p.y = rig.neck.x + bent.x;
+                    p.z = rig.neck.y + bent.y;
+                    Vector2 tilted = Turn(new Vector2(0f, 1f), pitch);
+                    ahead = new Vector3(0f, tilted.x, tilted.y);
+                }
+                else
+                {
+                    weight = Mathf.SmoothStep(0f, 1f, (p.y - rig.neck.x) / Mathf.Max(rig.neck.z, 0.01f));
+                }
+
+                float yaw = -neckYaw * Mathf.Deg2Rad * weight;
+                Vector2 swung = Turn(new Vector2(p.x, p.z - pivotZ), yaw);
+                p.x = swung.x;
+                p.z = pivotZ + swung.y;
+                Vector2 facing = Turn(new Vector2(ahead.x, ahead.z), yaw);
+                ahead = new Vector3(facing.x, ahead.y, facing.y);
+            }
+
+            if (rig.mode == 1)
+            {
+                // 머리는 물결이 가장 약한 앞쪽 끝이다. 단면을 휜 중심선에 수직으로 다시 세우는 것까지 셰이더와 같다.
+                float slope = (HeadWave(p.z + 0.02f) - HeadWave(p.z - 0.02f)) * 25f;
+                float inverse = 1f / Mathf.Sqrt(1f + slope * slope);
+                float x = p.x, aheadX = ahead.x, aheadZ = ahead.z;
+                p.x = HeadWave(p.z) + inverse * x;
+                p.z -= slope * inverse * x;
+                ahead.x = inverse * aheadX + slope * inverse * aheadZ;
+                ahead.z = -slope * inverse * aheadX + inverse * aheadZ;
+            }
+
+            position = transform.TransformPoint(p + Vector3.down * rig.ground);
+            forward = transform.TransformDirection(ahead).normalized;
+        }
+
+        /// <summary>몸 물결이 그 z에서 중심선을 옆으로 미는 거리(m).</summary>
+        private float HeadWave(float z)
+        {
+            float head = rig.neck.y + rig.neck.z;
+            float t = Mathf.Clamp01((head - z) / (head - rig.tail.x + Mathf.Max(rig.tail.y, 0.01f)));
+            return rig.spine.x * Mathf.Max(Mathf.Min(gait, 1f), rig.restWave) * (rig.spine.z + (1f - rig.spine.z) * t)
+                * Mathf.Sin(rig.spine.y * z + phase) + rig.tailSway * t * t * Mathf.Sin(idle);
+        }
+
+        /// <summary>셰이더의 MGTurn.</summary>
+        private static Vector2 Turn(Vector2 v, float angle)
+        {
+            float s = Mathf.Sin(angle), c = Mathf.Cos(angle);
+            return new Vector2(v.x * c - v.y * s, v.y * c + v.x * s);
+        }
+
         /// <summary>나는 새의 한 프레임. effort 0이면 활공, 1이면 힘껏 퍼덕인다.</summary>
         public void PoseFlight(float dt, float effort, float beatsPerSecond)
         {

@@ -311,7 +311,8 @@ namespace MakeGame.Systems
         /// 암반 피복이 없는 섬이면 null이며, 그때 잔디는 예전과 비트 단위로 같다.
         /// 판정 본체는 IslandMeshGenerator.Vegetation의 RockGrassKeep 하나뿐이다(단일 소스).
         /// </param>
-        private static void BuildGroundCaps(Transform surfaceRoot, GameObject islandObject, float radius,
+        /// <returns>모래가 풀 땅으로 바뀌는 높이 폭(m). 모래 재질의 _GrassFadeHeight와 같은 값이다.</returns>
+        private static float BuildGroundCaps(Transform surfaceRoot, GameObject islandObject, float radius,
             float phaseA, float phaseB, System.Func<Vector3, float> rockGrassKeep)
         {
             // [B15 기록] 지면 패치의 출처를 여기서 확정했다. 이 메서드 첫 줄에 `return;` 을 넣어
@@ -320,7 +321,7 @@ namespace MakeGame.Systems
             // (const bool 플래그로 남기면 CS0162 "도달 불가 코드" 경고가 나므로 코드로 두지 않는다.)
             var sourceFilter = islandObject.GetComponent<MeshFilter>();
             if (sourceFilter == null || sourceFilter.sharedMesh == null)
-                return; // islandPlaceholderPrefab을 쓰는 구성이면 지형 메시를 알 수 없으므로 조용히 건너뛴다.
+                return 0f; // islandPlaceholderPrefab을 쓰는 구성이면 지형 메시를 알 수 없으므로 조용히 건너뛴다.
 
             Mesh source = sourceFilter.sharedMesh;
 
@@ -669,6 +670,7 @@ namespace MakeGame.Systems
                 1, shoreline: true, bandField: dryField, groundColor: NaturalGround(archetype.groundColor),
                 grassFadeHeight: colorFadeHeight, skyField: skyField,
                 shoreBase: SunBleachedSand(archetype.sandColor));
+            return colorFadeHeight;
         }
 
         /// <summary>
@@ -1127,10 +1129,10 @@ namespace MakeGame.Systems
         private const float EcotoneHeightMax = 1.50f;
 
         /// <summary>
-        /// 모래 → 초지 색 전이의 목표 수평 폭(m). 잔디 전이대(6m)의 절반이라
+        /// 모래 → 초지 색 전이의 기준 수평 폭(m). 마른 흙과 드문 풀은 이 폭의 두 배 남짓까지 퍼진다. 잔디 전이대(6m)보다 좁아
         /// "성긴 풀 아래로 아직 모래가 비치는" 그림이 유지된다.
         /// </summary>
-        private const float GrassColorFadeWidth = 3.0f;
+        private const float GrassColorFadeWidth = 3.6f;
 
         /// <summary>색 전이 높이 대역의 하한/상한(m).</summary>
         private const float GrassColorFadeMin = 0.15f;

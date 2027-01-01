@@ -7,7 +7,7 @@ namespace MakeGame.Systems
     public enum CombatSound
     {
         SwingLight, SwingHeavy, HitFlesh, HitBlade, HitChop, HitShell, HitWood, HitGround,
-        Hurt, Evade, Charged, Hiss, Clack, Shout, Growl, BossRoar, WaterRush, Buzz, BodyFall,
+        Hurt, Evade, Charged, Hiss, Clack, Shout, Growl, BossRoar, WaterRush, Buzz, BodyFall, Rustle,
         Count
     }
 
@@ -162,6 +162,10 @@ namespace MakeGame.Systems
                     s.Length(0.55f); s.Breath(650f, 0.08f, 0.30f, 1f, 23f); return s.Finish(0.55f);
                 case CombatSound.Buzz:
                     s.Length(0.45f); s.Throat(205f, 235f, 190f, 900f, 2300f, 0.2f); return s.Finish(0.35f);
+                case CombatSound.Rustle:
+                    // 풀숲을 스치는 걸음 세 번.
+                    s.Length(0.75f); s.Noise(0f, 3000f, 0.045f, 0.6f); s.Noise(0.17f, 4200f, 0.070f, 1f);
+                    s.Noise(0.24f, 2400f, 0.050f, 0.5f); s.Noise(0.43f, 3400f, 0.085f, 0.7f); return s.Finish(0.55f);
                 default:
                     s.Length(0.45f); s.Thump(0f, 80f, 34f, 0.20f, 1f); s.Noise(0.01f, 450f, 0.12f, 0.5f); return s.Finish(0.80f);
             }

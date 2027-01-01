@@ -21,13 +21,14 @@ namespace MakeGame.Systems
             public float range;      // 빛이 닿는 거리(m)
             public float brightness; // 먼 곳을 볼 때의 밝기
             public float r, g, b;    // 빛의 색
+            public float waterGain;  // 물속에서 가까운 곳의 밝기 한도에 곱하는 값. 물이 빛을 삼켜 하얗게 타지 않는다
         }
 
         /// <summary>켤 수 있는 등의 목록.</summary>
         public static readonly Kind[] Kinds =
         {
-            new Kind { itemName = "이마등", range = 40f, brightness = 320f, r = 1f, g = 0.93f, b = 0.80f },
-            new Kind { itemName = "잠수등", range = 60f, brightness = 700f, r = 0.80f, g = 0.97f, b = 1f },
+            new Kind { itemName = "이마등", range = 40f, brightness = 320f, r = 1f, g = 0.93f, b = 0.80f, waterGain = 1f },
+            new Kind { itemName = "잠수등", range = 70f, brightness = 1200f, r = 0.80f, g = 0.97f, b = 1f, waterGain = 2.2f },
         };
 
         /// <summary>켜고 끄는 키. 설정 화면의 조작 안내도 이 값을 읽는다.</summary>
@@ -160,6 +161,7 @@ namespace MakeGame.Systems
             float ahead = seen ? Mathf.Clamp(hit.distance * 0.3f, 0.05f, 1f) : 1f;
             transform.SetPositionAndRotation(eye + view.up * 0.22f + view.forward * ahead, view.rotation);
 
+            float gain = UnderwaterAmbience.IsUnderwater ? kind.waterGain : 1f;
             float target = IntensityAt(seen ? Vector3.Distance(transform.position, hit.point) : kind.range, kind.brightness);
             for (int i = 0; i < 4; i++)
             {
@@ -170,6 +172,7 @@ namespace MakeGame.Systems
                 Vector3 toward = hit.point - transform.position;
                 target = Mathf.Min(target, SideLimit(toward.magnitude, -Vector3.Dot(hit.normal, toward.normalized)));
             }
+            target = Mathf.Min(target * gain, kind.brightness);
             lamp.intensity = lamp.enabled ? Mathf.Lerp(lamp.intensity, target, 1f - Mathf.Exp(-8f * Time.deltaTime)) : target;
             lamp.range = kind.range;
             lamp.color = new Color(kind.r, kind.g, kind.b);

@@ -178,7 +178,7 @@ namespace MakeGame.UI
         private ScrollRect scroll;
 
         private int columns = 6;
-        private float slotSize = 62f;
+        private float slotSize = UITheme.ItemSlotSize;
         private float spacing = 6f;
         private float rowStride = 68f;
         private float viewportHeight;

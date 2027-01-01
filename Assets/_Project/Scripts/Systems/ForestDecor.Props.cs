@@ -9,6 +9,7 @@ namespace MakeGame.Systems
     /// 장식이다. 줍는 물건과 헷갈리지 않게 온전한 코코넛이나 푸른 야자 잎은 두지 않는다.
     ///  · 물가: 만조선 높이를 따라 해초 띠가 구불구불 이어지고 가지와 조개가 섞인다. 그 위에 옅은 옛 띠가 하나 더 있다.
     ///  · 해변: 자갈은 큰 돌 둘레에 무리를 짓고 조개와 산호 조각은 드문드문 놓인다. 풀 가까이에는 마른 야자 잎이 떨어져 있다.
+    ///  · 모래와 풀의 경계: 잔돌과 잔가지, 마른 잎.
     ///  · 숲: 낙엽과 잔가지, 가끔 이끼 앉은 통나무와 버섯.
     ///  · 바위 둘레: 부서진 자갈.
     /// </summary>
@@ -31,31 +32,47 @@ namespace MakeGame.Systems
         private const float PebbleCell = 4.2f;       // 자갈 무리 사이의 간격
 
         private static Material propMaterial;
+        private static Material stoneMaterial;
 
         /// <summary>소품 모음 그림을 입힌 재질. 그림을 못 찾으면 null이고 다음에 다시 찾는다.</summary>
         private static Material GetPropMaterial()
         {
-            if (propMaterial != null)
-                return propMaterial;
-            var color = Resources.Load<Texture2D>("Textures/ground_props");
-            var normal = Resources.Load<Texture2D>("Textures/ground_props_n");
+            if (propMaterial == null)
+                propMaterial = CreatePropMaterial("MG~GroundProps", "ground_props");
+            return propMaterial;
+        }
+
+        /// <summary>깨진 자갈과 돌에만 쓰는 재질. 그림을 못 찾으면 null이고 다음에 다시 찾는다.</summary>
+        private static Material GetStoneMaterial()
+        {
+            if (stoneMaterial == null)
+                stoneMaterial = CreatePropMaterial("MG~StoneBits", "stone_bits");
+            return stoneMaterial;
+        }
+
+        /// <summary>색 그림과 요철 그림(이름_n)을 입힌 무광 재질을 만든다. 그림이 없으면 null이다.</summary>
+        private static Material CreatePropMaterial(string materialName, string textureName)
+        {
+            var color = Resources.Load<Texture2D>("Textures/" + textureName);
+            var normal = Resources.Load<Texture2D>("Textures/" + textureName + "_n");
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             if (color == null || normal == null || shader == null)
                 return null;
 
-            propMaterial = new Material(shader) { name = "MG~GroundProps", enableInstancing = true };
-            propMaterial.SetTexture("_BaseMap", color);
-            propMaterial.SetTexture("_BumpMap", normal);
-            propMaterial.EnableKeyword("_NORMALMAP");
-            propMaterial.SetFloat("_Smoothness", 0.16f);
-            propMaterial.SetFloat("_Metallic", 0f);
-            return propMaterial;
+            var material = new Material(shader) { name = materialName, enableInstancing = true };
+            material.SetTexture("_BaseMap", color);
+            material.SetTexture("_BumpMap", normal);
+            material.EnableKeyword("_NORMALMAP");
+            material.SetFloat("_Smoothness", 0.16f);
+            material.SetFloat("_Metallic", 0f);
+            return material;
         }
 
         /// <summary>
         /// 모래와 풀의 경계를 알려 준다. 모래는 지형보다 조금 떠 있는 덮개라, 그 위의 소품은 덮개만큼 올려야 묻히지 않는다.
+        /// span은 모래가 풀 땅으로 바뀌는 높이 폭(m)이다.
         /// </summary>
-        public static void SetSandLine(Transform islandRoot, float line, float phaseA, float phaseB, bool grassCovered)
+        public static void SetSandLine(Transform islandRoot, float line, float phaseA, float phaseB, float span, bool grassCovered)
         {
             foreach (Island island in islands)
             {
@@ -64,6 +81,7 @@ namespace MakeGame.Systems
                 island.sandLine = line;
                 island.sandPhaseA = phaseA;
                 island.sandPhaseB = phaseB;
+                island.sandSpan = span;
                 island.grassCovered = grassCovered;
             }
         }
@@ -208,6 +226,11 @@ namespace MakeGame.Systems
             Prop stone = PickPebble(island, x, z, height);
             if (stone != Prop.None)
                 return stone;
+
+            // 모래가 흙과 풀로 바뀌는 곳에는 잔돌, 잔가지, 마른 잎이 모인다.
+            float edge = SandEdgeAmount(island.center.x + x, island.center.z + z, above, island.sandSpan);
+            if (edge > 0.12f && roll < 0.26f * Mathf.InverseLerp(0.12f, 0.45f, edge))
+                return pick < 0.46f ? Prop.Gravel : pick < 0.66f ? Prop.PebbleSmall : pick < 0.86f ? Prop.Twigs : Prop.Leaves;
 
             float rest = roll;
             if (above > -0.7f && rest < 0.05f)

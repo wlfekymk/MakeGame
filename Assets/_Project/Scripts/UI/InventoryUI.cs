@@ -71,10 +71,8 @@ namespace MakeGame.UI
         /// <summary>주울 수 없었다는 경고를 띄워두는 시간(초).</summary>
         private const float RejectWarningDuration = 3f;
 
-        // 격자 치수는 목록형에서 그대로 이어받았다(6열 62px). 이 값을 건드리면 저장된 창 위치와
-        // 스크롤 감각이 한꺼번에 달라지므로, 창 구조를 바꾸는 이번 작업에서는 손대지 않았다.
         private const int Columns = 6;
-        private const float SlotSize = 62f;
+        private const float SlotSize = UITheme.ItemSlotSize;
         private const float SlotSpacing = 6f;
         private const float InfoRowHeight = 26f;
         private const float FooterButtonHeight = 28f;
@@ -87,8 +85,11 @@ namespace MakeGame.UI
         /// <summary>칩 사이 간격.</summary>
         private const float ChipGap = 8f;
 
-        /// <summary>상세 패널 안쪽 여백. 패널 폭이 232px이라 이보다 키우면 아이템 이름이 세 줄로 깨진다.</summary>
+        /// <summary>상세 패널 안쪽 여백. 패널 폭이 좁아 이보다 키우면 아이템 이름이 세 줄로 깨진다.</summary>
         private const float DetailPadding = 12f;
+
+        /// <summary>상세 패널 맨 위 큰 그림의 한 변. 이름과 설명은 이 아래로 이어 붙는다.</summary>
+        private const float DetailIconSize = 120f;
 
         /// <summary>버리기 버튼은 상세 패널 폭을 꽉 채운다.</summary>
         private const float DropButtonWidth = UITheme.DetailPaneWidth - DetailPadding * 2f;
@@ -97,7 +98,7 @@ namespace MakeGame.UI
         /// 한 화면에 보이는 줄 수. 창 높이는 용량과 무관한 고정값이고, 남는 칸은 스크롤로 본다
         /// (용량에 비례해 늘리던 예전 방식은 100칸에서 1200px을 넘어 화면 밖으로 나간다).
         /// </summary>
-        private const int VisibleRows = 7;
+        private const int VisibleRows = 6;
 
         private const float GridWidth = Columns * SlotSize + (Columns - 1) * SlotSpacing;
         private const float GridHeight = VisibleRows * SlotSize + (VisibleRows - 1) * SlotSpacing;
@@ -108,10 +109,10 @@ namespace MakeGame.UI
         /// </summary>
         private const float GridTopOffset = InfoRowHeight + 8f;
 
-        /// <summary>본문 폭(402 + 12 + 232 = 646). 창 전체 폭은 골격이 좌우 여백을 더해 674로 만든다.</summary>
+        /// <summary>본문 폭. 창 전체 폭은 골격이 좌우 여백을 더해 822로 만든다(제작 창과 나란히 1920 안에 든다).</summary>
         private const float BodyWidth = GridWidth + UITheme.PaneGap + UITheme.DetailPaneWidth;
 
-        /// <summary>본문 높이(26 + 8 + 470 = 504). 창 전체 높이는 골격이 헤더·여백을 더해 575로 만든다.</summary>
+        /// <summary>본문 높이. 창 전체 높이는 골격이 헤더·여백을 더해 639로 만든다.</summary>
         private const float BodyHeight = GridTopOffset + GridHeight;
 
         // 색: ArtDirection.md 팔레트 안에서만 쓴다(새 색을 만들지 않는다).
@@ -711,24 +712,24 @@ namespace MakeGame.UI
             // 오른쪽 단도 골격이 만든다 - 폭·재질·시작선을 창마다 따로 정하면 제작 창과 어긋난다.
             detailPane = UIBuilder.CreateSidePane(body, "DetailPane", UITheme.DetailPaneWidth);
 
-            // 아이콘은 격자 칸(62px)보다 커야 "확대해서 보는 자리"로 읽힌다.
+            // 아이콘은 격자 칸보다 커야 "확대해서 보는 자리"로 읽힌다.
             var iconGo = new GameObject("DetailIcon", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
             iconGo.transform.SetParent(detailPane, false);
             var iconRt = iconGo.GetComponent<RectTransform>();
             iconRt.anchorMin = new Vector2(0.5f, 1f);
             iconRt.anchorMax = new Vector2(0.5f, 1f);
             iconRt.pivot = new Vector2(0.5f, 1f);
-            iconRt.sizeDelta = new Vector2(72f, 72f);
+            iconRt.sizeDelta = new Vector2(DetailIconSize, DetailIconSize);
             iconRt.anchoredPosition = new Vector2(0f, -DetailPadding);
             detailIcon = iconGo.GetComponent<Image>();
             detailIcon.raycastTarget = false;
             detailIcon.preserveAspect = true;
 
-            detailName = CreateDetailText("DetailName", UITheme.FontHeading, UITheme.TextPrimary, TextAnchor.UpperCenter, 92f, 44f);
-            detailCategory = CreateDetailText("DetailCategory", UITheme.FontBody, UITheme.TextDim, TextAnchor.UpperCenter, 140f, 18f);
+            detailName = CreateDetailText("DetailName", UITheme.FontHeading, UITheme.TextPrimary, TextAnchor.UpperCenter, DetailIconSize + 20f, 44f);
+            detailCategory = CreateDetailText("DetailCategory", UITheme.FontBody, UITheme.TextDim, TextAnchor.UpperCenter, DetailIconSize + 68f, 18f);
 
             // 아이템의 "정체"와 "설명"을 선으로 가른다 - 창 헤더가 하는 일과 같은 규칙을 패널 안에서 반복한다.
-            detailSeparator = UIBuilder.CreateSeparator(detailPane, "DetailSeparator", 164f, DetailPadding);
+            detailSeparator = UIBuilder.CreateSeparator(detailPane, "DetailSeparator", DetailIconSize + 92f, DetailPadding);
 
             // 설명·수치·사용법은 자리를 고정하지 않고 **위에서부터 붙여 쌓는다**. 고정 높이를 주면
             // 설명이 세 줄인 아이템에서 다음 줄까지 70px 넘는 구멍이 생겨 패널이 비어 보였다.
@@ -741,7 +742,7 @@ namespace MakeGame.UI
             detailBlock.pivot = new Vector2(0.5f, 1f);
             // 폭은 패널 폭에서 좌우 여백만 뺀 값, 높이는 ContentSizeFitter가 내용에 맞춰 덮어쓴다.
             detailBlock.sizeDelta = new Vector2(-DetailPadding * 2f, 0f);
-            detailBlock.anchoredPosition = new Vector2(0f, -172f);
+            detailBlock.anchoredPosition = new Vector2(0f, -(DetailIconSize + 100f));
 
             var blockLayout = block.GetComponent<VerticalLayoutGroup>();
             blockLayout.spacing = 10f;
@@ -983,8 +984,6 @@ namespace MakeGame.UI
             // HUD 아래로 내리고 살짝 오른쪽으로 민다. 사용자가 드래그로 옮기면 그 위치가 이긴다.
             // [B24] 316 → 284. HUD에서 배/경비행기 두 줄을 퀘스트 창으로 옮기면서 패널 높이가
             // 296 → 264로 줄었다. 값을 안 고치면 겹치지는 않지만 여백만 52px 벌어진다.
-            // [상세 패널] 창이 674x575로 넓어졌지만 자리 계산은 rect.width/height에서 나오므로 값은
-            // 그대로 둔다. 왼쪽 붙임을 유지해도 674 + 24는 1920 화면 안이고, HUD 아래 여백도 그대로다.
             const float hudBottomMargin = 120f;   // 왼쪽 위에는 날짜와 목표만 남았다(수치 막대는 왼쪽 아래)
             return new Vector2(-halfCanvasWidth + 24f + windowRt.rect.width * 0.5f,
                 halfCanvasHeight - hudBottomMargin);
