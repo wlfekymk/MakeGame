@@ -1,4 +1,6 @@
-# MakeGame — 무인도 생존 (v0.2.51)
+# 홀로 남은 섬
+
+[![현재 버전](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fwlfekymk%2FMakeGame%2Fmain%2FVERSION&search=%5B0-9.%5D%2B&label=%ED%98%84%EC%9E%AC%20%EB%B2%84%EC%A0%84&color=0b5f73&style=for-the-badge)](https://github.com/wlfekymk/MakeGame/releases)
 
 Stranded Deep을 참고한 1인용 3D 무인도 생존 게임. Unity 6 (URP) 기반.
 
